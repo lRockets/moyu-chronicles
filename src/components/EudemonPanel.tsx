@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { EUDEMON_SPECIES, ITEM_CATALOG, QUALITY_META } from '../game/data';
 import { canUseAsSubEudemon, EvolutionMode } from '../game/eudemonSystem';
-import { Eudemon, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
+import { BatchEvolutionResult, Eudemon, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
 
 export type EudemonTab = 'roster' | 'hatchery' | 'evolution' | 'shop';
 
@@ -25,6 +25,11 @@ interface Props {
     mode: EvolutionMode,
     useClover: boolean
   ) => EvolutionResult | string;
+  onBatchEvolve: (
+    mainId: string,
+    mode: EvolutionMode,
+    useClover: boolean
+  ) => BatchEvolutionResult | string;
   onBuyEgg: (speciesId: string) => string | null;
   onBuyItem: (itemId: string, msCost: number) => string | null;
 }
@@ -57,6 +62,7 @@ export const EudemonPanel: React.FC<Props> = ({
   onClaimHatch,
   onBatchClaim,
   onEvolve,
+  onBatchEvolve,
   onBuyEgg,
   onBuyItem,
 }) => {
@@ -89,6 +95,11 @@ export const EudemonPanel: React.FC<Props> = ({
     if (!mainPet) return [];
     return snap.eudemons.filter((p) => canUseAsSubEudemon(mainPet, p));
   }, [snap.eudemons, mainPet]);
+
+  const batchEligibleCount = useMemo(
+    () => validSubs.filter((p) => p.stars < 8).length,
+    [validSubs]
+  );
 
   const subPet = validSubs.find((p) => p.id === evoSubId) || validSubs[0] || null;
 
@@ -718,7 +729,7 @@ export const EudemonPanel: React.FC<Props> = ({
                 <button
                   className="gothic-btn gothic-btn-crimson"
                   disabled={!mainPet || !subPet}
-                  style={{ width: '100%', padding: '10px 12px', fontSize: 13.5 }}
+                  style={{ width: '100%', padding: '9px 10px', fontSize: 13 }}
                   onClick={() => {
                     if (!mainPet || !subPet) return;
                     const res = onEvolve(mainPet.id, subPet.id, evoMode, useClover);
@@ -732,6 +743,34 @@ export const EudemonPanel: React.FC<Props> = ({
                   }}
                 >
                   🔥 立即幻化升星
+                </button>
+
+                <button
+                  className="gothic-btn gothic-btn-gold"
+                  disabled={!mainPet || batchEligibleCount === 0}
+                  style={{ width: '100%', padding: '7px 8px', fontSize: 11.5 }}
+                  title="自动按星级从低到高连续消耗所有 8★ 以下的休息中副宠（8★ 以上高星宠自动受保护）"
+                  onClick={() => {
+                    if (!mainPet) return;
+                    const res = onBatchEvolve(mainPet.id, evoMode, useClover);
+                    if (typeof res === 'string') {
+                      showToast(res, false);
+                    } else {
+                      setLastEvoResult({
+                        success: true,
+                        mainBeforeStars: res.mainBeforeStars,
+                        mainAfterStars: res.mainAfterStars,
+                        scoreGain: res.totalScoreGain,
+                        evolvedStageUp: res.evolvedStageUp,
+                        becameThunder: res.becameThunder,
+                        message: res.message,
+                      });
+                      showToast(res.message, true);
+                      setEvoSubId('');
+                    }
+                  }}
+                >
+                  ⚡ 一键批量幻化 ({batchEligibleCount}只低星副宠)
                 </button>
               </div>
 

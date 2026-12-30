@@ -1,4 +1,4 @@
-import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, QUALITY_META } from './data';
+import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS, QUALITY_META } from './data';
 import { MoyuGameEngine } from './gameEngine';
 import {
   BossTelegraph,
@@ -13,51 +13,61 @@ import {
 } from './types';
 
 const SPRITE_FILES: Record<string, string> = {
-  // Hero Multi-Frame Sprites (Idle / Running Stride / Combat Attack Pose)
-  hero_warrior: './assets/sprites/hero_warrior.png',
-  hero_warrior_walk: './assets/sprites/hero_warrior_walk.png',
-  hero_warrior_atk: './assets/sprites/hero_warrior_atk.png',
-  hero_mage: './assets/sprites/hero_mage.png',
-  hero_mage_walk: './assets/sprites/hero_mage_walk.png',
-  hero_mage_atk: './assets/sprites/hero_mage_atk.png',
-  hero_vampire: './assets/sprites/hero_vampire.png',
-  hero_vampire_walk: './assets/sprites/hero_vampire_walk.png',
-  hero_vampire_atk: './assets/sprites/hero_vampire_atk.png',
+  // Hero Multi-Frame Sprites (WebP Alpha — ~80% smaller than PNG!)
+  hero_warrior: './assets/sprites/hero_warrior.webp',
+  hero_warrior_walk: './assets/sprites/hero_warrior_walk.webp',
+  hero_warrior_atk: './assets/sprites/hero_warrior_atk.webp',
+  hero_mage: './assets/sprites/hero_mage.webp',
+  hero_mage_walk: './assets/sprites/hero_mage_walk.webp',
+  hero_mage_atk: './assets/sprites/hero_mage_atk.webp',
+  hero_vampire: './assets/sprites/hero_vampire.webp',
+  hero_vampire_walk: './assets/sprites/hero_vampire_walk.webp',
+  hero_vampire_atk: './assets/sprites/hero_vampire_atk.webp',
 
   // NPC & Eudemons
-  npc_royal: './assets/sprites/npc_royal.png',
-  pet_kailong: './assets/sprites/pet_kailong.png',
-  pet_shafei: './assets/sprites/pet_shafei.png',
-  pet_shuangfang: './assets/sprites/pet_shuangfang.png',
-  pet_miracle_dragon: './assets/sprites/pet_miracle_dragon.png',
-  pet_nianshou: './assets/sprites/pet_nianshou.png',
-  pet_shadow_dragon: './assets/sprites/pet_shadow_dragon.png',
+  npc_royal: './assets/sprites/npc_royal.webp',
+  pet_kailong: './assets/sprites/pet_kailong.webp',
+  pet_shafei: './assets/sprites/pet_shafei.webp',
+  pet_shuangfang: './assets/sprites/pet_shuangfang.webp',
+  pet_miracle_dragon: './assets/sprites/pet_miracle_dragon.webp',
+  pet_nianshou: './assets/sprites/pet_nianshou.webp',
+  pet_shadow_dragon: './assets/sprites/pet_shadow_dragon.webp',
 
   // Monsters & 6 World Bosses
-  mob_goblin: './assets/sprites/mob_goblin.png',
-  mob_wraith: './assets/sprites/mob_wraith.png',
-  mob_swamp_witch: './assets/sprites/mob_swamp_witch.png',
-  mob_wolf: './assets/sprites/mob_wolf.png',
-  mob_hell_knight: './assets/sprites/mob_hell_knight.png',
-  mob_ice_guard: './assets/sprites/mob_ice_guard.png',
-  mob_fallen_angel: './assets/sprites/mob_fallen_angel.png',
-  boss_pumpkin: './assets/sprites/boss_pumpkin.png',
-  boss_lich: './assets/sprites/boss_lich.png',
-  boss_spider: './assets/sprites/boss_spider.png',
-  boss_barlog: './assets/sprites/boss_barlog.png',
-  boss_ice_dragon: './assets/sprites/boss_ice_dragon.png',
-  boss_demon_emperor: './assets/sprites/boss_demon_emperor.png',
+  mob_goblin: './assets/sprites/mob_goblin.webp',
+  mob_wraith: './assets/sprites/mob_wraith.webp',
+  mob_swamp_witch: './assets/sprites/mob_swamp_witch.webp',
+  mob_wolf: './assets/sprites/mob_wolf.webp',
+  mob_hell_knight: './assets/sprites/mob_hell_knight.webp',
+  mob_ice_guard: './assets/sprites/mob_ice_guard.webp',
+  mob_fallen_angel: './assets/sprites/mob_fallen_angel.webp',
+  boss_pumpkin: './assets/sprites/boss_pumpkin.webp',
+  boss_lich: './assets/sprites/boss_lich.webp',
+  boss_spider: './assets/sprites/boss_spider.webp',
+  boss_barlog: './assets/sprites/boss_barlog.webp',
+  boss_ice_dragon: './assets/sprites/boss_ice_dragon.webp',
+  boss_demon_emperor: './assets/sprites/boss_demon_emperor.webp',
 
   // Realistic 2.5D Gothic Environment Props
-  prop_fountain: './assets/props/prop_fountain.png',
-  prop_pillar: './assets/props/prop_pillar.png',
-  prop_brazier: './assets/props/prop_brazier.png',
-  prop_statue: './assets/props/prop_statue.png',
-  prop_tree: './assets/props/prop_tree.png',
-  prop_mushroom: './assets/props/prop_mushroom.png',
-  prop_rock: './assets/props/prop_rock.png',
-  prop_ice_spire: './assets/props/prop_ice_spire.png',
-  prop_swamp_ruin: './assets/props/prop_swamp_ruin.png',
+  prop_fountain: './assets/props/prop_fountain.webp',
+  prop_pillar: './assets/props/prop_pillar.webp',
+  prop_brazier: './assets/props/prop_brazier.webp',
+  prop_statue: './assets/props/prop_statue.webp',
+  prop_tree: './assets/props/prop_tree.webp',
+  prop_mushroom: './assets/props/prop_mushroom.webp',
+  prop_rock: './assets/props/prop_rock.webp',
+  prop_ice_spire: './assets/props/prop_ice_spire.webp',
+  prop_swamp_ruin: './assets/props/prop_swamp_ruin.webp',
+};
+
+const MAP_PRIORITY_SPRITES: Record<string, string[]> = {
+  cronus: ['npc_royal', 'prop_fountain', 'prop_pillar', 'prop_brazier', 'prop_statue', 'pet_kailong', 'pet_shafei', 'pet_shuangfang'],
+  treeheart: ['prop_tree', 'prop_mushroom', 'prop_pillar', 'mob_goblin', 'mob_wraith', 'boss_pumpkin', 'boss_lich'],
+  swamp: ['prop_swamp_ruin', 'prop_tree', 'prop_mushroom', 'mob_swamp_witch', 'mob_wraith', 'boss_spider'],
+  gobi: ['prop_rock', 'prop_brazier', 'prop_pillar', 'mob_wolf', 'mob_hell_knight', 'boss_barlog'],
+  icefield: ['prop_ice_spire', 'prop_rock', 'prop_pillar', 'mob_ice_guard', 'mob_wolf', 'boss_ice_dragon'],
+  abyss: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor'],
+  tower: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_goblin', 'mob_hell_knight', 'mob_ice_guard', 'mob_fallen_angel', 'boss_barlog', 'boss_ice_dragon', 'boss_demon_emperor'],
 };
 
 interface WeatherMote {
@@ -73,12 +83,11 @@ interface WeatherMote {
 export class MoyuRenderer {
   private tileImages: Map<string, HTMLImageElement> = new Map();
   private sprites: Map<string, HTMLImageElement> = new Map();
+  private inflight: Map<string, Promise<void>> = new Map();
   private weatherMotes: WeatherMote[] = [];
-  private preloadStarted = false;
+  private bgPreloadStarted = false;
 
   constructor() {
-    this.startPreload();
-
     // Seed ambient weather motes (snowflakes, glowing spores, hellfire embers)
     for (let i = 0; i < 65; i++) {
       this.weatherMotes.push({
@@ -93,44 +102,85 @@ export class MoyuRenderer {
     }
   }
 
-  public startPreload(onProgress?: (loaded: number, total: number) => void): Promise<void> {
-    const mapTiles = Object.values(MAPS).map((m) => ({ kind: 'tile' as const, key: m.tileAsset, url: m.tileAsset }));
-    const spriteItems = Object.entries(SPRITE_FILES).map(([key, url]) => ({ kind: 'sprite' as const, key, url }));
-    const all = [...mapTiles, ...spriteItems];
-    const total = all.length;
+  private loadAsset(kind: 'tile' | 'sprite', key: string, url: string): Promise<void> {
+    if (kind === 'tile' && this.tileImages.has(key)) return Promise.resolve();
+    if (kind === 'sprite' && this.sprites.has(key)) return Promise.resolve();
+    const cacheKey = `${kind}:${key}`;
+    const existing = this.inflight.get(cacheKey);
+    if (existing) return existing;
 
-    if (this.preloadStarted && this.tileImages.size + this.sprites.size >= total) {
-      onProgress?.(total, total);
-      return Promise.resolve();
-    }
-    this.preloadStarted = true;
-
-    let done = 0;
-    return new Promise((resolve) => {
-      const tick = () => {
-        done++;
-        onProgress?.(done, total);
-        if (done >= total) resolve();
+    const p = new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        if (kind === 'tile') this.tileImages.set(key, img);
+        else this.sprites.set(key, img);
+        this.inflight.delete(cacheKey);
+        resolve();
       };
-      all.forEach((item) => {
-        if (item.kind === 'tile' && this.tileImages.has(item.key)) {
-          tick();
-          return;
-        }
-        if (item.kind === 'sprite' && this.sprites.has(item.key)) {
-          tick();
-          return;
-        }
-        const img = new Image();
-        img.onload = () => {
-          if (item.kind === 'tile') this.tileImages.set(item.key, img);
-          else this.sprites.set(item.key, img);
-          tick();
-        };
-        img.onerror = () => tick();
-        img.src = item.url;
-      });
+      img.onerror = () => {
+        this.inflight.delete(cacheKey);
+        resolve();
+      };
+      img.src = url;
     });
+    this.inflight.set(cacheKey, p);
+    return p;
+  }
+
+  /** Priority-loads only the active map & hero class first for instant entry, then warms remaining maps silently. */
+  public startPreload(
+    onProgress?: (loaded: number, total: number) => void,
+    priorityMapId = 'cronus',
+    priorityClassId = 'warrior'
+  ): Promise<void> {
+    const mapDef = MAPS[priorityMapId as keyof typeof MAPS] || MAPS.cronus;
+    const priorityItems: Array<{ kind: 'tile' | 'sprite'; key: string; url: string }> = [
+      { kind: 'tile', key: mapDef.tileAsset, url: mapDef.tileAsset },
+    ];
+    const spriteKeys = new Set<string>([
+      `hero_${priorityClassId}`,
+      `hero_${priorityClassId}_walk`,
+      `hero_${priorityClassId}_atk`,
+      ...(MAP_PRIORITY_SPRITES[priorityMapId] || []),
+    ]);
+    spriteKeys.forEach((k) => {
+      const url = SPRITE_FILES[k];
+      if (url) priorityItems.push({ kind: 'sprite', key: k, url });
+    });
+
+    const total = priorityItems.length;
+    let done = 0;
+
+    const finishPriority = Promise.all(
+      priorityItems.map((it) =>
+        this.loadAsset(it.kind, it.key, it.url).then(() => {
+          done++;
+          onProgress?.(done, total);
+        })
+      )
+    ).then(() => {
+      this.warmRemainingAssets();
+    });
+
+    return finishPriority;
+  }
+
+  public warmRemainingAssets() {
+    if (this.bgPreloadStarted) return;
+    this.bgPreloadStarted = true;
+    const run = () => {
+      Object.values(MAPS).forEach((m) => {
+        this.loadAsset('tile', m.tileAsset, m.tileAsset);
+      });
+      Object.entries(SPRITE_FILES).forEach(([key, url]) => {
+        this.loadAsset('sprite', key, url);
+      });
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as unknown as { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(run);
+    } else {
+      setTimeout(run, 250);
+    }
   }
 
   private getPetSpriteKey(speciesId: string): string {
@@ -741,11 +791,11 @@ export class MoyuRenderer {
     ctx.arc(0, 0, auraRadius * 0.85, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (maxSoul >= 6 || hero.battlePower >= 50 || isXp) {
+    if (maxSoul >= 6 || hero.battlePower >= 50 || isXp || (hero.setResonanceTier || 0) >= 2) {
       ctx.setLineDash([]);
       ctx.rotate(-t * 1.6);
-      ctx.strokeStyle = '#fef08a88';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = (hero.setResonanceTier || 0) >= 4 ? '#fde047dd' : '#fef08a88';
+      ctx.lineWidth = (hero.setResonanceTier || 0) >= 4 ? 2.2 : 1.5;
       for (let i = 0; i < 6; i++) {
         const a1 = (i * Math.PI) / 3;
         const a2 = ((i + 2) * Math.PI) / 3;
@@ -753,6 +803,27 @@ export class MoyuRenderer {
         ctx.moveTo(Math.cos(a1) * auraRadius * 0.76, Math.sin(a1) * auraRadius * 0.76);
         ctx.lineTo(Math.cos(a2) * auraRadius * 0.76, Math.sin(a2) * auraRadius * 0.76);
         ctx.stroke();
+      }
+    }
+
+    // Divine Set Resonance (6/6 神装共鸣) & Royal Nobility Outer Golden Halo!
+    const nobTier = NOBILITY_TIERS[hero.nobilityRank || 0] || NOBILITY_TIERS[0];
+    if ((hero.setResonanceTier || 0) >= 3 || (hero.nobilityRank || 0) >= 4) {
+      const outerR = auraRadius + 16;
+      ctx.rotate(t * 2.1);
+      ctx.strokeStyle = (hero.setResonanceTier || 0) >= 4 ? '#fde047' : nobTier.auraColor;
+      ctx.lineWidth = (hero.setResonanceTier || 0) >= 4 ? 2.4 : 1.8;
+      ctx.setLineDash([8, 12]);
+      ctx.beginPath();
+      ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * outerR, Math.sin(a) * outerR, 3.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     ctx.restore();
@@ -881,16 +952,17 @@ export class MoyuRenderer {
       ctx.restore();
     }
 
-    // 6. Overhead Authentic 魔域 Nameplate
+    // 6. Overhead Authentic 魔域 Nameplate + Nobility Crown Color
     const topY = -128 - strideBob;
+    const nobInfo = NOBILITY_TIERS[hero.nobilityRank || 0] || NOBILITY_TIERS[0];
     ctx.textAlign = 'center';
 
-    ctx.font = '700 11.5px "Noto Serif SC", serif';
+    ctx.font = '800 11.5px "Noto Serif SC", serif';
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = 'rgba(0,0,0,0.95)';
-    const bpLabel = `${hero.nobilityTitle}  [战力 ${hero.battlePower}]`;
+    const bpLabel = `${nobInfo.badge} ${hero.nobilityTitle}  [战力 ${hero.battlePower}]`;
     ctx.strokeText(bpLabel, 0, topY - 16);
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = nobInfo.color;
     ctx.fillText(bpLabel, 0, topY - 16);
 
     ctx.font = '800 13.5px "Noto Serif SC", serif';
@@ -1065,11 +1137,11 @@ export class MoyuRenderer {
         flipX: faceLeft,
         offsetY: -bob,
         tilt: walkTilt + attackSwing,
-        scaleX: 1 + Math.sin(m.animPhase * 0.7) * 0.015,
-        scaleY: 1 - Math.sin(m.animPhase * 0.7) * 0.015,
+        scaleX: (1 + Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
+        scaleY: (1 - Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
         hurtFlash: m.hurtFlash > 0,
-        glowColor: m.isBoss ? m.color : undefined,
-        glowBlur: m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
+        glowColor: m.enraged ? '#ef4444' : m.isBoss ? m.color : undefined,
+        glowBlur: m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
       });
     } else {
       ctx.fillStyle = m.color;
@@ -1082,22 +1154,25 @@ export class MoyuRenderer {
     ctx.textAlign = 'center';
 
     if (m.isBoss) {
+      const ragePrefix = m.enraged ? '🔥[狂暴] ' : '';
       const tierStr =
-        m.bossTier === 'mythic'
+        ragePrefix +
+        (m.bossTier === 'mythic'
           ? '♛神话 BOSS♛'
           : m.bossTier === 'elite'
           ? '★精品 BOSS★'
           : m.bossTier === 'superior'
           ? '◆上品 BOSS◆'
-          : '◇良品 BOSS◇';
-      const tierColor =
-        m.bossTier === 'mythic'
-          ? '#fb7185'
-          : m.bossTier === 'elite'
-          ? '#fbbf24'
-          : m.bossTier === 'superior'
-          ? '#c084fc'
-          : '#4ade80';
+          : '◇良品 BOSS◇');
+      const tierColor = m.enraged
+        ? '#ef4444'
+        : m.bossTier === 'mythic'
+        ? '#fb7185'
+        : m.bossTier === 'elite'
+        ? '#fbbf24'
+        : m.bossTier === 'superior'
+        ? '#c084fc'
+        : '#4ade80';
       ctx.font = '900 12.5px "Noto Serif SC", serif';
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = 'rgba(0,0,0,0.95)';
@@ -1421,6 +1496,19 @@ export class MoyuRenderer {
     vig.addColorStop(1, 'rgba(4, 2, 8, 0.62)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
+
+    // Low-HP Arterial Crimson Breathing Vignette (<= 35% HP)
+    const hpRatio = engine.hero.hp / Math.max(1, engine.hero.maxHp);
+    if (hpRatio <= 0.35 && !MAPS[engine.mapId].isSafeZone) {
+      const danger = (0.35 - hpRatio) / 0.35;
+      const beat = 0.5 + 0.5 * Math.sin(t * 7.5);
+      const alpha = Math.min(0.62, 0.18 + danger * 0.28 + beat * 0.16);
+      const lowGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.32, w / 2, h / 2, Math.max(w, h) * 0.72);
+      lowGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      lowGrad.addColorStop(1, `rgba(185, 28, 28, ${alpha.toFixed(3)})`);
+      ctx.fillStyle = lowGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     const isXpActive = performance.now() < engine.hero.xpActiveUntil;
     if (isXpActive || engine.hero.xpEnergy >= 100) {

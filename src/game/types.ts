@@ -1,6 +1,6 @@
 export type HeroClassId = 'warrior' | 'mage' | 'vampire';
 
-export type MapId = 'cronus' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss';
+export type MapId = 'cronus' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss' | 'tower';
 
 export type EquipSlot =
   | 'weapon'
@@ -137,6 +137,37 @@ export interface HatchSlot {
   durationMs: number;
 }
 
+export interface EquipAffix {
+  id: string;
+  name: string;
+  stat: 'crit' | 'patkPct' | 'matkPct' | 'lifesteal' | 'hpPct' | 'bp' | 'speedPct' | 'dropPct';
+  value: number;
+  tier: 'common' | 'rare' | 'epic' | 'mythic';
+  label: string;
+}
+
+export interface NobilityTierDef {
+  rank: number;
+  title: string;
+  badge: string;
+  scoreRequired: number;
+  bpBonus: number;
+  dropBonusPct: number;
+  color: string;
+  auraColor: string;
+}
+
+export interface SetResonanceInfo {
+  tier: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  minQuality: ItemQuality;
+  bpBonus: number;
+  statPct: number;
+  critPct: number;
+  color: string;
+  nextHint: string;
+}
+
 export interface EquipmentItem {
   slot: EquipSlot;
   name: string;
@@ -148,6 +179,7 @@ export interface EquipmentItem {
   baseAtk: number;
   baseDef: number;
   baseHp: number;
+  affix?: EquipAffix;
 }
 
 export interface BagItem {
@@ -213,6 +245,13 @@ export interface HeroState {
   totalMdef: number;
   battlePower: number;
   nobilityTitle: string;
+  nobilityScore: number;
+  nobilityRank: number;
+  towerMaxFloor: number;
+  setResonanceTier: 0 | 1 | 2 | 3 | 4;
+  setResonanceLabel: string;
+  comboCount: number;
+  maxCombo: number;
   comboTimer: number;
   comboTargetId: string | null;
 }
@@ -283,6 +322,7 @@ export interface MonsterEntity {
   radius: number;
   isBoss: boolean;
   bossTier?: BossTier;
+  enraged?: boolean;
   color: string;
   accentColor: string;
   shape: MonsterShape;
@@ -503,6 +543,26 @@ export interface EvolutionResult {
   message: string;
 }
 
+export interface BatchEvolutionResult {
+  consumedCount: number;
+  mainBeforeStars: number;
+  mainAfterStars: number;
+  totalScoreGain: number;
+  evolvedStageUp: boolean;
+  becameThunder: boolean;
+  message: string;
+}
+
+export interface TowerStateSnapshot {
+  floor: number;
+  maxFloor: number;
+  remainingEnemies: number;
+  floorCleared: boolean;
+  nextFloorCountdown: number;
+  bossName: string;
+  recommendedBp: number;
+}
+
 export interface ActiveQuestSnapshot {
   def: QuestDef;
   progressText: string;
@@ -525,15 +585,20 @@ export interface UiSnapshot {
     maxHp: number;
     isBoss: boolean;
     bossTier?: BossTier;
+    enraged?: boolean;
   } | null;
   chatLog: ChatMessage[];
   autoBattle: boolean;
   soundMuted: boolean;
   bgmMuted: boolean;
+  hapticsEnabled: boolean;
   canMount: boolean;
   mountedPetName: string | null;
   activeQuest: ActiveQuestSnapshot | null;
   bossBanner: { text: string; color: string; until: number } | null;
+  tower: TowerStateSnapshot | null;
+  comboBonusPct: number;
+  nobilityDropBonus: number;
   minimapMonsters: Array<{ x: number; y: number; isBoss: boolean }>;
   minimapPets: Array<{ x: number; y: number }>;
   minimapLootCount: number;

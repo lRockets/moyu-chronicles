@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { sound } from '../game/audio';
 import { MoyuGameEngine } from '../game/gameEngine';
 
 interface Props {
+  heroName: string;
+  heroLevel: number;
   soundMuted: boolean;
   bgmMuted: boolean;
+  hapticsEnabled: boolean;
   onToggleSound: () => void;
   onToggleBgm: () => void;
+  onToggleHaptics: () => void;
   onToggleFullscreen: () => void;
   onExportSave: () => string;
   onImportSuccess: () => void;
@@ -15,10 +19,14 @@ interface Props {
 }
 
 export const SettingsModal: React.FC<Props> = ({
+  heroName,
+  heroLevel,
   soundMuted,
   bgmMuted,
+  hapticsEnabled,
   onToggleSound,
   onToggleBgm,
+  onToggleHaptics,
   onToggleFullscreen,
   onExportSave,
   onImportSuccess,
@@ -30,6 +38,41 @@ export const SettingsModal: React.FC<Props> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [sfxVol, setSfxVol] = useState(() => Math.round(sound.sfxVolume * 100));
   const [bgmVol, setBgmVol] = useState(() => Math.round(sound.bgmVolume * 100));
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleDownloadFile = () => {
+    const json = onExportSave();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = heroName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '') || 'hero';
+    a.href = url;
+    a.download = `moyu-save-${safeName}-Lv${heroLevel}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setFeedback({ ok: true, msg: `存档文件 ${a.download} 已开始下载！` });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '').trim();
+      const err = MoyuGameEngine.validateAndStoreImport(content);
+      if (err) {
+        setFeedback({ ok: false, msg: err });
+      } else {
+        setFeedback({ ok: true, msg: `已从文件【${file.name}】成功恢复存档！正在加载...` });
+        setTimeout(() => onImportSuccess(), 350);
+      }
+    };
+    reader.onerror = () => setFeedback({ ok: false, msg: '读取存档文件失败，请重试' });
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const handleCopyExport = async () => {
     const json = onExportSave();
@@ -128,6 +171,12 @@ export const SettingsModal: React.FC<Props> = ({
               >
                 {soundMuted ? '🔇 战斗音效：关' : '🔊 战斗音效：开'}
               </button>
+              <button
+                className={`gothic-btn ${hapticsEnabled ? 'gothic-btn-gold' : ''}`}
+                onClick={onToggleHaptics}
+              >
+                {hapticsEnabled ? '📳 震动反馈：开' : '📴 震动反馈：关'}
+              </button>
               <button className="gothic-btn gothic-btn-arcane" onClick={onToggleFullscreen}>
                 ⛶ 切换全屏
               </button>
@@ -182,14 +231,30 @@ export const SettingsModal: React.FC<Props> = ({
           {/* Save Export / Import */}
           <div className="gothic-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 12.5, fontWeight: 800, color: '#d4a44e' }}>💾 存档备份与跨端迁移</div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="gothic-btn gothic-btn-gold" style={{ flex: 1 }} onClick={handleCopyExport}>
-                📋 导出并复制当前存档
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button className="gothic-btn gothic-btn-gold" onClick={handleDownloadFile}>
+                ⬇ 下载存档文件 (.json)
               </button>
-              <button className="gothic-btn gothic-btn-arcane" style={{ flex: 1 }} onClick={handleImport}>
-                📥 导入下方存档文本
+              <button
+                className="gothic-btn gothic-btn-arcane"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                ⬆ 导入存档文件 (.json)
+              </button>
+              <button className="gothic-btn" onClick={handleCopyExport}>
+                📋 复制 JSON 文本
+              </button>
+              <button className="gothic-btn" onClick={handleImport}>
+                📥 导入下方粘贴文本
               </button>
             </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={handleFileUpload}
+            />
             <textarea
               value={importText}
               onChange={(e) => setImportText(e.target.value)}

@@ -4,6 +4,7 @@ import { EudemonPanel, EudemonTab } from './components/EudemonPanel';
 import { ForgeInventoryPanel } from './components/ForgeInventoryPanel';
 import { GameHUD } from './components/GameHUD';
 import { MapTeleportPanel } from './components/MapTeleportPanel';
+import { NobilityModal } from './components/NobilityModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { sound } from './game/audio';
@@ -16,6 +17,7 @@ type ActiveModal =
   | { kind: 'eudemon'; tab: EudemonTab }
   | { kind: 'forge' }
   | { kind: 'map' }
+  | { kind: 'nobility' }
   | { kind: 'settings' };
 
 function detectViewport() {
@@ -86,9 +88,13 @@ export default function App() {
     }
 
     setLoadingPct(15);
-    await rendererRef.current.startPreload((done, total) => {
-      setLoadingPct(Math.round((done / Math.max(1, total)) * 100));
-    });
+    await rendererRef.current.startPreload(
+      (done, total) => {
+        setLoadingPct(Math.round((done / Math.max(1, total)) * 100));
+      },
+      engine.mapId,
+      engine.hero.classId
+    );
     setLoadingPct(null);
 
     engine.onUiUpdate = (nextSnap) => setSnap(nextSnap);
@@ -237,6 +243,10 @@ export default function App() {
       }
       if (e.code === 'KeyM') {
         setModal((m) => (m?.kind === 'map' ? null : { kind: 'map' }));
+        return;
+      }
+      if (e.code === 'KeyN') {
+        setModal((m) => (m?.kind === 'nobility' ? null : { kind: 'nobility' }));
         return;
       }
 
@@ -394,6 +404,8 @@ export default function App() {
           onDeployPet={(id) => engine.deployEudemon(id)}
           onFusePet={(id) => engine.fuseEudemon(id)}
           onRecallPet={(id) => engine.recallEudemon(id)}
+          onAdvanceTower={() => engine.advanceTowerFloor()}
+          onExitTower={() => engine.enterMap('cronus')}
           onOpenModal={(m) => {
             engine.setJoystick(0, 0);
             engine.setHoldingAttack(false);
@@ -402,6 +414,7 @@ export default function App() {
             else if (m === 'evolution') setModal({ kind: 'eudemon', tab: 'evolution' });
             else if (m === 'forge') setModal({ kind: 'forge' });
             else if (m === 'map') setModal({ kind: 'map' });
+            else if (m === 'nobility') setModal({ kind: 'nobility' });
             else if (m === 'settings') setModal({ kind: 'settings' });
           }}
           onMinimapClick={(wx, wy) => {
@@ -427,6 +440,7 @@ export default function App() {
           onClaimHatch={(idx, inst) => engine.claimHatchedEgg(idx, inst)}
           onBatchClaim={() => engine.batchClaimHatched()}
           onEvolve={(mId, sId, mode, clov) => engine.evolveEudemon(mId, sId, mode, clov)}
+          onBatchEvolve={(mId, mode, clov) => engine.batchEvolveEudemon(mId, mode, clov)}
           onBuyEgg={(spId) => engine.buyEggFromShop(spId)}
           onBuyItem={(itemId, cost) => engine.buyItemFromShop(itemId, cost)}
         />
@@ -446,19 +460,35 @@ export default function App() {
           snap={snap}
           onClose={() => setModal(null)}
           onTeleport={(mid, x, y) => engine.enterMap(mid, x, y)}
+          onEnterTower={(floor) => engine.enterMagicTower(floor)}
+        />
+      )}
+
+      {snap && modal?.kind === 'nobility' && (
+        <NobilityModal
+          snap={snap}
+          onDonate={(currency) => engine.donateForNobility(currency)}
+          onClose={() => setModal(null)}
         />
       )}
 
       {snap && modal?.kind === 'settings' && (
         <SettingsModal
+          heroName={snap.hero.name}
+          heroLevel={snap.hero.level}
           soundMuted={snap.soundMuted}
           bgmMuted={snap.bgmMuted}
+          hapticsEnabled={snap.hapticsEnabled}
           onToggleSound={() => {
             sound.toggleMute();
             engine.emitUiSnapshot(true);
           }}
           onToggleBgm={() => {
             sound.toggleBgm();
+            engine.emitUiSnapshot(true);
+          }}
+          onToggleHaptics={() => {
+            sound.toggleHaptics();
             engine.emitUiSnapshot(true);
           }}
           onToggleFullscreen={requestLandscapeFullscreen}

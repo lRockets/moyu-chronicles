@@ -1,5 +1,5 @@
 import React from 'react';
-import { EUDEMON_SPECIES, HERO_CLASSES, MAPS } from '../game/data';
+import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
 import { UiSnapshot } from '../game/types';
 import { MobileSkillCluster, VirtualJoystick } from './MobileControls';
 
@@ -22,7 +22,9 @@ interface Props {
   onDeployPet: (id: string) => void;
   onFusePet: (id: string) => void;
   onRecallPet: (id: string) => void;
-  onOpenModal: (modal: 'eudemon' | 'hatchery' | 'evolution' | 'forge' | 'map' | 'settings') => void;
+  onAdvanceTower: () => void;
+  onExitTower: () => void;
+  onOpenModal: (modal: 'eudemon' | 'hatchery' | 'evolution' | 'forge' | 'map' | 'nobility' | 'settings') => void;
   onMinimapClick: (worldX: number, worldY: number) => void;
 }
 
@@ -45,12 +47,25 @@ export const GameHUD: React.FC<Props> = ({
   onDeployPet,
   onFusePet,
   onRecallPet,
+  onAdvanceTower,
+  onExitTower,
   onOpenModal,
   onMinimapClick,
 }) => {
-  const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest } = snap;
+  const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const mapDef = MAPS[mapId];
+  const nobTier = NOBILITY_TIERS[hero.nobilityRank || 0] || NOBILITY_TIERS[0];
+  const comboColor =
+    hero.comboCount >= 100
+      ? '#f43f5e'
+      : hero.comboCount >= 50
+      ? '#fbbf24'
+      : hero.comboCount >= 25
+      ? '#c084fc'
+      : hero.comboCount >= 10
+      ? '#38bdf8'
+      : '#e2e8f0';
   const now = performance.now();
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;
@@ -83,9 +98,97 @@ export const GameHUD: React.FC<Props> = ({
       ? 'radial-gradient(circle, #211230, #0d0716)'
       : mapId === 'icefield'
       ? 'radial-gradient(circle, #0e2842, #06101c)'
-      : mapId === 'abyss'
+      : mapId === 'abyss' || mapId === 'tower'
       ? 'radial-gradient(circle, #2e0d24, #0d0414)'
       : 'radial-gradient(circle, #381814, #140808)';
+
+  const renderTowerHud = (compact: boolean) =>
+    tower && (
+      <div
+        className="gothic-panel"
+        style={{
+          padding: compact ? '4px 9px' : '6px 14px',
+          borderColor: tower.floorCleared ? '#fde047' : '#c084fc',
+          display: 'flex',
+          alignItems: 'center',
+          gap: compact ? 7 : 12,
+          pointerEvents: 'auto',
+          background: 'linear-gradient(90deg, rgba(46,16,78,0.92), rgba(16,10,28,0.94))',
+        }}
+      >
+        <span style={{ fontSize: compact ? 10.5 : 12.5, fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+          🗼 魔塔第 {tower.floor} 层
+        </span>
+        <span style={{ fontSize: compact ? 9.5 : 11, color: '#e9d5ff', whiteSpace: 'nowrap' }}>
+          {tower.floorCleared ? '✦ 本层已清空！' : `剩余敌人：${tower.remainingEnemies}`}
+        </span>
+        {tower.floorCleared ? (
+          <button
+            type="button"
+            className="gothic-btn gothic-btn-gold"
+            style={{ padding: compact ? '2px 8px' : '4px 10px', fontSize: compact ? 10 : 11.5 }}
+            onClick={onAdvanceTower}
+          >
+            ⚡ 下一层 (第{tower.floor + 1}层)
+            {snap.autoBattle && tower.nextFloorCountdown > 0 ? ` ${Math.ceil(tower.nextFloorCountdown)}s` : ''}
+          </button>
+        ) : (
+          <span style={{ fontSize: compact ? 9 : 10.5, color: '#fbbf24', whiteSpace: 'nowrap' }}>
+            最高 {tower.maxFloor} 层
+          </span>
+        )}
+        <button
+          type="button"
+          className="gothic-btn"
+          style={{ padding: compact ? '2px 6px' : '3px 8px', fontSize: compact ? 9.5 : 10.5 }}
+          onClick={onExitTower}
+        >
+          回城
+        </button>
+      </div>
+    );
+
+  const renderComboMeter = (compact: boolean) =>
+    hero.comboCount >= 2 && (
+      <div
+        style={{
+          pointerEvents: 'none',
+          textAlign: 'right',
+          padding: compact ? '3px 8px' : '5px 12px',
+          borderRadius: 6,
+          background: 'linear-gradient(90deg, rgba(10,6,18,0.18), rgba(14,8,24,0.82))',
+          borderRight: `3px solid ${comboColor}`,
+        }}
+      >
+        <div
+          style={{
+            fontSize: compact ? 17 : 26,
+            fontWeight: 900,
+            lineHeight: 1,
+            color: comboColor,
+            textShadow: `0 0 12px ${comboColor}aa, 0 2px 3px #000`,
+            fontStyle: 'italic',
+          }}
+        >
+          {hero.comboCount}{' '}
+          <span style={{ fontSize: compact ? 10 : 12, fontStyle: 'normal', letterSpacing: '0.08em' }}>COMBO</span>
+        </div>
+        {snap.comboBonusPct > 0 && (
+          <div style={{ fontSize: compact ? 9 : 10.5, fontWeight: 800, color: '#fde047', marginTop: 2 }}>
+            {hero.comboCount >= 100 ? '★战神连斩 ' : ''}伤害+{snap.comboBonusPct}%
+          </div>
+        )}
+        <div style={{ width: compact ? 68 : 96, height: 3, background: 'rgba(255,255,255,0.18)', borderRadius: 2, marginLeft: 'auto', marginTop: 3, overflow: 'hidden' }}>
+          <div
+            style={{
+              width: `${Math.min(100, (hero.comboTimer / 4.2) * 100)}%`,
+              height: '100%',
+              background: comboColor,
+            }}
+          />
+        </div>
+      </div>
+    );
 
   const renderTargetBar = (compact: boolean) =>
     selectedTarget && (
@@ -121,7 +224,7 @@ export const GameHUD: React.FC<Props> = ({
             }}
           >
             {selectedTarget.isBoss
-              ? `☠ [${
+              ? `${selectedTarget.enraged ? '🔥[狂暴] ' : '☠ '}[${
                   selectedTarget.bossTier === 'mythic'
                     ? '神话'
                     : selectedTarget.bossTier === 'elite'
@@ -258,9 +361,9 @@ export const GameHUD: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div style={{ height: 7, background: '#09050a', border: '1px solid rgba(239,68,68,0.45)', borderRadius: 3, overflow: 'hidden', marginTop: 3, position: 'relative' }}>
+              <div style={{ height: 9.5, background: '#09050a', border: '1px solid rgba(239,68,68,0.45)', borderRadius: 3, overflow: 'hidden', marginTop: 3, position: 'relative' }}>
                 <div style={{ width: `${hpPct}%`, height: '100%', background: 'linear-gradient(90deg, #991b1b, #ef4444)' }} />
-                <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 7.5, fontWeight: 800, color: '#fff' }}>
+                <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 8, lineHeight: 1, fontWeight: 800, color: '#fff', textShadow: '0 1px 1px #000' }}>
                   {Math.ceil(hero.hp)}/{hero.maxHp}
                 </span>
               </div>
@@ -357,35 +460,42 @@ export const GameHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* TOP-CENTER: Compact Target HP Bar */}
-        <div style={{ position: 'absolute', top: 'max(6px, env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)' }}>
+        {/* TOP-CENTER: Stacked Target HP Bar + Tower Floor HUD + Non-Overlapping Announcement Banner */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 'max(6px, env(safe-area-inset-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 4,
+            maxWidth: 'calc(100vw - 455px)',
+            zIndex: 15,
+          }}
+        >
           {renderTargetBar(true)}
+          {renderTowerHud(true)}
+          {bossBanner && (
+            <div
+              className="gothic-panel boss-banner"
+              style={{
+                padding: '3px 10px',
+                borderColor: bossBanner.color,
+                color: '#fef08a',
+                fontWeight: 900,
+                fontSize: 10.5,
+                lineHeight: 1.3,
+                background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
+                maxWidth: '100%',
+                textAlign: 'center',
+              }}
+            >
+              {bossBanner.text}
+            </div>
+          )}
         </div>
-
-        {/* Horizontal Boss Announcement Banner */}
-        {bossBanner && (
-          <div
-            className="gothic-panel boss-banner"
-            style={{
-              position: 'absolute',
-              top: selectedTarget ? 50 : 10,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              padding: '4px 14px',
-              borderColor: bossBanner.color,
-              color: '#fef08a',
-              fontWeight: 900,
-              fontSize: 11.5,
-              background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
-              width: 'max-content',
-              maxWidth: 'min(420px, calc(100vw - 380px))',
-              textAlign: 'center',
-              zIndex: 15,
-            }}
-          >
-            {bossBanner.text}
-          </div>
-        )}
 
         {/* TOP-RIGHT: Compact Minimap + Quick Feature Pills */}
         <div
@@ -399,11 +509,11 @@ export const GameHUD: React.FC<Props> = ({
             pointerEvents: 'auto',
           }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: 4 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, auto)', gap: 3 }}>
             <button
               type="button"
               className="gothic-btn gothic-btn-gold"
-              style={{ padding: '4px 7px', fontSize: 10.5, position: 'relative' }}
+              style={{ padding: '4px 6px', fontSize: 10, position: 'relative' }}
               onClick={() => onOpenModal('eudemon')}
             >
               🐉幻兽
@@ -413,14 +523,20 @@ export const GameHUD: React.FC<Props> = ({
                 </span>
               )}
             </button>
-            <button type="button" className="gothic-btn gothic-btn-crimson" style={{ padding: '4px 7px', fontSize: 10.5 }} onClick={() => onOpenModal('evolution')}>
+            <button type="button" className="gothic-btn gothic-btn-crimson" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('evolution')}>
               ✦幻化
             </button>
-            <button type="button" className="gothic-btn gothic-btn-arcane" style={{ padding: '4px 7px', fontSize: 10.5 }} onClick={() => onOpenModal('hatchery')}>
+            <button type="button" className="gothic-btn gothic-btn-gold" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('nobility')}>
+              👑爵位
+            </button>
+            <button type="button" className="gothic-btn gothic-btn-arcane" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('hatchery')}>
               🥚孵化
             </button>
-            <button type="button" className="gothic-btn" style={{ padding: '4px 7px', fontSize: 10.5 }} onClick={() => onOpenModal('forge')}>
+            <button type="button" className="gothic-btn" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('forge')}>
               ⚒锻造
+            </button>
+            <button type="button" className="gothic-btn gothic-btn-arcane" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('map')}>
+              🗼魔塔
             </button>
           </div>
 
@@ -521,6 +637,17 @@ export const GameHUD: React.FC<Props> = ({
           <VirtualJoystick onMove={onJoystickMove} />
         </div>
 
+        {/* Mobile Combo Counter */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 'calc(max(6px, env(safe-area-inset-top)) + 98px)',
+            right: 'max(10px, env(safe-area-inset-right))',
+          }}
+        >
+          {renderComboMeter(true)}
+        </div>
+
         {/* BOTTOM-RIGHT: ARPG Fan Skill Wheel + Dash + Lock Boss + Mount */}
         <div
           style={{
@@ -614,7 +741,24 @@ export const GameHUD: React.FC<Props> = ({
                 战力 {hero.battlePower}
               </span>
             </div>
-            <div style={{ fontSize: 10.5, color: '#d4a44e', marginTop: 2 }}>{hero.nobilityTitle}</div>
+            <button
+              type="button"
+              onClick={() => onOpenModal('nobility')}
+              title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
+              style={{
+                background: 'rgba(120,53,15,0.28)',
+                border: `1px solid ${nobTier.color}66`,
+                borderRadius: 4,
+                padding: '1px 6px',
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: nobTier.color,
+                marginTop: 3,
+                cursor: 'pointer',
+              }}
+            >
+              {nobTier.badge} {hero.nobilityTitle} ▸
+            </button>
             <div style={{ display: 'flex', gap: 10, marginTop: 5, fontSize: 11, fontWeight: 700 }}>
               <span style={{ color: '#fbbf24' }}>◈ {hero.magicStones} 魔石</span>
               <span style={{ color: '#e5d4a1' }}>🪙 {hero.gold.toLocaleString()}</span>
@@ -771,7 +915,7 @@ export const GameHUD: React.FC<Props> = ({
         )}
       </div>
 
-      {/* TOP-CENTER: TARGET / BOSS HP BAR */}
+      {/* TOP-CENTER: TARGET / BOSS HP BAR + MAGIC TOWER BAR + NON-OVERLAPPING BANNER */}
       <div
         style={{
           position: 'absolute',
@@ -781,38 +925,34 @@ export const GameHUD: React.FC<Props> = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 8,
-          maxWidth: 'calc(100vw - 520px)',
+          gap: 6,
+          maxWidth: 'min(520px, calc(100vw - 620px))',
+          zIndex: 15,
         }}
       >
         {renderTargetBar(false)}
+        {renderTowerHud(false)}
+        {bossBanner && (
+          <div
+            className="gothic-panel boss-banner"
+            style={{
+              padding: '6px 18px',
+              borderColor: bossBanner.color,
+              color: '#fef08a',
+              fontWeight: 900,
+              fontSize: 13,
+              lineHeight: 1.35,
+              letterSpacing: '0.04em',
+              background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
+              boxShadow: `0 0 24px ${bossBanner.color}88`,
+              maxWidth: '100%',
+              textAlign: 'center',
+            }}
+          >
+            {bossBanner.text}
+          </div>
+        )}
       </div>
-
-      {bossBanner && (
-        <div
-          className="gothic-panel boss-banner"
-          style={{
-            position: 'absolute',
-            top: selectedTarget ? 86 : 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            padding: '7px 22px',
-            borderColor: bossBanner.color,
-            color: '#fef08a',
-            fontWeight: 900,
-            fontSize: 13.5,
-            letterSpacing: '0.06em',
-            background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
-            boxShadow: `0 0 28px ${bossBanner.color}88`,
-            width: 'max-content',
-            maxWidth: 'min(540px, calc(100vw - 540px))',
-            textAlign: 'center',
-            zIndex: 15,
-          }}
-        >
-          {bossBanner.text}
-        </div>
-      )}
 
       {/* TOP-RIGHT: GOTHIC MINIMAP + FEATURE BUTTONS */}
       <div
@@ -904,7 +1044,16 @@ export const GameHUD: React.FC<Props> = ({
           <button className="gothic-btn" onClick={() => onOpenModal('forge')}>
             ⚒ 锻造/背包 [B]
           </button>
+          <button className="gothic-btn gothic-btn-gold" onClick={() => onOpenModal('nobility')}>
+            👑 爵位殿堂 [N]
+          </button>
+          <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('map')}>
+            🗼 无限魔塔 [M]
+          </button>
         </div>
+
+        {/* Desktop Combo Counter */}
+        <div style={{ marginTop: 6 }}>{renderComboMeter(false)}</div>
       </div>
 
       {/* BOTTOM-LEFT: CLASSIC WORLD LOG */}

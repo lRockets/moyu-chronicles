@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { EQUIP_SLOT_LABELS, HERO_CLASSES, QUALITY_META } from '../game/data';
+import { AFFIX_TIER_COLORS, EQUIP_SLOT_LABELS, getSetResonance, HERO_CLASSES, QUALITY_META } from '../game/data';
 import { EquipSlot, UiSnapshot } from '../game/types';
 
 interface Props {
   snap: UiSnapshot;
   onClose: () => void;
-  onForge: (slot: EquipSlot, type: 'soul' | 'quality' | 'level' | 'gem') => { ok: boolean; message: string };
+  onForge: (slot: EquipSlot, type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge') => { ok: boolean; message: string };
   onUseItem: (itemId: string) => string | null;
 }
 
@@ -17,6 +17,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
 
   const eq = snap.hero.equipment[selectedSlot];
   const qMeta = QUALITY_META[eq.quality];
+  const resonance = getSetResonance(snap.hero.equipment);
 
   const getCount = (id: string) => snap.bag.find((b) => b.itemId === id)?.count || 0;
 
@@ -76,8 +77,28 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', overflow: 'hidden' }}>
           {/* Left: Equipment Forge */}
           <div className="gothic-scroll" style={{ padding: 12, borderRight: '1px solid rgba(212,164,78,0.28)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: '#d4a44e' }}>
-              ⚔ 穿戴装备（魔魂 +9 紫金神辉，+12 激发终极圣焰光环与六翼外观！）
+            {/* Set Resonance Banner */}
+            <div
+              className="gothic-card"
+              style={{
+                padding: '8px 11px',
+                borderColor: resonance.color + '99',
+                background: resonance.tier >= 3
+                  ? 'linear-gradient(90deg, rgba(120,53,15,0.4), rgba(14,10,20,0.92))'
+                  : 'rgba(12,8,18,0.85)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 900, color: resonance.color }}>
+                  ✨ {resonance.label}
+                </span>
+                {resonance.tier > 0 && (
+                  <span style={{ fontSize: 11, fontWeight: 800, color: '#fde047' }}>
+                    +{resonance.bpBonus}战 · 全攻防+{resonance.statPct}%{resonance.critPct > 0 ? ` · 暴击+${resonance.critPct}%` : ''}
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 10.5, color: '#bfb093', marginTop: 2 }}>{resonance.nextHint}</div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
@@ -109,6 +130,21 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                       宝石洞：{'◆'.repeat(item.sockets || 0)}
                       {'◇'.repeat(Math.max(0, 3 - (item.sockets || 0)))}
                     </div>
+                    {item.affix && (
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 9.5,
+                          fontWeight: 700,
+                          color: AFFIX_TIER_COLORS[item.affix.tier],
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        ✦ {item.affix.label}
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -136,10 +172,24 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                 </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginTop: 4 }}>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  padding: '5px 9px',
+                  borderRadius: 4,
+                  background: 'rgba(8,6,14,0.7)',
+                  border: `1px solid ${eq.affix ? AFFIX_TIER_COLORS[eq.affix.tier] + '77' : 'rgba(158,121,58,0.28)'}`,
+                  color: eq.affix ? AFFIX_TIER_COLORS[eq.affix.tier] : '#9e8f75',
+                  fontWeight: 700,
+                }}
+              >
+                {eq.affix ? `✦ 洗炼神性词条：${eq.affix.label}` : '✧ 尚未洗炼词条（点击下方「词条洗炼」赋予随机强力属性）'}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginTop: 2 }}>
                 <button
                   className="gothic-btn gothic-btn-crimson"
-                  style={{ flexDirection: 'column', padding: '9px 8px' }}
+                  style={{ flexDirection: 'column', padding: '8px 8px' }}
                   onClick={() => {
                     const r = onForge(selectedSlot, 'soul');
                     setNotice({ ok: r.ok, text: r.message });
@@ -151,7 +201,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
 
                 <button
                   className="gothic-btn gothic-btn-gold"
-                  style={{ flexDirection: 'column', padding: '9px 8px' }}
+                  style={{ flexDirection: 'column', padding: '8px 8px' }}
                   onClick={() => {
                     const r = onForge(selectedSlot, 'quality');
                     setNotice({ ok: r.ok, text: r.message });
@@ -163,7 +213,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
 
                 <button
                   className="gothic-btn gothic-btn-arcane"
-                  style={{ flexDirection: 'column', padding: '9px 8px' }}
+                  style={{ flexDirection: 'column', padding: '8px 8px' }}
                   onClick={() => {
                     const r = onForge(selectedSlot, 'gem');
                     setNotice({ ok: r.ok, text: r.message });
@@ -175,7 +225,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
 
                 <button
                   className="gothic-btn"
-                  style={{ flexDirection: 'column', padding: '9px 8px' }}
+                  style={{ flexDirection: 'column', padding: '8px 8px' }}
                   onClick={() => {
                     const r = onForge(selectedSlot, 'level');
                     setNotice({ ok: r.ok, text: r.message });
@@ -183,6 +233,18 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                 >
                   <span>⚔ 幻魔晶石升级 (+5级)</span>
                   <span style={{ fontSize: 10.5, color: '#cbd5e1' }}>幻魔晶石：{getCount('phantom_stone')}</span>
+                </button>
+
+                <button
+                  className="gothic-btn gothic-btn-gold"
+                  style={{ gridColumn: '1 / -1', padding: '8px 10px', justifyContent: 'space-between' }}
+                  onClick={() => {
+                    const r = onForge(selectedSlot, 'reforge');
+                    setNotice({ ok: r.ok, text: r.message });
+                  }}
+                >
+                  <span>🎲 装备词条洗炼（暴击/吸血/战力/爆率/神性词条）</span>
+                  <span style={{ fontSize: 11, color: '#fef08a' }}>消耗 3,000 金币</span>
                 </button>
               </div>
             </div>

@@ -23,6 +23,7 @@ interface AudioPrefs {
   bgmMuted?: boolean;
   sfxVolume?: number;
   bgmVolume?: number;
+  hapticsEnabled?: boolean;
 }
 
 class SoundManager {
@@ -37,6 +38,7 @@ class SoundManager {
 
   public muted = false;
   public bgmMuted = false;
+  public hapticsEnabled = true;
   public sfxVolume = 0.88;
   public bgmVolume = 0.65;
 
@@ -59,6 +61,7 @@ class SoundManager {
       if (typeof prefs.bgmMuted === 'boolean') this.bgmMuted = prefs.bgmMuted;
       if (typeof prefs.sfxVolume === 'number') this.sfxVolume = Math.max(0, Math.min(1, prefs.sfxVolume));
       if (typeof prefs.bgmVolume === 'number') this.bgmVolume = Math.max(0, Math.min(1, prefs.bgmVolume));
+      if (typeof prefs.hapticsEnabled === 'boolean') this.hapticsEnabled = prefs.hapticsEnabled;
     } catch {
       // ignore storage errors
     }
@@ -72,6 +75,7 @@ class SoundManager {
         bgmMuted: this.bgmMuted,
         sfxVolume: this.sfxVolume,
         bgmVolume: this.bgmVolume,
+        hapticsEnabled: this.hapticsEnabled,
       };
       localStorage.setItem(AUDIO_PREFS_KEY, JSON.stringify(prefs));
     } catch {
@@ -230,6 +234,22 @@ class SoundManager {
       this.bgmBus.gain.setTargetAtTime(this.bgmMuted ? 0 : this.bgmVolume, this.ctx.currentTime, 0.03);
     }
     this.savePrefs();
+  }
+
+  public toggleHaptics(): boolean {
+    this.hapticsEnabled = !this.hapticsEnabled;
+    if (this.hapticsEnabled) this.vibrate(18);
+    this.savePrefs();
+    return this.hapticsEnabled;
+  }
+
+  public vibrate(pattern: number | number[]) {
+    if (!this.hapticsEnabled || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // ignore unsupported or blocked vibration
+    }
   }
 
   public toggleMute(): boolean {

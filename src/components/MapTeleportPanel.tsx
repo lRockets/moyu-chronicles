@@ -6,6 +6,7 @@ interface Props {
   snap: UiSnapshot;
   onClose: () => void;
   onTeleport: (mapId: MapId, x?: number, y?: number) => void;
+  onEnterTower: (floor?: number) => void;
 }
 
 const MAP_LIST: MapId[] = ['cronus', 'treeheart', 'swamp', 'gobi', 'icefield', 'abyss'];
@@ -19,9 +20,12 @@ const BOSS_DROP_SUMMARY: Record<string, string> = {
   boss_demon_emperor: '灵魂晶石×6~9、极品XO蛋×3~5、必爆奇迹龙蛋 + 烈焰年兽蛋×1~2、800魔石',
 };
 
-export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport }) => {
+export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower }) => {
   const now = performance.now();
   const slain = new Set(snap.hero.slainBossIds || []);
+  const maxFloor = snap.hero.towerMaxFloor || 0;
+  const nextFloor = maxFloor + 1;
+  const nextRecBp = 32 + (nextFloor - 1) * 24;
 
   return (
     <div
@@ -66,6 +70,57 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport })
         </div>
 
         <div className="gothic-scroll" style={{ padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Infinite Magic Tower Featured Dungeon Banner */}
+          <div
+            className="gothic-card gothic-card-active"
+            style={{
+              padding: '12px 15px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              background: 'linear-gradient(95deg, rgba(68,20,108,0.68), rgba(20,12,38,0.92), rgba(120,38,18,0.52))',
+              borderColor: '#c084fc',
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 16, fontWeight: 900, color: '#fde047' }}>🗼 无限魔塔 · 幻境爬塔副本</span>
+                <span style={{ fontSize: 11, fontWeight: 800, padding: '1px 7px', borderRadius: 4, background: 'rgba(168,85,247,0.35)', border: '1px solid #c084fc', color: '#f3e8ff' }}>
+                  最高纪录：第 {maxFloor} 层
+                </span>
+                <span style={{ fontSize: 11, color: '#fbbf24' }}>下层推荐战力 {nextRecBp}+</span>
+              </div>
+              <div style={{ fontSize: 11.5, color: '#dfd2b5', marginTop: 4 }}>
+                每层镇守精英与魔塔领主，首通必奖海量魔石（{130 + nextFloor * 55} 魔石+）、灵魂晶石、爵位值；每 2/3/5 层加赠战力宝石、XO 蛋与绝版技能书！
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+              {maxFloor >= 1 && (
+                <button
+                  className="gothic-btn"
+                  onClick={() => {
+                    onEnterTower(maxFloor);
+                    onClose();
+                  }}
+                >
+                  ↺ 重刷第 {maxFloor} 层
+                </button>
+              )}
+              <button
+                className="gothic-btn gothic-btn-crimson"
+                style={{ padding: '8px 16px', fontSize: 13 }}
+                onClick={() => {
+                  onEnterTower(nextFloor);
+                  onClose();
+                }}
+              >
+                🗼 挑战第 {nextFloor} 层
+              </button>
+            </div>
+          </div>
+
           {/* 6-Region Stage Roadmap Grid */}
           <div>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#d4a44e', marginBottom: 8 }}>

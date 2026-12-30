@@ -1,5 +1,6 @@
 import {
   BagItem,
+  EquipAffix,
   EquipSlot,
   EquipmentItem,
   EudemonSpecies,
@@ -9,6 +10,9 @@ import {
   MapDef,
   MapId,
   MonsterTemplate,
+  NobilityTierDef,
+  QuestDef,
+  SetResonanceInfo,
 } from './types';
 
 export const QUALITY_META: Record<
@@ -32,7 +36,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     subtitle: '近战连斩 · 合体霸主',
     description:
       '亚特大陆最悍勇的近战霸主。配合凯隆与双防幻兽合体，拥有极高物理爆发与生存能力，招牌「飞天连斩」六连残影秒杀强敌。',
-    portrait: './assets/hero_warrior.jpg',
+    portrait: './assets/hero_warrior.webp',
     accentColor: '#f59e0b',
     wingColor: '#fbbf24',
     baseHp: 980,
@@ -123,7 +127,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     subtitle: '远程天雷 · 毁灭群伤',
     description:
       '掌控雷霆与烈焰的秘法主宰。搭配莎菲与双防幻兽，远距离「爆雷术」精准点杀野外 BOSS，大范围火旋风刷怪效率无双。',
-    portrait: './assets/hero_mage.jpg',
+    portrait: './assets/hero_mage.webp',
     accentColor: '#38bdf8',
     wingColor: '#60a5fa',
     baseHp: 740,
@@ -214,7 +218,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     subtitle: '极速连击 · 猩红吸血',
     description:
       '源自暗夜古堡的血统贵族。攻速迅捷如鬼魅，招牌「血影轮回」猩红爪影极速连段同时汲取敌血续航，单挑精品 BOSS 如鱼得水。',
-    portrait: './assets/hero_vampire.jpg',
+    portrait: './assets/hero_vampire.webp',
     accentColor: '#f43f5e',
     wingColor: '#e11d48',
     baseHp: 880,
@@ -307,7 +311,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '烈焰战魂',
     role: 'patk',
     rarity: 'rare',
-    portrait: './assets/pet_kailong.jpg',
+    portrait: './assets/pet_kailong.webp',
     primaryColor: '#f59e0b',
     auraColor: '#ef4444',
     shape: 'knight',
@@ -329,7 +333,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '星辉魔灵',
     role: 'matk',
     rarity: 'rare',
-    portrait: './assets/pet_shafei.jpg',
+    portrait: './assets/pet_shafei.webp',
     primaryColor: '#38bdf8',
     auraColor: '#818cf8',
     shape: 'fairy',
@@ -351,7 +355,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '不朽壁垒',
     role: 'def',
     rarity: 'rare',
-    portrait: './assets/pet_shuangfang.jpg',
+    portrait: './assets/pet_shuangfang.webp',
     primaryColor: '#eab308',
     auraColor: '#fef08a',
     shape: 'guardian',
@@ -373,7 +377,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '幽冥龙影',
     role: 'patk',
     rarity: 'epic',
-    portrait: './assets/pet_shadow_dragon.jpg',
+    portrait: './assets/pet_shadow_dragon.webp',
     primaryColor: '#34d399',
     auraColor: '#a855f7',
     shape: 'shadow_dragon',
@@ -396,7 +400,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '紫雷古龙',
     role: 'hybrid',
     rarity: 'epic',
-    portrait: './assets/pet_miracle_dragon.jpg',
+    portrait: './assets/pet_miracle_dragon.webp',
     primaryColor: '#a855f7',
     auraColor: '#38bdf8',
     shape: 'dragon',
@@ -419,7 +423,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '绝版圣兽',
     role: 'hybrid',
     rarity: 'legendary',
-    portrait: './assets/pet_nianshou.jpg',
+    portrait: './assets/pet_nianshou.webp',
     primaryColor: '#ef4444',
     auraColor: '#fbbf24',
     shape: 'beast',
@@ -442,7 +446,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '万能幻化副宠',
     role: 'hybrid',
     rarity: 'common',
-    portrait: './assets/pet_shafei.jpg',
+    portrait: './assets/pet_shafei.webp',
     primaryColor: '#22d3ee',
     auraColor: '#facc15',
     shape: 'spirit_o',
@@ -465,7 +469,7 @@ export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
     title: '高星万能副宠',
     role: 'hybrid',
     rarity: 'epic',
-    portrait: './assets/pet_miracle_dragon.jpg',
+    portrait: './assets/pet_miracle_dragon.webp',
     primaryColor: '#fbbf24',
     auraColor: '#f43f5e',
     shape: 'spirit_o',
@@ -760,7 +764,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'none',
     width: 1700,
     height: 1150,
-    tileAsset: './assets/tile_cronus.jpg',
+    tileAsset: './assets/tile_cronus.webp',
     ambientTint: 'rgba(18, 12, 26, 0.22)',
     fogColor: '#0c0912',
     spawnX: 850,
@@ -859,7 +863,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'spores',
     width: 2200,
     height: 1500,
-    tileAsset: './assets/tile_treeheart.jpg',
+    tileAsset: './assets/tile_treeheart.webp',
     ambientTint: 'rgba(6, 20, 18, 0.2)',
     fogColor: '#071211',
     spawnX: 250,
@@ -912,7 +916,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'spores',
     width: 2250,
     height: 1520,
-    tileAsset: './assets/tile_swamp.jpg',
+    tileAsset: './assets/tile_swamp.webp',
     ambientTint: 'rgba(18, 8, 28, 0.22)',
     fogColor: '#0e0717',
     spawnX: 250,
@@ -974,7 +978,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'embers',
     width: 2400,
     height: 1600,
-    tileAsset: './assets/tile_gobi.jpg',
+    tileAsset: './assets/tile_gobi.webp',
     ambientTint: 'rgba(28, 8, 6, 0.22)',
     fogColor: '#140808',
     spawnX: 250,
@@ -1035,7 +1039,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'snow',
     width: 2400,
     height: 1600,
-    tileAsset: './assets/tile_ice.jpg',
+    tileAsset: './assets/tile_ice.webp',
     ambientTint: 'rgba(6, 18, 34, 0.22)',
     fogColor: '#06101c',
     spawnX: 250,
@@ -1096,7 +1100,7 @@ export const MAPS: Record<MapId, MapDef> = {
     ambientWeather: 'embers',
     width: 2450,
     height: 1620,
-    tileAsset: './assets/tile_abyss.jpg',
+    tileAsset: './assets/tile_abyss.webp',
     ambientTint: 'rgba(22, 6, 30, 0.24)',
     fogColor: '#0d0414',
     spawnX: 250,
@@ -1137,6 +1141,44 @@ export const MAPS: Record<MapId, MapDef> = {
       { x: 1460, y: 1080, kind: 'brazier', scale: 1.15 },
       { x: 1890, y: 800, kind: 'lava_altar', scale: 1.5 },
       { x: 1890, y: 520, kind: 'swamp_ruin', scale: 1.2 },
+    ],
+  },
+  tower: {
+    id: 'tower',
+    stageNum: 6,
+    name: '无限魔塔 · 幻境迷宫',
+    subtitle: '无尽爬塔试炼 · 每层镇守精英与魔塔领主，层数越高爆落越逆天！',
+    recommendedBp: 40,
+    isSafeZone: false,
+    ambientWeather: 'spores',
+    width: 1520,
+    height: 1120,
+    tileAsset: './assets/tile_abyss.webp',
+    ambientTint: 'rgba(18, 12, 42, 0.22)',
+    fogColor: '#090516',
+    spawnX: 280,
+    spawnY: 560,
+    portals: [
+      {
+        id: 'tower_exit_cronus',
+        x: 150,
+        y: 560,
+        targetMap: 'cronus',
+        targetX: 850,
+        targetY: 640,
+        label: '退出魔塔 → 卡诺萨城',
+        color: '#fbbf24',
+      },
+    ],
+    npcs: [],
+    props: [
+      { x: 480, y: 270, kind: 'pillar', scale: 1.2 },
+      { x: 1040, y: 270, kind: 'pillar', scale: 1.2 },
+      { x: 480, y: 850, kind: 'pillar', scale: 1.2 },
+      { x: 1040, y: 850, kind: 'pillar', scale: 1.2 },
+      { x: 760, y: 310, kind: 'brazier', scale: 1.1 },
+      { x: 760, y: 810, kind: 'brazier', scale: 1.1 },
+      { x: 1220, y: 560, kind: 'statue', scale: 1.25 },
     ],
   },
 };
@@ -1734,6 +1776,25 @@ export const QUEST_CHAIN: import('./types').QuestDef[] = [
   },
 ];
 
+export const NOBILITY_TIERS: NobilityTierDef[] = [
+  { rank: 0, title: '◇ 见习骑士 ◇', badge: '◇', scoreRequired: 0, bpBonus: 0, dropBonusPct: 0, color: '#cbd5e1', auraColor: '#94a3b8' },
+  { rank: 1, title: '◆ 亚特勋爵 ◆', badge: '🛡', scoreRequired: 100, bpBonus: 5, dropBonusPct: 6, color: '#4ade80', auraColor: '#22c55e' },
+  { rank: 2, title: '◆ 帝国男爵 ◆', badge: '⚜', scoreRequired: 260, bpBonus: 11, dropBonusPct: 12, color: '#38bdf8', auraColor: '#0ea5e9' },
+  { rank: 3, title: '◆ 卡诺萨子爵 ◆', badge: '⚜', scoreRequired: 550, bpBonus: 19, dropBonusPct: 18, color: '#a855f7', auraColor: '#c084fc' },
+  { rank: 4, title: '★ 荣耀伯爵 ★', badge: '★', scoreRequired: 1050, bpBonus: 30, dropBonusPct: 26, color: '#fbbf24', auraColor: '#f59e0b' },
+  { rank: 5, title: '★ 圣域侯爵 ★', badge: '♛', scoreRequired: 1900, bpBonus: 44, dropBonusPct: 35, color: '#fb923c', auraColor: '#ea580c' },
+  { rank: 6, title: '♛ 至尊公爵 ♛', badge: '♛', scoreRequired: 3300, bpBonus: 62, dropBonusPct: 46, color: '#f43f5e', auraColor: '#e11d48' },
+  { rank: 7, title: '♛ 亚特国王 ♛', badge: '👑', scoreRequired: 5500, bpBonus: 88, dropBonusPct: 60, color: '#fde047', auraColor: '#facc15' },
+];
+
+export function getNobilityTierByScore(score: number): NobilityTierDef {
+  let current = NOBILITY_TIERS[0];
+  for (const tier of NOBILITY_TIERS) {
+    if (score >= tier.scoreRequired) current = tier;
+  }
+  return current;
+}
+
 export function getNobilityTitle(bp: number): string {
   if (bp >= 460) return '♛ 混沌魔域主宰 ♛';
   if (bp >= 350) return '✦ 亚特战神王 ✦';
@@ -1743,4 +1804,109 @@ export function getNobilityTitle(bp: number): string {
   if (bp >= 60) return '◆ 卡诺萨子爵 ◆';
   if (bp >= 30) return '◆ 亚特男爵 ◆';
   return '◇ 见习骑士 ◇';
+}
+
+const AFFIX_TEMPLATES: Array<{
+  id: string;
+  name: string;
+  stat: EquipAffix['stat'];
+  ranges: Record<EquipAffix['tier'], [number, number]>;
+  format: (v: number) => string;
+}> = [
+  { id: 'affix_crit', name: '狂暴之刃', stat: 'crit', ranges: { common: [2, 3], rare: [4, 5], epic: [6, 7], mythic: [8, 10] }, format: (v) => `暴击率 +${v}%` },
+  { id: 'affix_patk', name: '泰坦之力', stat: 'patkPct', ranges: { common: [4, 6], rare: [7, 10], epic: [11, 15], mythic: [16, 22] }, format: (v) => `物攻 +${v}%` },
+  { id: 'affix_matk', name: '奥术洪流', stat: 'matkPct', ranges: { common: [4, 6], rare: [7, 10], epic: [11, 15], mythic: [16, 22] }, format: (v) => `魔攻 +${v}%` },
+  { id: 'affix_leech', name: '嗜血渴求', stat: 'lifesteal', ranges: { common: [1, 2], rare: [3, 4], epic: [5, 6], mythic: [7, 9] }, format: (v) => `攻击吸血 +${v}%` },
+  { id: 'affix_hp', name: '不朽壁垒', stat: 'hpPct', ranges: { common: [5, 8], rare: [9, 13], epic: [14, 18], mythic: [19, 26] }, format: (v) => `最大生命 +${v}%` },
+  { id: 'affix_bp', name: '战神威压', stat: 'bp', ranges: { common: [2, 3], rare: [4, 6], epic: [7, 9], mythic: [10, 14] }, format: (v) => `额外战力 +${v}` },
+  { id: 'affix_spd', name: '疾风迅影', stat: 'speedPct', ranges: { common: [3, 4], rare: [5, 7], epic: [8, 10], mythic: [11, 15] }, format: (v) => `移速 +${v}%` },
+  { id: 'affix_drop', name: '寻宝鸿运', stat: 'dropPct', ranges: { common: [4, 7], rare: [8, 12], epic: [13, 18], mythic: [19, 25] }, format: (v) => `极品爆率 +${v}%` },
+];
+
+export const AFFIX_TIER_COLORS: Record<EquipAffix['tier'], string> = {
+  common: '#cbd5e1',
+  rare: '#38bdf8',
+  epic: '#c084fc',
+  mythic: '#fde047',
+};
+
+export function rollEquipmentAffix(): EquipAffix {
+  const tpl = AFFIX_TEMPLATES[Math.floor(Math.random() * AFFIX_TEMPLATES.length)];
+  const r = Math.random();
+  const tier: EquipAffix['tier'] =
+    r < 0.14 ? 'mythic' : r < 0.4 ? 'epic' : r < 0.74 ? 'rare' : 'common';
+  const [min, max] = tpl.ranges[tier];
+  const value = min + Math.floor(Math.random() * (max - min + 1));
+  return {
+    id: tpl.id,
+    name: tpl.name,
+    stat: tpl.stat,
+    value,
+    tier,
+    label: `${tpl.name} · ${tpl.format(value)}`,
+  };
+}
+
+export function getSetResonance(equipment: Record<EquipSlot, EquipmentItem>): SetResonanceInfo {
+  const items = Object.values(equipment);
+  const minIdx = Math.min(...items.map((e) => QUALITY_ORDER.indexOf(e.quality)));
+  if (minIdx >= 4) {
+    return {
+      tier: 4,
+      label: '★ 至尊神器共鸣 (6/6 极品神器)',
+      minQuality: 'divine',
+      bpBonus: 48,
+      statPct: 32,
+      critPct: 12,
+      color: '#fde047',
+      nextHint: '已触发最高神域套装流光光阵！',
+    };
+  }
+  if (minIdx >= 3) {
+    return {
+      tier: 3,
+      label: '✦ 圣殿精品共鸣 (6/6 精品)',
+      minQuality: 'elite',
+      bpBonus: 28,
+      statPct: 20,
+      critPct: 6,
+      color: '#fbbf24',
+      nextHint: '全身升至【极品神器】激活至尊金色神环 (+48战/攻防+32%)',
+    };
+  }
+  if (minIdx >= 2) {
+    return {
+      tier: 2,
+      label: '◆ 星辉上品共鸣 (6/6 上品)',
+      minQuality: 'superior',
+      bpBonus: 16,
+      statPct: 12,
+      critPct: 3,
+      color: '#c084fc',
+      nextHint: '全身升至【精品】解锁圣殿共鸣 (+28战/攻防+20%)',
+    };
+  }
+  if (minIdx >= 1) {
+    return {
+      tier: 1,
+      label: '◇ 良品套装共鸣 (6/6 良品)',
+      minQuality: 'good',
+      bpBonus: 8,
+      statPct: 6,
+      critPct: 0,
+      color: '#4ade80',
+      nextHint: '全身升至【上品】解锁星辉共鸣 (+16战/攻防+12%)',
+    };
+  }
+  const goodCount = items.filter((e) => QUALITY_ORDER.indexOf(e.quality) >= 1).length;
+  return {
+    tier: 0,
+    label: `未激活套装共鸣 (${goodCount}/6 良品)`,
+    minQuality: 'normal',
+    bpBonus: 0,
+    statPct: 0,
+    critPct: 0,
+    color: '#94a3b8',
+    nextHint: '将全身 6 件装备升至【良品】即可激活初级套装共鸣！',
+  };
 }
