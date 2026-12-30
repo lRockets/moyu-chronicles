@@ -202,8 +202,7 @@ export const SettingsModal: React.FC<Props> = ({
                     sound.setSfxVolume(v / 100);
                   }}
                   onPointerUp={() => {
-                    sound.playHeroAttack('warrior', 'light', 0);
-                    setTimeout(() => sound.playEnemyHit({ isCrit: true }), 45);
+                    sound.playSlash(false);
                   }}
                   style={{ accentColor: '#f59e0b', cursor: 'pointer' }}
                 />
