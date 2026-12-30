@@ -3,6 +3,7 @@ import { sound } from '../game/audio';
 import { MoyuGameEngine } from '../game/gameEngine';
 
 interface Props {
+  slotIndex: number;
   heroName: string;
   heroLevel: number;
   soundMuted: boolean;
@@ -14,11 +15,13 @@ interface Props {
   onToggleFullscreen: () => void;
   onExportSave: () => string;
   onImportSuccess: () => void;
+  onSwitchCharacter: () => void;
   onResetHero: () => void;
   onClose: () => void;
 }
 
 export const SettingsModal: React.FC<Props> = ({
+  slotIndex,
   heroName,
   heroLevel,
   soundMuted,
@@ -30,6 +33,7 @@ export const SettingsModal: React.FC<Props> = ({
   onToggleFullscreen,
   onExportSave,
   onImportSuccess,
+  onSwitchCharacter,
   onResetHero,
   onClose,
 }) => {
@@ -61,7 +65,7 @@ export const SettingsModal: React.FC<Props> = ({
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result || '').trim();
-      const err = MoyuGameEngine.validateAndStoreImport(content);
+      const err = MoyuGameEngine.validateAndStoreImport(content, slotIndex);
       if (err) {
         setFeedback({ ok: false, msg: err });
       } else {
@@ -90,7 +94,7 @@ export const SettingsModal: React.FC<Props> = ({
       setFeedback({ ok: false, msg: '请先在下方粘贴导出的存档 JSON 文本' });
       return;
     }
-    const err = MoyuGameEngine.validateAndStoreImport(importText.trim());
+    const err = MoyuGameEngine.validateAndStoreImport(importText.trim(), slotIndex);
     if (err) {
       setFeedback({ ok: false, msg: err });
     } else {
@@ -274,26 +278,33 @@ export const SettingsModal: React.FC<Props> = ({
             />
           </div>
 
-          {/* Reset Hero */}
-          <div className="gothic-card" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          {/* Switch Character Slot / Delete Slot */}
+          <div className="gothic-card" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div>
-              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#fca5a5' }}>⚔ 重开新职业角色</div>
-              <div style={{ fontSize: 11, color: '#9e8f75' }}>返回创角殿堂重新选择战士 / 魔法师 / 血族</div>
-            </div>
-            {confirmReset ? (
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button className="gothic-btn gothic-btn-crimson" onClick={onResetHero}>
-                  确认清空并重开
-                </button>
-                <button className="gothic-btn" onClick={() => setConfirmReset(false)}>
-                  取消
-                </button>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#fde047' }}>
+                🔄 多角色 3 存档槽管理（当前：槽位 {slotIndex + 1}）
               </div>
-            ) : (
-              <button className="gothic-btn" onClick={() => setConfirmReset(true)}>
-                重开角色
+              <div style={{ fontSize: 11, color: '#9e8f75' }}>可保留本角色进度，返回 3 槽选角殿堂切换其他职业</div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button className="gothic-btn gothic-btn-gold" onClick={onSwitchCharacter}>
+                🔄 切换角色
               </button>
-            )}
+              {confirmReset ? (
+                <>
+                  <button className="gothic-btn gothic-btn-crimson" onClick={onResetHero}>
+                    确认删槽位{slotIndex + 1}
+                  </button>
+                  <button className="gothic-btn" onClick={() => setConfirmReset(false)}>
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button className="gothic-btn" onClick={() => setConfirmReset(true)}>
+                  🗑 删除本槽
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

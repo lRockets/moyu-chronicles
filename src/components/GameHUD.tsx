@@ -9,6 +9,7 @@ interface Props {
   onJoystickMove: (dx: number, dy: number) => void;
   onHoldAttack: (holding: boolean) => void;
   onCastSkill: (index: number) => void;
+  onCastPetSynergy: () => void;
   onDash: () => void;
   onCycleTarget: () => void;
   onToggleMount: () => void;
@@ -34,6 +35,7 @@ export const GameHUD: React.FC<Props> = ({
   onJoystickMove,
   onHoldAttack,
   onCastSkill,
+  onCastPetSynergy,
   onDash,
   onCycleTarget,
   onToggleMount,
@@ -196,13 +198,17 @@ export const GameHUD: React.FC<Props> = ({
         className="gothic-panel"
         style={{
           width: compact
-            ? 'min(225px, calc(100vw - 445px))'
+            ? 'min(235px, calc(100vw - 445px))'
             : selectedTarget.isBoss
-            ? 'min(340px, calc(100vw - 520px))'
-            : 'min(265px, calc(100vw - 520px))',
-          minWidth: compact ? 164 : 220,
+            ? 'min(360px, calc(100vw - 520px))'
+            : 'min(275px, calc(100vw - 520px))',
+          minWidth: compact ? 168 : 220,
           padding: compact ? '4px 8px' : '7px 11px',
-          borderColor: selectedTarget.isBoss ? '#ef4444' : '#967236',
+          borderColor: selectedTarget.isTreasureGoblin
+            ? '#fde047'
+            : selectedTarget.isBoss
+            ? '#ef4444'
+            : '#967236',
         }}
       >
         <div
@@ -217,13 +223,19 @@ export const GameHUD: React.FC<Props> = ({
           <span
             style={{
               fontWeight: 900,
-              color: selectedTarget.isBoss ? '#fde047' : '#fca5a5',
+              color: selectedTarget.isTreasureGoblin
+                ? '#fde047'
+                : selectedTarget.isBoss
+                ? '#fde047'
+                : '#fca5a5',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
           >
-            {selectedTarget.isBoss
+            {selectedTarget.isTreasureGoblin
+              ? `💰 黄金宝藏地精 (逃跑 ${Math.max(0, selectedTarget.escapeTimer || 0).toFixed(1)}s)`
+              : selectedTarget.isBoss
               ? `${selectedTarget.enraged ? '🔥[狂暴] ' : '☠ '}[${
                   selectedTarget.bossTier === 'mythic'
                     ? '神话'
@@ -289,6 +301,26 @@ export const GameHUD: React.FC<Props> = ({
             {Math.ceil(selectedTarget.hp).toLocaleString()} / {selectedTarget.maxHp.toLocaleString()}
           </span>
         </div>
+        {selectedTarget.isBoss && selectedTarget.heroDamageShare !== undefined && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginTop: 3,
+              fontSize: compact ? 8.5 : 10,
+              fontWeight: 800,
+              color: selectedTarget.heroDamageShare >= 50 ? '#4ade80' : '#fb7185',
+            }}
+          >
+            <span>
+              {selectedTarget.heroDamageShare >= 50 ? '🏆 归属领先：你' : `⚠ 归属争夺：${selectedTarget.topRivalName || '宿敌'}`}
+            </span>
+            <span>
+              你 {selectedTarget.heroDamageShare}% vs 宿敌 {100 - selectedTarget.heroDamageShare}%
+            </span>
+          </div>
+        )}
       </div>
     );
 
@@ -471,7 +503,7 @@ export const GameHUD: React.FC<Props> = ({
             flexDirection: 'column',
             alignItems: 'center',
             gap: 4,
-            maxWidth: 'calc(100vw - 455px)',
+            maxWidth: 'min(340px, calc(100vw - 490px))',
             zIndex: 15,
           }}
         >
@@ -573,7 +605,10 @@ export const GameHUD: React.FC<Props> = ({
                 <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
               ))}
               {snap.minimapMonsters.map((m, i) => (
-                <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss ? 7 : 3, height: m.isBoss ? 7 : 3, borderRadius: '50%', background: m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
+                <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
+              ))}
+              {snap.minimapRivals.map((r, i) => (
+                <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
               ))}
               <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
             </div>
@@ -661,6 +696,7 @@ export const GameHUD: React.FC<Props> = ({
             snap={snap}
             onHoldAttack={onHoldAttack}
             onCastSkill={onCastSkill}
+            onCastPetSynergy={onCastPetSynergy}
             onDash={onDash}
             onCycleTarget={onCycleTarget}
             onToggleMount={onToggleMount}
@@ -1002,7 +1038,10 @@ export const GameHUD: React.FC<Props> = ({
               <div key={n.id} style={{ position: 'absolute', left: `${(n.x / mapDef.width) * 100}%`, top: `${(n.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#38bdf8', transform: 'translate(-50%, -50%)' }} />
             ))}
             {snap.minimapMonsters.map((m, i) => (
-              <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss ? 9 : 4, height: m.isBoss ? 9 : 4, borderRadius: '50%', background: m.isBoss ? '#fbbf24' : '#ef4444', boxShadow: m.isBoss ? '0 0 8px #fde047' : undefined, border: m.isBoss ? '1px solid #dc2626' : undefined, transform: 'translate(-50%, -50%)' }} />
+              <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 9 : 4, height: m.isBoss || m.isGoblin ? 9 : 4, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', boxShadow: m.isBoss || m.isGoblin ? '0 0 8px #fde047' : undefined, border: m.isBoss ? '1px solid #dc2626' : undefined, transform: 'translate(-50%, -50%)' }} />
+            ))}
+            {snap.minimapRivals.map((r, i) => (
+              <div key={`dr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', boxShadow: r.hostile ? '0 0 6px #f43f5e' : undefined, transform: 'translate(-50%, -50%)' }} />
             ))}
             {snap.minimapPets.map((p, i) => (
               <div key={i} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: '#4ade80', transform: 'translate(-50%, -50%)' }} />
@@ -1175,6 +1214,36 @@ export const GameHUD: React.FC<Props> = ({
                 </button>
               );
             })}
+
+            {snap.petSynergy && (
+              <button
+                onClick={onCastPetSynergy}
+                title={`幻兽协战奥义【${snap.petSynergy.skill.name}】(${snap.petSynergy.petName} ${snap.petSynergy.petStars.toFixed(1)}★)：${snap.petSynergy.skill.description} [快捷键 V]`}
+                className={`gothic-btn ${snap.petSynergy.cdRemain <= 0 ? 'gothic-btn-gold' : ''}`}
+                style={{
+                  width: 56,
+                  height: 50,
+                  padding: 2,
+                  flexDirection: 'column',
+                  gap: 1,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  borderColor: snap.petSynergy.skill.color,
+                  opacity: snap.petSynergy.cdRemain > 0 ? 0.65 : 1,
+                }}
+              >
+                <span style={{ position: 'absolute', top: 1, left: 4, fontSize: 8.5, color: '#fde68a' }}>V</span>
+                <span style={{ fontSize: 10.5, fontWeight: 900, color: snap.petSynergy.skill.color, marginTop: 6 }}>
+                  {snap.petSynergy.skill.shortName}
+                </span>
+                <span style={{ fontSize: 8.5, color: '#fef08a' }}>🐉协战技</span>
+                {snap.petSynergy.cdRemain > 0 && (
+                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 900, color: '#fde047' }}>
+                    {snap.petSynergy.cdRemain.toFixed(0)}
+                  </div>
+                )}
+              </button>
+            )}
 
             <button
               className="gothic-btn gothic-btn-arcane"

@@ -8,6 +8,7 @@ import {
   MapPortal,
   MapProp,
   MonsterEntity,
+  RivalHeroEntity,
   SlashEffect,
   SpeechBubble,
 } from './types';
@@ -334,6 +335,15 @@ export class MoyuRenderer {
         draw: () => this.drawMonster(ctx, m, isSelected, t),
       });
     });
+
+    engine.rivals
+      .filter((r) => r.respawnAt === 0)
+      .forEach((r) => {
+        drawList.push({
+          y: r.y,
+          draw: () => this.drawRival(ctx, r, t),
+        });
+      });
 
     engine.eudemons
       .filter((p) => p.state === 'deployed' && !p.isDead)
@@ -1069,6 +1079,84 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
+  private drawRival(ctx: CanvasRenderingContext2D, r: RivalHeroEntity, t: number) {
+    const faceLeft = Math.cos(r.facing) < 0;
+    const isAttacking = r.attackAnimTimer > 0;
+    const strideFrame = r.isMoving && Math.sin(r.animPhase) > 0;
+    const standImg = this.sprites.get(`hero_${r.classId}`);
+    const walkImg = this.sprites.get(`hero_${r.classId}_walk`) || standImg;
+    const atkImg = this.sprites.get(`hero_${r.classId}_atk`) || standImg;
+    const activeImg = isAttacking ? atkImg : strideFrame ? walkImg : standImg;
+    const bob = r.isMoving && !isAttacking ? Math.abs(Math.sin(r.animPhase)) * 6 : 0;
+    const nobInfo = NOBILITY_TIERS[r.nobilityRank] || NOBILITY_TIERS[1];
+
+    ctx.save();
+    ctx.translate(r.x, r.y);
+
+    // Subtle Rival Aura Ring (red if hostile duel / red-name PK!)
+    ctx.save();
+    ctx.scale(1, 0.52);
+    ctx.strokeStyle = r.hostile ? '#ef4444' : r.isRedName ? '#fb7185aa' : '#38bdf888';
+    ctx.lineWidth = r.hostile ? 2.8 : 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 24, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Companion Pet Sprite floating beside the AI Adventurer
+    const petImg = this.sprites.get(this.getPetSpriteKey(r.petSpeciesId));
+    if (petImg) {
+      const side = faceLeft ? 38 : -38;
+      ctx.save();
+      ctx.translate(side, -8 + Math.sin(t * 4.5 + r.x) * 4);
+      this.drawAnchoredSprite(ctx, petImg, 62, { flipX: faceLeft, alpha: 0.9 });
+      ctx.restore();
+    }
+
+    if (activeImg) {
+      this.drawAnchoredSprite(ctx, activeImg, 108, {
+        flipX: faceLeft,
+        offsetY: -bob,
+        tilt: r.isMoving ? Math.sin(r.animPhase) * 0.04 : 0,
+        hurtFlash: r.hurtFlash > 0,
+        glowColor: r.hostile ? '#ef4444' : r.isRedName ? '#f43f5e' : '#38bdf8',
+        glowBlur: r.hostile ? 18 : 8,
+      });
+    }
+
+    const topY = -114 - bob;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+
+    ctx.font = '700 10.5px "Noto Serif SC", serif';
+    const subTag = `${nobInfo.badge} ${r.nobilityTitle} [战${r.battlePower}]`;
+    ctx.strokeText(subTag, 0, topY - 14);
+    ctx.fillStyle = nobInfo.color;
+    ctx.fillText(subTag, 0, topY - 14);
+
+    ctx.font = '800 12px "Noto Serif SC", serif';
+    const nameLabel = r.hostile ? `⚔ ${r.name}` : r.isRedName ? `☠ ${r.name}` : r.name;
+    ctx.strokeText(nameLabel, 0, topY - 1);
+    ctx.fillStyle = r.hostile || r.isRedName ? '#fb7185' : '#7dd3fc';
+    ctx.fillText(nameLabel, 0, topY - 1);
+
+    if (r.hostile) {
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillRect(-30, topY + 4, 60, 6);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-29, topY + 5, 58 * Math.max(0, r.hp / r.maxHp), 4);
+    }
+
+    ctx.restore();
+  }
+
   private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity, selected: boolean, t: number) {
     const faceLeft = Math.cos(m.facing) < 0;
     const isMoving = m.aiState === 'chase' || m.aiState === 'wander';
@@ -1133,15 +1221,15 @@ export class MoyuRenderer {
     const mobImg = this.sprites.get(this.getMonsterSpriteKey(m.shape));
     const attackSwing = m.attackCd > (m.isBoss ? 0.85 : 1.05) ? (faceLeft ? -0.12 : 0.12) : 0;
     if (mobImg) {
-      this.drawAnchoredSprite(ctx, mobImg, targetH, {
+      this.drawAnchoredSprite(ctx, mobImg, m.isTreasureGoblin ? 92 : targetH, {
         flipX: faceLeft,
         offsetY: -bob,
         tilt: walkTilt + attackSwing,
         scaleX: (1 + Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
         scaleY: (1 - Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
         hurtFlash: m.hurtFlash > 0,
-        glowColor: m.enraged ? '#ef4444' : m.isBoss ? m.color : undefined,
-        glowBlur: m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
+        glowColor: m.isTreasureGoblin ? '#fde047' : m.enraged ? '#ef4444' : m.isBoss ? m.color : undefined,
+        glowBlur: m.isTreasureGoblin ? 26 : m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
       });
     } else {
       ctx.fillStyle = m.color;
@@ -1150,10 +1238,31 @@ export class MoyuRenderer {
       ctx.fill();
     }
 
+    if (m.isTreasureGoblin) {
+      // Golden shimmer ring under fleeing Treasure Goblin + live escape countdown
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34 + Math.sin(t * 10) * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const topY = -targetH - 12 - bob * 0.4;
     ctx.textAlign = 'center';
 
-    if (m.isBoss) {
+    if (m.isTreasureGoblin) {
+      ctx.font = '900 12.5px "Noto Serif SC", serif';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+      const gLabel = `💰 黄金宝藏地精 (逃跑 ${Math.max(0, m.escapeTimer || 0).toFixed(1)}s)`;
+      ctx.strokeText(gLabel, 0, topY - 12);
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(gLabel, 0, topY - 12);
+    } else if (m.isBoss) {
       const ragePrefix = m.enraged ? '🔥[狂暴] ' : '';
       const tierStr =
         ragePrefix +

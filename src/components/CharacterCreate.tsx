@@ -1,27 +1,38 @@
 import React, { useState } from 'react';
-import { EUDEMON_SPECIES, HERO_CLASSES } from '../game/data';
-import { HeroClassId } from '../game/types';
+import { EUDEMON_SPECIES, HERO_CLASSES, NOBILITY_TIERS } from '../game/data';
+import { CharacterSlotSummary, HeroClassId } from '../game/types';
 
 interface Props {
-  hasSave: boolean;
+  slots: Array<CharacterSlotSummary | null>;
   compactLandscape?: boolean;
-  onStartNew: (classId: HeroClassId, name: string) => void;
-  onContinueSave: () => void;
+  onStartNewInSlot: (slotIndex: number, classId: HeroClassId, name: string) => void;
+  onLoadSlot: (slotIndex: number) => void;
+  onDeleteSlot: (slotIndex: number) => void;
 }
 
 const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'vampire'];
+const DEFAULT_NAMES: Record<HeroClassId, string> = {
+  warrior: '亚特战神',
+  mage: '星陨法神',
+  vampire: '猩红血皇',
+};
 
 export const CharacterCreate: React.FC<Props> = ({
-  hasSave,
+  slots,
   compactLandscape = false,
-  onStartNew,
-  onContinueSave,
+  onStartNewInSlot,
+  onLoadSlot,
+  onDeleteSlot,
 }) => {
+  const firstEmpty = slots.findIndex((s) => s === null);
+  const [targetSlot, setTargetSlot] = useState<number>(firstEmpty >= 0 ? firstEmpty : 0);
   const [selected, setSelected] = useState<HeroClassId>('warrior');
-  const [name, setName] = useState('亚特战神');
+  const [name, setName] = useState(DEFAULT_NAMES.warrior);
+  const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
 
   const cls = HERO_CLASSES[selected];
   const starterPet = EUDEMON_SPECIES[cls.starterEudemonId];
+  const occupyingTarget = slots[targetSlot] !== null;
 
   return (
     <div
@@ -38,8 +49,8 @@ export const CharacterCreate: React.FC<Props> = ({
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: compactLandscape
-          ? '8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left))'
-          : '24px 28px',
+          ? '6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left))'
+          : '18px 26px',
         overflowY: 'auto',
       }}
     >
@@ -55,16 +66,16 @@ export const CharacterCreate: React.FC<Props> = ({
       />
 
       {/* Top Emblem Title */}
-      <div style={{ position: 'relative', zIndex: 2, textAlign: 'center', marginTop: compactLandscape ? 0 : 4 }}>
+      <div style={{ position: 'relative', zIndex: 2, textAlign: 'center' }}>
         {!compactLandscape && (
           <div
             style={{
-              fontSize: 12,
-              letterSpacing: '0.45em',
+              fontSize: 11.5,
+              letterSpacing: '0.42em',
               color: '#d4a44e',
               fontFamily: 'Cinzel, serif',
               textTransform: 'uppercase',
-              marginBottom: 4,
+              marginBottom: 2,
             }}
           >
             EUDEMONS CHRONICLES · 卡诺萨圣殿
@@ -73,19 +84,137 @@ export const CharacterCreate: React.FC<Props> = ({
         <h1
           className="gold-title-text"
           style={{
-            fontSize: compactLandscape ? 22 : 'clamp(34px, 4.4vw, 54px)',
+            fontSize: compactLandscape ? 20 : 'clamp(30px, 4vw, 48px)',
             fontWeight: 900,
             letterSpacing: '0.16em',
-            lineHeight: 1.12,
+            lineHeight: 1.1,
           }}
         >
           魔 域 · 亚 特 编 年 史
         </h1>
-        {!compactLandscape && (
-          <div style={{ fontSize: 13, color: '#cbb994', marginTop: 6, letterSpacing: '0.12em' }}>
-            多宠合体 · 幻化升星 · 飞天连斩 · 爆雷天降 · 六大关卡世界BOSS
-          </div>
-        )}
+      </div>
+
+      {/* 3-Slot Character Save Roster Bar */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          width: '100%',
+          maxWidth: 1080,
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: compactLandscape ? 6 : 12,
+          marginTop: compactLandscape ? 4 : 10,
+        }}
+      >
+        {slots.map((slot, idx) => {
+          const isTarget = targetSlot === idx;
+          if (!slot) {
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setTargetSlot(idx);
+                  setConfirmDeleteSlot(null);
+                }}
+                className={`gothic-card ${isTarget ? 'gothic-card-active' : ''}`}
+                style={{
+                  padding: compactLandscape ? '5px 8px' : '10px 12px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderStyle: isTarget ? 'solid' : 'dashed',
+                  color: isTarget ? '#fef08a' : '#a89a82',
+                }}
+              >
+                <span style={{ fontSize: compactLandscape ? 11 : 13, fontWeight: 800 }}>
+                  ＋ 角色槽 {idx + 1}（空）
+                </span>
+                <span style={{ fontSize: compactLandscape ? 9.5 : 11, color: '#fbbf24' }}>
+                  {isTarget ? '✦ 当前创角位' : '点此新建'}
+                </span>
+              </button>
+            );
+          }
+
+          const cDef = HERO_CLASSES[slot.classId];
+          const nob = NOBILITY_TIERS[slot.nobilityRank] || NOBILITY_TIERS[0];
+
+          return (
+            <div
+              key={idx}
+              className={`gothic-card ${isTarget ? 'gothic-card-active' : ''}`}
+              style={{
+                padding: compactLandscape ? '5px 7px' : '9px 11px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: compactLandscape ? 6 : 10,
+              }}
+            >
+              <img
+                src={cDef.portrait}
+                alt={slot.name}
+                style={{
+                  width: compactLandscape ? 32 : 46,
+                  height: compactLandscape ? 32 : 46,
+                  borderRadius: '50%',
+                  objectFit: 'cover',
+                  border: `1.5px solid ${cDef.accentColor}`,
+                  flexShrink: 0,
+                }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ fontSize: compactLandscape ? 11.5 : 13.5, fontWeight: 900, color: '#fffbeb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {slot.name}
+                  </span>
+                  <span style={{ fontSize: compactLandscape ? 9.5 : 10.5, color: '#fde047', fontWeight: 800 }}>
+                    战{slot.battlePower}
+                  </span>
+                </div>
+                <div style={{ fontSize: compactLandscape ? 9 : 10.5, color: nob.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Lv.{slot.level} {cDef.name} · {slot.topPetName} {slot.topPetStars.toFixed(1)}★
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-gold"
+                  style={{ padding: compactLandscape ? '3px 8px' : '5px 10px', fontSize: compactLandscape ? 10 : 11.5 }}
+                  onClick={() => onLoadSlot(idx)}
+                >
+                  进入
+                </button>
+                {confirmDeleteSlot === idx ? (
+                  <button
+                    type="button"
+                    className="gothic-btn gothic-btn-crimson"
+                    style={{ padding: compactLandscape ? '3px 6px' : '5px 8px', fontSize: compactLandscape ? 9.5 : 11 }}
+                    onClick={() => {
+                      onDeleteSlot(idx);
+                      setConfirmDeleteSlot(null);
+                      setTargetSlot(idx);
+                    }}
+                  >
+                    确认删
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="gothic-btn"
+                    title="删除此角色槽位"
+                    style={{ padding: compactLandscape ? '3px 5px' : '5px 7px', fontSize: compactLandscape ? 9.5 : 11 }}
+                    onClick={() => setConfirmDeleteSlot(idx)}
+                  >
+                    🗑
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Main Selection Hall */}
@@ -99,18 +228,18 @@ export const CharacterCreate: React.FC<Props> = ({
           gridTemplateColumns: compactLandscape
             ? 'minmax(260px, 1.05fr) minmax(280px, 1fr)'
             : 'minmax(300px, 1.15fr) minmax(320px, 1fr)',
-          gap: compactLandscape ? 10 : 20,
-          margin: compactLandscape ? '6px 0' : '16px 0',
+          gap: compactLandscape ? 10 : 18,
+          margin: compactLandscape ? '5px 0' : '12px 0',
           alignItems: 'stretch',
           flex: compactLandscape ? 1 : undefined,
           minHeight: 0,
         }}
       >
         {/* Left: 3 Class Cards */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: compactLandscape ? 5 : 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compactLandscape ? 4 : 10 }}>
           {!compactLandscape && (
-            <div style={{ fontSize: 13, color: '#d4a44e', fontWeight: 700, letterSpacing: '0.1em' }}>
-              ✦ 选择降临亚特大陆的职业
+            <div style={{ fontSize: 12.5, color: '#d4a44e', fontWeight: 700, letterSpacing: '0.08em' }}>
+              ✦ 新建角色至【槽位 {targetSlot + 1}】· 选择三大经典职业（支持 3 职业同时存档！）
             </div>
           )}
           <div
@@ -127,7 +256,12 @@ export const CharacterCreate: React.FC<Props> = ({
               return (
                 <button
                   key={cid}
-                  onClick={() => setSelected(cid)}
+                  onClick={() => {
+                    setSelected(cid);
+                    if (Object.values(DEFAULT_NAMES).includes(name)) {
+                      setName(DEFAULT_NAMES[cid]);
+                    }
+                  }}
                   className={`gothic-card ${active ? 'gothic-card-active' : ''}`}
                   style={{
                     cursor: 'pointer',
@@ -144,7 +278,7 @@ export const CharacterCreate: React.FC<Props> = ({
                     style={{
                       position: 'relative',
                       width: '100%',
-                      aspectRatio: compactLandscape ? '1 / 1.05' : '3 / 4',
+                      aspectRatio: compactLandscape ? '1 / 0.95' : '3 / 3.85',
                       overflow: 'hidden',
                     }}
                   >
@@ -195,7 +329,7 @@ export const CharacterCreate: React.FC<Props> = ({
                     )}
                   </div>
                   {!compactLandscape && (
-                    <div style={{ padding: '8px 10px', fontSize: 11, color: '#b8a88a' }}>{c.subtitle}</div>
+                    <div style={{ padding: '7px 10px', fontSize: 11, color: '#b8a88a' }}>{c.subtitle}</div>
                   )}
                 </button>
               );
@@ -207,10 +341,10 @@ export const CharacterCreate: React.FC<Props> = ({
         <div
           className="gothic-panel gothic-scroll"
           style={{
-            padding: compactLandscape ? 10 : 18,
+            padding: compactLandscape ? 9 : 16,
             display: 'flex',
             flexDirection: 'column',
-            gap: compactLandscape ? 7 : 13,
+            gap: compactLandscape ? 6 : 11,
             overflowY: 'auto',
           }}
         >
@@ -220,14 +354,14 @@ export const CharacterCreate: React.FC<Props> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               borderBottom: '1px solid rgba(212,164,78,0.35)',
-              paddingBottom: compactLandscape ? 5 : 10,
+              paddingBottom: compactLandscape ? 4 : 8,
             }}
           >
             <div>
-              <div style={{ fontSize: compactLandscape ? 15 : 22, fontWeight: 900, color: '#fef08a' }}>
+              <div style={{ fontSize: compactLandscape ? 14.5 : 21, fontWeight: 900, color: '#fef08a' }}>
                 {cls.name} · <span style={{ color: cls.accentColor }}>{cls.title}</span>
               </div>
-              <div style={{ fontSize: compactLandscape ? 10 : 12, color: '#b8a88a', marginTop: 1 }}>{cls.subtitle}</div>
+              <div style={{ fontSize: compactLandscape ? 9.5 : 12, color: '#b8a88a', marginTop: 1 }}>{cls.subtitle}</div>
             </div>
             <div
               style={{
@@ -239,43 +373,36 @@ export const CharacterCreate: React.FC<Props> = ({
                 background: 'rgba(251,191,36,0.08)',
               }}
             >
-              初始战力 24
+              槽位 {targetSlot + 1}
             </div>
           </div>
 
           {!compactLandscape && (
-            <p style={{ fontSize: 12.5, lineHeight: 1.65, color: '#dfd2b5' }}>{cls.description}</p>
+            <p style={{ fontSize: 12, lineHeight: 1.6, color: '#dfd2b5' }}>{cls.description}</p>
           )}
 
-          <div>
-            {!compactLandscape && (
-              <div style={{ fontSize: 12, color: '#d4a44e', fontWeight: 700, marginBottom: 6 }}>
-                ✦ 招牌职业神技
-              </div>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compactLandscape ? 5 : 7 }}>
-              {cls.skills.map((sk) => (
-                <div
-                  key={sk.id}
-                  style={{
-                    background: 'rgba(8,6,12,0.75)',
-                    border: `1px solid ${sk.isXp ? 'rgba(251,191,36,0.65)' : 'rgba(158,121,58,0.3)'}`,
-                    borderRadius: 4,
-                    padding: compactLandscape ? '4px 6px' : '6px 8px',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: compactLandscape ? 11 : 12, fontWeight: 800, color: sk.color }}>
-                      {sk.name}
-                    </span>
-                    <span style={{ fontSize: 9.5, color: '#9e8f75' }}>[{sk.key}]</span>
-                  </div>
-                  <div style={{ fontSize: compactLandscape ? 9.5 : 10.5, color: '#a89a82', marginTop: 2, lineHeight: 1.35 }}>
-                    {sk.description}
-                  </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compactLandscape ? 4 : 7 }}>
+            {cls.skills.map((sk) => (
+              <div
+                key={sk.id}
+                style={{
+                  background: 'rgba(8,6,12,0.75)',
+                  border: `1px solid ${sk.isXp ? 'rgba(251,191,36,0.65)' : 'rgba(158,121,58,0.3)'}`,
+                  borderRadius: 4,
+                  padding: compactLandscape ? '4px 6px' : '6px 8px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: compactLandscape ? 10.5 : 12, fontWeight: 800, color: sk.color }}>
+                    {sk.name}
+                  </span>
+                  <span style={{ fontSize: 9.5, color: '#9e8f75' }}>[{sk.key}]</span>
                 </div>
-              ))}
-            </div>
+                <div style={{ fontSize: compactLandscape ? 9 : 10.5, color: '#a89a82', marginTop: 2, lineHeight: 1.3 }}>
+                  {sk.description}
+                </div>
+              </div>
+            ))}
           </div>
 
           <div
@@ -286,15 +413,15 @@ export const CharacterCreate: React.FC<Props> = ({
               background: 'rgba(251,191,36,0.06)',
               border: '1px solid rgba(212,164,78,0.38)',
               borderRadius: 5,
-              padding: compactLandscape ? '5px 8px' : '9px 11px',
+              padding: compactLandscape ? '5px 8px' : '8px 11px',
             }}
           >
             <img
               src={starterPet.portrait}
               alt={starterPet.name}
               style={{
-                width: compactLandscape ? 36 : 52,
-                height: compactLandscape ? 36 : 52,
+                width: compactLandscape ? 34 : 48,
+                height: compactLandscape ? 34 : 48,
                 borderRadius: 5,
                 objectFit: 'cover',
                 border: '1px solid #fbbf24',
@@ -302,11 +429,11 @@ export const CharacterCreate: React.FC<Props> = ({
             />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: compactLandscape ? 10.5 : 12, fontWeight: 800, color: '#fef08a' }}>
-                初始幻兽：{starterPet.name} + 圣盾·双防（开局即出征 & 合体）
+                初始幻兽：{starterPet.name} + 圣盾·双防（附专属协战大招 [V]）
               </div>
               {!compactLandscape && (
                 <div style={{ fontSize: 11, color: '#bfb093', marginTop: 2 }}>
-                  附赠 260 魔石、奇异兽 O 型副宠、幻兽蛋与灵魂/魔魂晶石新手礼盒
+                  支持 3 职业独立存档 + 离线挂机收益 + 野外抢 BOSS 与黄金宝藏地精奇遇
                 </div>
               )}
             </div>
@@ -320,10 +447,10 @@ export const CharacterCreate: React.FC<Props> = ({
         style={{
           position: 'relative',
           zIndex: 2,
-          padding: compactLandscape ? '7px 14px' : '14px 22px',
+          padding: compactLandscape ? '6px 12px' : '12px 20px',
           display: 'flex',
           alignItems: 'center',
-          gap: compactLandscape ? 10 : 14,
+          gap: compactLandscape ? 8 : 14,
           flexWrap: 'wrap',
           justifyContent: 'center',
         }}
@@ -340,11 +467,11 @@ export const CharacterCreate: React.FC<Props> = ({
               border: '1px solid #a17b3b',
               borderRadius: 4,
               color: '#fef08a',
-              padding: compactLandscape ? '4px 9px' : '7px 12px',
-              fontSize: compactLandscape ? 12.5 : 14,
+              padding: compactLandscape ? '4px 8px' : '6px 11px',
+              fontSize: compactLandscape ? 12 : 14,
               fontWeight: 700,
               fontFamily: 'inherit',
-              width: compactLandscape ? 130 : 170,
+              width: compactLandscape ? 125 : 165,
               outline: 'none',
             }}
           />
@@ -352,28 +479,15 @@ export const CharacterCreate: React.FC<Props> = ({
 
         <button
           className="gothic-btn gothic-btn-crimson"
-          onClick={() => onStartNew(selected, name)}
+          onClick={() => onStartNewInSlot(targetSlot, selected, name)}
           style={{
-            padding: compactLandscape ? '6px 18px' : '10px 28px',
-            fontSize: compactLandscape ? 13 : 15,
-            letterSpacing: '0.1em',
+            padding: compactLandscape ? '5px 16px' : '9px 26px',
+            fontSize: compactLandscape ? 12.5 : 14.5,
+            letterSpacing: '0.08em',
           }}
         >
-          ⚔ 踏入卡诺萨城
+          {occupyingTarget ? `⚔ 覆盖槽位 ${targetSlot + 1} 重开` : `⚔ 创建并踏入卡诺萨城 (槽位 ${targetSlot + 1})`}
         </button>
-
-        {hasSave && (
-          <button
-            className="gothic-btn gothic-btn-gold"
-            onClick={onContinueSave}
-            style={{
-              padding: compactLandscape ? '6px 14px' : '10px 22px',
-              fontSize: compactLandscape ? 12.5 : 14,
-            }}
-          >
-            ✦ 继续上次存档冒险
-          </button>
-        )}
       </div>
     </div>
   );

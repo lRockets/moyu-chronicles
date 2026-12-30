@@ -5,12 +5,13 @@ import { ForgeInventoryPanel } from './components/ForgeInventoryPanel';
 import { GameHUD } from './components/GameHUD';
 import { MapTeleportPanel } from './components/MapTeleportPanel';
 import { NobilityModal } from './components/NobilityModal';
+import { OfflineRewardModal } from './components/OfflineRewardModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { sound } from './game/audio';
 import { MoyuGameEngine } from './game/gameEngine';
 import { MoyuRenderer } from './game/renderer';
-import { HatchReveal, HeroClassId, MapNpc, UiSnapshot } from './game/types';
+import { CharacterSlotSummary, HatchReveal, HeroClassId, MapNpc, UiSnapshot } from './game/types';
 
 type ActiveModal =
   | null
@@ -33,7 +34,10 @@ function detectViewport() {
 export default function App() {
   const [inGame, setInGame] = useState(false);
   const [loadingPct, setLoadingPct] = useState<number | null>(null);
-  const [hasSave, setHasSave] = useState(() => MoyuGameEngine.hasSave());
+  const [saveSlots, setSaveSlots] = useState<Array<CharacterSlotSummary | null>>(() =>
+    MoyuGameEngine.getSaveSlots()
+  );
+  const [activeSlot, setActiveSlot] = useState<number>(0);
   const [snap, setSnap] = useState<UiSnapshot | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hatchReveal, setHatchReveal] = useState<HatchReveal | null>(null);
@@ -110,35 +114,56 @@ export default function App() {
     engine.emitUiSnapshot(true);
   }, []);
 
-  const handleStartNew = useCallback(
-    (classId: HeroClassId, name: string) => {
+  const handleStartNewInSlot = useCallback(
+    (slotIndex: number, classId: HeroClassId, name: string) => {
       sound.unlock();
-      MoyuGameEngine.clearSave();
-      const engine = new MoyuGameEngine(classId, name);
+      MoyuGameEngine.deleteSlot(slotIndex);
+      setActiveSlot(slotIndex);
+      const engine = new MoyuGameEngine(classId, name, undefined, slotIndex);
+      engine.saveGame();
+      setSaveSlots(MoyuGameEngine.getSaveSlots());
       bootEngine(engine);
     },
     [bootEngine]
   );
 
-  const handleContinueSave = useCallback(() => {
-    sound.unlock();
-    const saved = MoyuGameEngine.loadSave();
-    if (!saved) {
-      setHasSave(false);
-      return;
-    }
-    const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved);
-    bootEngine(engine);
-  }, [bootEngine]);
+  const handleLoadSlot = useCallback(
+    (slotIndex: number) => {
+      sound.unlock();
+      const saved = MoyuGameEngine.loadSlot(slotIndex);
+      if (!saved) {
+        setSaveSlots(MoyuGameEngine.getSaveSlots());
+        return;
+      }
+      setActiveSlot(slotIndex);
+      const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, slotIndex);
+      bootEngine(engine);
+    },
+    [bootEngine]
+  );
 
-  const handleResetHero = useCallback(() => {
-    MoyuGameEngine.clearSave();
+  const handleDeleteSlot = useCallback((slotIndex: number) => {
+    MoyuGameEngine.deleteSlot(slotIndex);
+    setSaveSlots(MoyuGameEngine.getSaveSlots());
+  }, []);
+
+  const handleSwitchCharacter = useCallback(() => {
+    engineRef.current?.saveGame();
     sound.setBgmTrack('none');
     setModal(null);
     setInGame(false);
-    setHasSave(false);
+    setSaveSlots(MoyuGameEngine.getSaveSlots());
     engineRef.current = null;
   }, []);
+
+  const handleResetHero = useCallback(() => {
+    MoyuGameEngine.deleteSlot(activeSlot);
+    sound.setBgmTrack('none');
+    setModal(null);
+    setInGame(false);
+    setSaveSlots(MoyuGameEngine.getSaveSlots());
+    engineRef.current = null;
+  }, [activeSlot]);
 
   const handleQuestClick = useCallback(() => {
     const engine = engineRef.current;
@@ -202,10 +227,18 @@ export default function App() {
     };
     rafId = requestAnimationFrame(frame);
 
+    const onPageLeave = () => {
+      engineRef.current?.saveGame();
+    };
+    window.addEventListener('beforeunload', onPageLeave);
+    document.addEventListener('visibilitychange', onPageLeave);
+
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
+      window.removeEventListener('beforeunload', onPageLeave);
+      document.removeEventListener('visibilitychange', onPageLeave);
     };
   }, [inGame]);
 
@@ -268,6 +301,8 @@ export default function App() {
         engine.cycleTarget();
       } else if (e.code === 'KeyR') {
         engine.toggleMount();
+      } else if (e.code === 'KeyV') {
+        engine.castPetSynergy();
       } else if (e.code === 'KeyQ') engine.useBagItem('hp_potion');
       else if (e.code === 'KeyE') engine.useBagItem('mp_potion');
       else if (e.code === 'KeyZ') engine.toggleAutoBattle();
@@ -344,10 +379,11 @@ export default function App() {
     return (
       <>
         <CharacterCreate
-          hasSave={hasSave}
+          slots={saveSlots}
           compactLandscape={vp.h <= 540}
-          onStartNew={handleStartNew}
-          onContinueSave={handleContinueSave}
+          onStartNewInSlot={handleStartNewInSlot}
+          onLoadSlot={handleLoadSlot}
+          onDeleteSlot={handleDeleteSlot}
         />
         {vp.isPortraitPhone && !dismissRotate && (
           <RotateOverlay
@@ -385,6 +421,7 @@ export default function App() {
           onJoystickMove={(dx, dy) => engine.setJoystick(dx, dy)}
           onHoldAttack={(holding) => engine.setHoldingAttack(holding)}
           onCastSkill={(i) => engine.castSkill(i)}
+          onCastPetSynergy={() => engine.castPetSynergy()}
           onDash={() => engine.performDash()}
           onCycleTarget={() => engine.cycleTarget()}
           onToggleMount={() => engine.toggleMount()}
@@ -474,6 +511,7 @@ export default function App() {
 
       {snap && modal?.kind === 'settings' && (
         <SettingsModal
+          slotIndex={activeSlot}
           heroName={snap.hero.name}
           heroLevel={snap.hero.level}
           soundMuted={snap.soundMuted}
@@ -495,10 +533,18 @@ export default function App() {
           onExportSave={() => engine.exportSaveJson()}
           onImportSuccess={() => {
             setModal(null);
-            handleContinueSave();
+            handleLoadSlot(activeSlot);
           }}
+          onSwitchCharacter={handleSwitchCharacter}
           onResetHero={handleResetHero}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {snap?.pendingOfflineReward && (
+        <OfflineRewardModal
+          reward={snap.pendingOfflineReward}
+          onClaim={() => engine.claimOfflineReward()}
         />
       )}
 

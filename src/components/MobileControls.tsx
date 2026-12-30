@@ -107,6 +107,7 @@ interface SkillClusterProps {
   snap: UiSnapshot;
   onHoldAttack: (holding: boolean) => void;
   onCastSkill: (index: number) => void;
+  onCastPetSynergy: () => void;
   onDash: () => void;
   onCycleTarget: () => void;
   onToggleMount: () => void;
@@ -119,6 +120,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   snap,
   onHoldAttack,
   onCastSkill,
+  onCastPetSynergy,
   onDash,
   onCycleTarget,
   onToggleMount,
@@ -126,7 +128,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   onToggleAuto,
   onPickupAll,
 }) => {
-  const { hero, bag } = snap;
+  const { hero, bag, petSynergy } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const now = performance.now();
   const isXpActive = now < hero.xpActiveUntil;
@@ -370,6 +372,51 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           </div>
         )}
       </button>
+
+      {/* Eudemon Synergy Ultimate Orb */}
+      {petSynergy && (
+        <button
+          type="button"
+          className={`mobile-skill-orb ${petSynergy.cdRemain <= 0 ? 'xp-ready-btn' : ''}`}
+          style={{
+            position: 'absolute',
+            right: 154,
+            bottom: 150,
+            width: 46,
+            height: 46,
+            borderColor: petSynergy.skill.color,
+            background: 'radial-gradient(circle at 35% 30%, rgba(120,53,15,0.92), rgba(20,10,36,0.95))',
+            opacity: petSynergy.cdRemain > 0 ? 0.65 : 1,
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onCastPetSynergy();
+          }}
+        >
+          <span style={{ fontSize: 12, lineHeight: 1 }}>🐉</span>
+          <span style={{ fontSize: 8, fontWeight: 900, color: '#fef08a', lineHeight: 1.1 }}>
+            {petSynergy.skill.shortName.slice(0, 4)}
+          </span>
+          {petSynergy.cdRemain > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'rgba(0,0,0,0.75)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 12,
+                fontWeight: 900,
+                color: '#fde047',
+              }}
+            >
+              {petSynergy.cdRemain.toFixed(0)}
+            </div>
+          )}
+        </button>
+      )}
 
       {/* XP Ultimate Orb */}
       {renderSkillOrb(sXp, 3, 50, { right: 98, bottom: 126 })}

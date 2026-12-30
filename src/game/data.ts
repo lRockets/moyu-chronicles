@@ -4,6 +4,7 @@ import {
   EquipSlot,
   EquipmentItem,
   EudemonSpecies,
+  EudemonSynergyDef,
   HeroClassDef,
   HeroClassId,
   ItemQuality,
@@ -1910,3 +1911,140 @@ export function getSetResonance(equipment: Record<EquipSlot, EquipmentItem>): Se
     nextHint: '将全身 6 件装备升至【良品】即可激活初级套装共鸣！',
   };
 }
+
+// ==================== EUDEMON SYNERGY ULTIMATES (幻兽主动协战技) ====================
+
+export const EUDEMON_SYNERGY_SKILLS: Record<string, EudemonSynergyDef> = {
+  kailong: {
+    speciesId: 'kailong',
+    name: '圣光裁决',
+    shortName: '圣光裁决',
+    description: '凯隆召唤五道圣剑光柱轰击敌群（4.8倍伤害 + 20% XP怒气）',
+    cooldown: 16,
+    damageMult: 4.8,
+    aoeRadius: 230,
+    color: '#fbbf24',
+    secondaryColor: '#fef08a',
+    effectKind: 'pillars',
+  },
+  shafei: {
+    speciesId: 'shafei',
+    name: '星陨禁咒',
+    shortName: '星陨禁咒',
+    description: '莎菲降下六连星界奥术陨石雨（5.2倍范围暴击爆发）',
+    cooldown: 16,
+    damageMult: 5.2,
+    aoeRadius: 270,
+    color: '#38bdf8',
+    secondaryColor: '#c084fc',
+    effectKind: 'meteors',
+  },
+  shuangfang: {
+    speciesId: 'shuangfang',
+    name: '圣盾天壁',
+    shortName: '圣盾天壁',
+    description: '立即恢复 40% 生命并获得 3.5 秒绝对无敌金钟罩 + 震击敌群',
+    cooldown: 18,
+    damageMult: 2.9,
+    aoeRadius: 210,
+    color: '#fde047',
+    secondaryColor: '#38bdf8',
+    effectKind: 'shield',
+  },
+  shadow_dragon: {
+    speciesId: 'shadow_dragon',
+    name: '幽冥龙息',
+    shortName: '幽冥龙息',
+    description: '冥龙喷吐暗紫深渊吐息（5.0倍伤害并附带 40% 超强吸血）',
+    cooldown: 16,
+    damageMult: 5.0,
+    aoeRadius: 250,
+    color: '#a855f7',
+    secondaryColor: '#f43f5e',
+    effectKind: 'beam',
+  },
+  miracle_dragon: {
+    speciesId: 'miracle_dragon',
+    name: '奇迹圣域',
+    shortName: '奇迹圣域',
+    description: '神龙超新星爆发（5.6倍神圣伤害 + 满蓝 + 回血25% + 刷新常规技能CD）',
+    cooldown: 18,
+    damageMult: 5.6,
+    aoeRadius: 280,
+    color: '#fde047',
+    secondaryColor: '#f59e0b',
+    effectKind: 'supernova',
+  },
+  nianshou: {
+    speciesId: 'nianshou',
+    name: '焚天祥瑞',
+    shortName: '焚天祥瑞',
+    description: '年兽引爆八方红莲天火（6.0倍灭世火海 + 28% XP怒气）',
+    cooldown: 17,
+    damageMult: 6.0,
+    aoeRadius: 290,
+    color: '#f97316',
+    secondaryColor: '#fde047',
+    effectKind: 'inferno',
+  },
+  spirit_o: {
+    speciesId: 'spirit_o',
+    name: '星灵共振',
+    shortName: '星灵共振',
+    description: '星灵释放纯白魔能冲击（3.8倍伤害 + 25% 生命/魔力恢复）',
+    cooldown: 15,
+    damageMult: 3.8,
+    aoeRadius: 210,
+    color: '#7dd3fc',
+    secondaryColor: '#ffffff',
+    effectKind: 'pulse',
+  },
+  spirit_xo: {
+    speciesId: 'spirit_xo',
+    name: '极品星爆',
+    shortName: '极品星爆',
+    description: 'XO 圣灵释放星耀震荡（4.4倍伤害 + 30% 生命/魔力恢复）',
+    cooldown: 15,
+    damageMult: 4.4,
+    aoeRadius: 230,
+    color: '#c084fc',
+    secondaryColor: '#fde047',
+    effectKind: 'pulse',
+  },
+};
+
+// ==================== AI RIVAL ADVENTURER PROFILES (主城巡游 & 野外抢BOSS) ====================
+
+export interface RivalProfile {
+  name: string;
+  classId: HeroClassId;
+  nobilityRank: number;
+  petSpeciesId: string;
+  petName: string;
+  isRedName?: boolean;
+}
+
+export const RIVAL_PROFILES: RivalProfile[] = [
+  { name: '血刃狂魔', classId: 'warrior', nobilityRank: 4, petSpeciesId: 'kailong', petName: '圣骑·凯隆', isRedName: true },
+  { name: '冰月法神', classId: 'mage', nobilityRank: 3, petSpeciesId: 'shafei', petName: '孤星·莎菲' },
+  { name: '猩红夜影', classId: 'vampire', nobilityRank: 5, petSpeciesId: 'shadow_dragon', petName: '魅影冥龙', isRedName: true },
+  { name: '龙魂圣骑', classId: 'warrior', nobilityRank: 6, petSpeciesId: 'miracle_dragon', petName: '奇迹之龙' },
+  { name: '炎狱魔导', classId: 'mage', nobilityRank: 2, petSpeciesId: 'nianshou', petName: '烈焰年兽' },
+  { name: '暗夜血姬', classId: 'vampire', nobilityRank: 3, petSpeciesId: 'shuangfang', petName: '圣盾·双防' },
+];
+
+export const RIVAL_SANCTUARY_QUOTES = [
+  '高价收灵魂晶石！带价密聊！',
+  '刚合出 15★ 雷属性凯隆，战力暴涨！',
+  '树心城外杰克灯笼王快刷了，冲啊！',
+  '魔魂+12 圣焰光环终于砸出来了！',
+  '有人一起去深渊蹲混沌魔皇吗？',
+  '刚才在野外撞见黄金宝藏地精，爆了三百魔石！',
+];
+
+export const RIVAL_WILD_QUOTES = [
+  '这只 BOSS 的灵魂晶石归我了！',
+  '别跟我抢归属权，全力输出！',
+  '看我的连斩！抢先拿下首杀！',
+  '哈哈，战力不够就乖乖让开！',
+];

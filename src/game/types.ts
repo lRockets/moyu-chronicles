@@ -72,6 +72,74 @@ export interface HeroClassDef {
   skills: SkillDef[];
 }
 
+export interface EudemonSynergyDef {
+  speciesId: string;
+  name: string;
+  shortName: string;
+  description: string;
+  cooldown: number;
+  damageMult: number;
+  aoeRadius: number;
+  color: string;
+  secondaryColor: string;
+  effectKind: 'pillars' | 'meteors' | 'shield' | 'beam' | 'supernova' | 'inferno' | 'pulse';
+}
+
+export interface CharacterSlotSummary {
+  slotIndex: number;
+  name: string;
+  classId: HeroClassId;
+  level: number;
+  battlePower: number;
+  nobilityTitle: string;
+  nobilityRank: number;
+  towerMaxFloor: number;
+  magicStones: number;
+  savedAt: number;
+  topPetName: string;
+  topPetStars: number;
+}
+
+export interface OfflineRewardSummary {
+  offlineSeconds: number;
+  cappedSeconds: number;
+  gold: number;
+  exp: number;
+  magicStones: number;
+  magicSoulStones: number;
+  soulStones: number;
+}
+
+export interface RivalHeroEntity {
+  id: string;
+  name: string;
+  classId: HeroClassId;
+  level: number;
+  battlePower: number;
+  nobilityTitle: string;
+  nobilityRank: number;
+  petSpeciesId: string;
+  petName: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  speed: number;
+  isMoving: boolean;
+  animPhase: number;
+  attackCd: number;
+  attackAnimTimer: number;
+  hurtFlash: number;
+  hostile: boolean; // true when challenged to a wild duel!
+  isRedName: boolean;
+  quoteTimer: number;
+  respawnAt: number;
+}
+
 export interface EudemonSpecies {
   id: string;
   name: string;
@@ -236,6 +304,7 @@ export interface HeroState {
   attackAnimTimer: number;
   dashCdUntil: number;
   invincibleUntil: number;
+  petSynergyCdUntil: number;
   skillCds: Record<string, number>;
   hurtFlash: number;
   equipment: Record<EquipSlot, EquipmentItem>;
@@ -323,6 +392,11 @@ export interface MonsterEntity {
   isBoss: boolean;
   bossTier?: BossTier;
   enraged?: boolean;
+  isTreasureGoblin?: boolean;
+  escapeTimer?: number;
+  heroDamage?: number;
+  rivalDamage?: number;
+  topRivalName?: string;
   color: string;
   accentColor: string;
   shape: MonsterShape;
@@ -586,6 +660,10 @@ export interface UiSnapshot {
     isBoss: boolean;
     bossTier?: BossTier;
     enraged?: boolean;
+    isTreasureGoblin?: boolean;
+    escapeTimer?: number;
+    heroDamageShare?: number;
+    topRivalName?: string;
   } | null;
   chatLog: ChatMessage[];
   autoBattle: boolean;
@@ -599,7 +677,17 @@ export interface UiSnapshot {
   tower: TowerStateSnapshot | null;
   comboBonusPct: number;
   nobilityDropBonus: number;
-  minimapMonsters: Array<{ x: number; y: number; isBoss: boolean }>;
+  petSynergy: {
+    petName: string;
+    petPortrait: string;
+    petStars: number;
+    skill: EudemonSynergyDef;
+    cdRemain: number;
+  } | null;
+  pendingOfflineReward: OfflineRewardSummary | null;
+  goblinAlert: { remainingSec: number } | null;
+  minimapMonsters: Array<{ x: number; y: number; isBoss: boolean; isGoblin?: boolean }>;
+  minimapRivals: Array<{ x: number; y: number; hostile: boolean }>;
   minimapPets: Array<{ x: number; y: number }>;
   minimapLootCount: number;
 }

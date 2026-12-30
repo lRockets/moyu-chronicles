@@ -2,6 +2,7 @@ import { sound } from './audio';
 import {
   createStarterEquipment,
   EUDEMON_SPECIES,
+  EUDEMON_SYNERGY_SKILLS,
   getNobilityTierByScore,
   getSetResonance,
   HERO_CLASSES,
@@ -13,6 +14,9 @@ import {
   QUALITY_META,
   QUALITY_ORDER,
   QUEST_CHAIN,
+  RIVAL_PROFILES,
+  RIVAL_SANCTUARY_QUOTES,
+  RIVAL_WILD_QUOTES,
   rollEquipmentAffix,
 } from './data';
 import {
@@ -30,6 +34,7 @@ import {
   BatchEvolutionResult,
   BossRespawnState,
   BossTelegraph,
+  CharacterSlotSummary,
   ChatMessage,
   EquipSlot,
   Eudemon,
@@ -44,22 +49,27 @@ import {
   MapId,
   MapNpc,
   MonsterEntity,
+  OfflineRewardSummary,
   Particle,
   Projectile,
+  RivalHeroEntity,
   SkillDef,
   SlashEffect,
   SpeechBubble,
   UiSnapshot,
 } from './types';
 
-const SAVE_KEY = 'moyu_chronicles_save_v1';
+const LEGACY_SAVE_KEY = 'moyu_chronicles_save_v1';
+const SLOT_KEY_PREFIX = 'moyu_chronicles_slot_';
+const MAX_SAVE_SLOTS = 3;
 
-interface SavedPayload {
+export interface SavedPayload {
   hero: HeroState;
   mapId: MapId;
   eudemons: Eudemon[];
   hatchSlots: HatchSlot[];
   bag: BagItem[];
+  savedAt?: number;
 }
 
 const NPC_QUOTES: Record<string, string[]> = {
@@ -70,6 +80,7 @@ const NPC_QUOTES: Record<string, string[]> = {
 };
 
 export class MoyuGameEngine {
+  public slotIndex = 0;
   public hero: HeroState;
   public mapId: MapId = 'cronus';
   public eudemons: Eudemon[] = [];
@@ -77,7 +88,9 @@ export class MoyuGameEngine {
   public bag: BagItem[] = [];
 
   public monsters: MonsterEntity[] = [];
+  public rivals: RivalHeroEntity[] = [];
   public bossStates: Map<string, BossRespawnState> = new Map();
+  public pendingOfflineReward: OfflineRewardSummary | null = null;
   public telegraphs: BossTelegraph[] = [];
   public speechBubbles: SpeechBubble[] = [];
   public groundLoot: GroundLoot[] = [];
@@ -134,6 +147,7 @@ export class MoyuGameEngine {
   };
   private resonanceCritPct = 0;
   private nobilityDropBonus = 0;
+  private killsSinceGoblin = 0;
 
   private panForX(x: number): number {
     return Math.max(-0.55, Math.min(0.55, (x - this.hero.x) / 420));
@@ -154,7 +168,8 @@ export class MoyuGameEngine {
   public onNpcInteract?: (npc: MapNpc) => void;
   public onHatchReveal?: (reveal: HatchReveal) => void;
 
-  constructor(classId: HeroClassId, heroName: string, restored?: SavedPayload) {
+  constructor(classId: HeroClassId, heroName: string, restored?: SavedPayload, slotIndex = 0) {
+    this.slotIndex = Math.max(0, Math.min(MAX_SAVE_SLOTS - 1, slotIndex));
     if (restored) {
       const fixedEquip = { ...restored.hero.equipment };
       (Object.keys(fixedEquip) as EquipSlot[]).forEach((slot) => {
@@ -185,6 +200,7 @@ export class MoyuGameEngine {
         attackAnimTimer: 0,
         dashCdUntil: 0,
         invincibleUntil: 0,
+        petSynergyCdUntil: 0,
         hurtFlash: 0,
         comboTimer: 0,
         comboTargetId: null,
@@ -206,29 +222,68 @@ export class MoyuGameEngine {
 
     this.initBossTrackers();
     this.recalcHeroStats();
+    if (restored?.savedAt) {
+      this.computeOfflineRewards(restored.savedAt);
+    }
     this.enterMap(this.mapId, this.hero.x, this.hero.y, true);
 
     this.pushChat(
       'system',
-      `欢迎踏入卡诺萨城，勇士【${this.hero.name}】！可跟随左上角主线任务快速冲星、打 BOSS 爆神装与绝版技能书！`
+      `欢迎踏入卡诺萨城，勇士【${this.hero.name}】！可跟随左上角主线任务冲星、打 BOSS、按 [V] 放幻兽协战大招！`
     );
     this.pushChat(
       'eudemon',
-      `进阶技巧：按 [Shift]/闪避钮躲避 BOSS 红圈大招触发「极限闪避」，按 [R] 骑乘高星幻兽！`
+      `进阶技巧：野外会随机出现【黄金宝藏地精】与 AI 竞争勇士抢 BOSS；按 [Shift] 闪避、[V] 幻兽协战、[R] 骑乘！`
     );
   }
 
-  public static hasSave(): boolean {
+  private static migrateLegacySaveIfNeeded() {
     try {
-      return Boolean(localStorage.getItem(SAVE_KEY));
+      const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
+      if (legacy && !localStorage.getItem(`${SLOT_KEY_PREFIX}0`)) {
+        localStorage.setItem(`${SLOT_KEY_PREFIX}0`, legacy);
+      }
     } catch {
-      return false;
+      // ignore
     }
   }
 
-  public static loadSave(): SavedPayload | null {
+  public static getSaveSlots(): Array<CharacterSlotSummary | null> {
+    MoyuGameEngine.migrateLegacySaveIfNeeded();
+    const result: Array<CharacterSlotSummary | null> = [];
+    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
+      const payload = MoyuGameEngine.loadSlot(i);
+      if (!payload) {
+        result.push(null);
+      } else {
+        const topPet = [...(payload.eudemons || [])].sort((a, b) => (b.stars || 0) - (a.stars || 0))[0];
+        result.push({
+          slotIndex: i,
+          name: payload.hero.name,
+          classId: payload.hero.classId,
+          level: payload.hero.level,
+          battlePower: payload.hero.battlePower,
+          nobilityTitle: payload.hero.nobilityTitle || '◇ 见习骑士 ◇',
+          nobilityRank: payload.hero.nobilityRank || 0,
+          towerMaxFloor: payload.hero.towerMaxFloor || 0,
+          magicStones: payload.hero.magicStones || 0,
+          savedAt: payload.savedAt || Date.now(),
+          topPetName: topPet?.name || '无幻兽',
+          topPetStars: topPet?.stars || 0,
+        });
+      }
+    }
+    return result;
+  }
+
+  public static hasSave(): boolean {
+    return MoyuGameEngine.getSaveSlots().some((s) => s !== null);
+  }
+
+  public static loadSlot(slotIndex: number): SavedPayload | null {
+    MoyuGameEngine.migrateLegacySaveIfNeeded();
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const raw = localStorage.getItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
       if (!raw) return null;
       return JSON.parse(raw) as SavedPayload;
     } catch {
@@ -236,11 +291,24 @@ export class MoyuGameEngine {
     }
   }
 
-  public static clearSave() {
+  public static loadSave(): SavedPayload | null {
+    const slots = MoyuGameEngine.getSaveSlots();
+    const first = slots.find((s) => s !== null);
+    return first ? MoyuGameEngine.loadSlot(first.slotIndex) : null;
+  }
+
+  public static deleteSlot(slotIndex: number) {
     try {
-      localStorage.removeItem(SAVE_KEY);
+      localStorage.removeItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
+      if (slotIndex === 0) localStorage.removeItem(LEGACY_SAVE_KEY);
     } catch {
       // ignore
+    }
+  }
+
+  public static clearSave() {
+    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
+      MoyuGameEngine.deleteSlot(i);
     }
   }
 
@@ -251,29 +319,83 @@ export class MoyuGameEngine {
       eudemons: this.eudemons,
       hatchSlots: this.hatchSlots,
       bag: this.bag,
+      savedAt: Date.now(),
     };
     return JSON.stringify(payload);
   }
 
-  public static validateAndStoreImport(raw: string): string | null {
+  public static validateAndStoreImport(raw: string, slotIndex = 0): string | null {
     try {
       const parsed = JSON.parse(raw) as SavedPayload;
       if (!parsed?.hero?.classId || !Array.isArray(parsed.eudemons)) {
-        return '存档格式无效，请确认粘贴完整的 JSON 存档文本';
+        return '存档格式无效，请确认导入完整的 JSON 存档';
       }
-      localStorage.setItem(SAVE_KEY, JSON.stringify(parsed));
+      parsed.savedAt = Date.now();
+      localStorage.setItem(`${SLOT_KEY_PREFIX}${slotIndex}`, JSON.stringify(parsed));
       return null;
     } catch {
-      return 'JSON 解析失败，请检查存档文本是否完整';
+      return 'JSON 解析失败，请检查存档文件是否完整';
     }
   }
 
   public saveGame() {
     try {
-      localStorage.setItem(SAVE_KEY, this.exportSaveJson());
+      localStorage.setItem(`${SLOT_KEY_PREFIX}${this.slotIndex}`, this.exportSaveJson());
     } catch {
       // ignore
     }
+  }
+
+  private computeOfflineRewards(savedAt: number) {
+    const elapsedSec = Math.floor((Date.now() - savedAt) / 1000);
+    if (elapsedSec < 60) return; // require >= 1 min offline
+    const cappedSec = Math.min(12 * 3600, elapsedSec);
+    const mins = cappedSec / 60;
+    const bp = this.hero.battlePower || 24;
+    const tower = this.hero.towerMaxFloor || 0;
+
+    const gold = Math.max(120, Math.round(mins * (65 + bp * 1.6 + tower * 22)));
+    const exp = Math.max(80, Math.round(mins * (42 + this.hero.level * 5 + bp * 0.9)));
+    const magicStones = Math.max(
+      mins >= 3 ? 2 : 0,
+      Math.floor((mins / 5) * (2.5 + bp / 55))
+    );
+    const magicSoulStones = Math.min(14, Math.floor(mins / 15));
+    const soulStones = Math.min(6, Math.floor(mins / 45));
+
+    this.pendingOfflineReward = {
+      offlineSeconds: elapsedSec,
+      cappedSeconds: cappedSec,
+      gold,
+      exp,
+      magicStones,
+      magicSoulStones,
+      soulStones,
+    };
+  }
+
+  public claimOfflineReward(): boolean {
+    const rw = this.pendingOfflineReward;
+    if (!rw) return false;
+    this.pendingOfflineReward = null;
+    this.hero.gold += rw.gold;
+    this.hero.magicStones += rw.magicStones;
+    this.grantHeroExp(rw.exp);
+    if (rw.magicSoulStones > 0) this.addItemToBag('magic_soul_stone', rw.magicSoulStones);
+    if (rw.soulStones > 0) this.addItemToBag('soul_stone', rw.soulStones);
+
+    sound.playEvolutionSuccess();
+    sound.vibrate([20, 18, 36]);
+    this.addFloatingText(this.hero.x, this.hero.y - 95, `✦ 离线挂机收获 +${rw.gold.toLocaleString()}金币!`, '#fde047', 17, true);
+    this.pushChat(
+      'loot',
+      `【离线挂机收益】已领取 ${rw.gold.toLocaleString()} 金币、${rw.exp.toLocaleString()} 经验、${rw.magicStones} 魔石${
+        rw.magicSoulStones > 0 ? `、魔魂晶石×${rw.magicSoulStones}` : ''
+      }${rw.soulStones > 0 ? `、灵魂晶石×${rw.soulStones}` : ''}！`
+    );
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return true;
   }
 
   private createFreshHero(classId: HeroClassId, heroName: string): HeroState {
@@ -312,6 +434,7 @@ export class MoyuGameEngine {
       attackAnimTimer: 0,
       dashCdUntil: 0,
       invincibleUntil: 0,
+      petSynergyCdUntil: 0,
       skillCds: {},
       hurtFlash: 0,
       equipment: createStarterEquipment(classId),
@@ -528,6 +651,7 @@ export class MoyuGameEngine {
     });
 
     this.spawnMonstersForMap(mapId);
+    this.spawnRivalsForMap(mapId);
     this.updateDynamicBgm();
 
     this.slashes.push({
@@ -624,6 +748,429 @@ export class MoyuGameEngine {
         this.spawnMonster(bs.templateId, bs.spawnX, bs.spawnY);
       }
     });
+  }
+
+  // ==================== AI RIVAL ADVENTURERS (主城活人感 + 野外抢BOSS) ====================
+
+  private spawnRivalsForMap(mapId: MapId) {
+    this.rivals = [];
+    if (mapId === 'tower') return;
+
+    const mapDef = MAPS[mapId];
+    const shuffled = [...RIVAL_PROFILES].sort(() => Math.random() - 0.5);
+    const count = mapId === 'cronus' ? 3 : 2;
+    const baseBp = Math.max(22, mapDef.recommendedBp || 35);
+
+    for (let i = 0; i < count; i++) {
+      const prof = shuffled[i % shuffled.length];
+      const tier = NOBILITY_TIERS[prof.nobilityRank] || NOBILITY_TIERS[1];
+      const sx =
+        mapId === 'cronus'
+          ? 560 + i * 240 + (Math.random() - 0.5) * 90
+          : 520 + i * 480 + (Math.random() - 0.5) * 140;
+      const sy =
+        mapId === 'cronus'
+          ? 520 + (i % 2 === 0 ? -90 : 120)
+          : 460 + i * 260;
+
+      const maxHp = Math.round(900 + baseBp * 22);
+      this.rivals.push({
+        id: `rival_${this.idCounter++}`,
+        name: prof.name,
+        classId: prof.classId,
+        level: Math.max(12, Math.round(baseBp * 0.45)),
+        battlePower: Math.round(baseBp * (0.9 + Math.random() * 0.22)),
+        nobilityTitle: tier.title,
+        nobilityRank: tier.rank,
+        petSpeciesId: prof.petSpeciesId,
+        petName: prof.petName,
+        x: Math.max(120, Math.min(mapDef.width - 120, sx)),
+        y: Math.max(120, Math.min(mapDef.height - 120, sy)),
+        targetX: sx,
+        targetY: sy,
+        facing: 0,
+        hp: maxHp,
+        maxHp,
+        atk: Math.round(35 + baseBp * 0.85),
+        speed: 175,
+        isMoving: false,
+        animPhase: Math.random() * 8,
+        attackCd: 0.6,
+        attackAnimTimer: 0,
+        hurtFlash: 0,
+        hostile: false,
+        isRedName: !!prof.isRedName,
+        quoteTimer: 4 + Math.random() * 8,
+        respawnAt: 0,
+      });
+    }
+  }
+
+  private updateRivals(dt: number, now: number) {
+    if (this.rivals.length === 0) return;
+    const mapDef = MAPS[this.mapId];
+    const safe = mapDef.isSafeZone;
+
+    for (const r of this.rivals) {
+      if (r.respawnAt > 0) {
+        if (now >= r.respawnAt) {
+          r.respawnAt = 0;
+          r.hp = r.maxHp;
+          r.hostile = false;
+          r.x = Math.max(200, Math.min(mapDef.width - 200, mapDef.spawnX + 260 + Math.random() * 240));
+          r.y = Math.max(200, Math.min(mapDef.height - 200, mapDef.spawnY + (Math.random() - 0.5) * 280));
+        }
+        continue;
+      }
+
+      if (r.hurtFlash > 0) r.hurtFlash = Math.max(0, r.hurtFlash - dt);
+      if (r.attackCd > 0) r.attackCd = Math.max(0, r.attackCd - dt);
+      if (r.attackAnimTimer > 0) r.attackAnimTimer = Math.max(0, r.attackAnimTimer - dt);
+      r.quoteTimer -= dt;
+
+      if (safe) {
+        // Stroll peacefully around Cronus Sanctuary fountain & NPCs
+        const d = Math.hypot(r.targetX - r.x, r.targetY - r.y);
+        if (d < 18) {
+          r.isMoving = false;
+          if (Math.random() < dt * 0.45) {
+            const spots = [
+              { x: 850 + (Math.random() - 0.5) * 320, y: 620 + (Math.random() - 0.5) * 220 },
+              ...mapDef.npcs.map((n) => ({ x: n.x + (Math.random() - 0.5) * 90, y: n.y + 65 })),
+            ];
+            const pick = spots[Math.floor(Math.random() * spots.length)];
+            r.targetX = Math.max(120, Math.min(mapDef.width - 120, pick.x));
+            r.targetY = Math.max(120, Math.min(mapDef.height - 120, pick.y));
+          }
+        } else {
+          r.isMoving = true;
+          r.animPhase += dt * 8.5;
+          r.x += ((r.targetX - r.x) / d) * (r.speed * 0.68) * dt;
+          r.y += ((r.targetY - r.y) / d) * (r.speed * 0.68) * dt;
+          this.resolvePropCollisions(r, 18);
+          r.facing = Math.atan2(r.targetY - r.y, r.targetX - r.x);
+        }
+
+        if (r.quoteTimer <= 0) {
+          r.quoteTimer = 11 + Math.random() * 9;
+          const line = RIVAL_SANCTUARY_QUOTES[Math.floor(Math.random() * RIVAL_SANCTUARY_QUOTES.length)];
+          this.addSpeechBubble(r.x, r.y - 135, `${r.name}：${line}`, '#fde68a', 3.4);
+        }
+        continue;
+      }
+
+      // WILD MAP AI: Duel hero if hostile, otherwise race to World BOSS or hunt mobs!
+      if (r.hostile) {
+        const distHero = Math.hypot(this.hero.x - r.x, this.hero.y - r.y);
+        const range = r.classId === 'mage' ? 210 : 82;
+        r.facing = Math.atan2(this.hero.y - r.y, this.hero.x - r.x);
+        if (distHero > range) {
+          r.isMoving = true;
+          r.animPhase += dt * 10;
+          r.x += ((this.hero.x - r.x) / distHero) * r.speed * dt;
+          r.y += ((this.hero.y - r.y) / distHero) * r.speed * dt;
+          this.resolvePropCollisions(r, 18);
+        } else {
+          r.isMoving = false;
+          if (r.attackCd <= 0) {
+            r.attackCd = 1.25;
+            r.attackAnimTimer = 0.28;
+            const cDef = HERO_CLASSES[r.classId];
+            this.slashes.push({
+              x: this.hero.x,
+              y: this.hero.y,
+              angle: r.facing,
+              radius: 68,
+              color: cDef.accentColor,
+              secondaryColor: '#ffffff',
+              life: 0.24,
+              maxLife: 0.24,
+              kind: r.classId === 'vampire' ? 'claw' : 'arc',
+            });
+            this.applyDamageToHero(Math.round(r.atk * 0.85), r.battlePower);
+          }
+        }
+        continue;
+      }
+
+      // Race for World BOSS if alive and hero is also somewhat near, else patrol/hunt normal mobs
+      const liveBoss = this.monsters.find((m) => m.isBoss && m.hp > 0) || null;
+      let targetMob: MonsterEntity | null = liveBoss;
+      if (!targetMob) {
+        let bestD = 900;
+        for (const m of this.monsters) {
+          if (m.isTreasureGoblin) continue;
+          const dm = Math.hypot(m.x - r.x, m.y - r.y);
+          if (dm < bestD) {
+            bestD = dm;
+            targetMob = m;
+          }
+        }
+      }
+
+      if (targetMob) {
+        const dist = Math.hypot(targetMob.x - r.x, targetMob.y - r.y);
+        const range = (r.classId === 'mage' ? 210 : 88) + targetMob.radius;
+        r.facing = Math.atan2(targetMob.y - r.y, targetMob.x - r.x);
+
+        if (dist > range) {
+          r.isMoving = true;
+          r.animPhase += dt * 9.5;
+          r.x += ((targetMob.x - r.x) / dist) * r.speed * dt;
+          r.y += ((targetMob.y - r.y) / dist) * r.speed * dt;
+          this.resolvePropCollisions(r, 18);
+        } else {
+          r.isMoving = false;
+          if (r.attackCd <= 0) {
+            r.attackCd = 1.05 + Math.random() * 0.35;
+            r.attackAnimTimer = 0.28;
+            const cDef = HERO_CLASSES[r.classId];
+            this.slashes.push({
+              x: targetMob.x,
+              y: targetMob.y,
+              angle: r.facing,
+              radius: 66,
+              color: cDef.accentColor,
+              secondaryColor: '#ffffff',
+              life: 0.22,
+              maxLife: 0.22,
+              kind: r.classId === 'mage' ? 'ring' : r.classId === 'vampire' ? 'claw' : 'arc',
+            });
+            // Modest damage on Bosses so player can reliably contest & win ownership with skills!
+            const rawDmg = targetMob.isBoss
+              ? Math.max(12, Math.round(targetMob.maxHp * 0.0085))
+              : Math.max(18, Math.round(r.atk * 0.9));
+            this.applyRivalDamageToMonster(r, targetMob, rawDmg);
+          }
+        }
+
+        if (targetMob.isBoss && r.quoteTimer <= 0 && Math.hypot(this.hero.x - r.x, this.hero.y - r.y) < 520) {
+          r.quoteTimer = 12 + Math.random() * 8;
+          const line = RIVAL_WILD_QUOTES[Math.floor(Math.random() * RIVAL_WILD_QUOTES.length)];
+          this.addSpeechBubble(r.x, r.y - 135, `${r.name}：${line}`, '#fb7185', 3.0);
+        }
+      }
+    }
+  }
+
+  private applyRivalDamageToMonster(rival: RivalHeroEntity, m: MonsterEntity, dmg: number) {
+    if (m.hp <= 0) return;
+    // Prevent rival from completely solo-killing a World Boss while player hasn't even arrived
+    if (m.isBoss && (m.heroDamage || 0) === 0 && m.hp - dmg < m.maxHp * 0.65) return;
+    m.hp = Math.max(0, m.hp - dmg);
+    m.hurtFlash = 0.1;
+    if (m.isBoss) {
+      m.rivalDamage = (m.rivalDamage || 0) + dmg;
+      m.topRivalName = rival.name;
+    }
+    if (m.hp <= 0) {
+      this.handleMonsterDeath(m);
+    }
+  }
+
+  private damageHostileRivals(cx: number, cy: number, radius: number, damage: number, isCrit: boolean) {
+    for (const r of this.rivals) {
+      if (!r.hostile || r.respawnAt > 0) continue;
+      if (Math.hypot(r.x - cx, r.y - cy) <= radius + 24) {
+        r.hp = Math.max(0, r.hp - damage);
+        r.hurtFlash = 0.16;
+        sound.playEnemyHit({ isCrit, pan: this.panForX(r.x) });
+        this.addFloatingText(r.x, r.y - 80, isCrit ? `暴击 ${damage}!` : `${damage}`, isCrit ? '#fbbf24' : '#fda4af', isCrit ? 19 : 15, isCrit);
+        if (r.hp <= 0) {
+          r.hostile = false;
+          r.respawnAt = performance.now() + 25000;
+          const msBounty = 75 + Math.round(r.battlePower * 0.45);
+          this.hero.magicStones += msBounty;
+          this.addItemToBag('soul_stone', 1);
+          this.grantNobilityScore(35, false);
+          sound.playGemDrop(true);
+          sound.vibrate([22, 18, 42]);
+          this.spawnBurstParticles(r.x, r.y, '#f43f5e', 36, 220);
+          this.bossBanner = {
+            text: `🏆 切磋完胜！击败宿敌【${r.name}】夺得 ${msBounty} 魔石 + 灵魂晶石×1 + 35爵位值！`,
+            color: '#fbbf24',
+            until: performance.now() + 4600,
+          };
+          this.pushChat('combat', `【野外切磋胜出】击败【${r.name}】，赢取悬赏 ${msBounty} 魔石、灵魂晶石×1 与 35 爵位值！`);
+          this.saveGame();
+        }
+      }
+    }
+  }
+
+  // ==================== GOLDEN TREASURE GOBLIN RANDOM ENCOUNTER ====================
+
+  private spawnTreasureGoblin(nearX: number, nearY: number) {
+    if (this.monsters.some((m) => m.isTreasureGoblin)) return;
+    const mapDef = MAPS[this.mapId];
+    const gx = Math.max(120, Math.min(mapDef.width - 120, nearX + (Math.random() - 0.5) * 180));
+    const gy = Math.max(120, Math.min(mapDef.height - 120, nearY + (Math.random() - 0.5) * 140));
+    const heroAtk = Math.max(this.hero.totalPatk, this.hero.totalMatk);
+    const maxHp = Math.max(650, Math.round(heroAtk * 11));
+
+    const goblin: MonsterEntity = {
+      id: `goblin_${this.idCounter++}`,
+      templateId: 'green_goblin',
+      name: '💰 黄金宝藏地精',
+      level: this.hero.level,
+      battlePower: Math.max(10, this.hero.battlePower - 10),
+      x: gx,
+      y: gy,
+      spawnX: gx,
+      spawnY: gy,
+      hp: maxHp,
+      maxHp,
+      atk: 1,
+      def: 8,
+      speed: 145,
+      attackRange: 40,
+      aggroRange: 999,
+      expReward: 240 + this.hero.level * 12,
+      goldReward: 2500 + this.hero.level * 90,
+      radius: 24,
+      isBoss: false,
+      isTreasureGoblin: true,
+      escapeTimer: 20,
+      color: '#fde047',
+      accentColor: '#f59e0b',
+      shape: 'goblin',
+      facing: 0,
+      attackCd: 99,
+      specialCd: 99,
+      hurtFlash: 0,
+      kbX: 0,
+      kbY: 0,
+      animPhase: 0,
+      aiState: 'chase',
+      wanderTargetX: gx,
+      wanderTargetY: gy,
+      wanderTimer: 1,
+    };
+
+    this.monsters.push(goblin);
+    this.selectedTargetId = goblin.id;
+    sound.playGoblinSpawn();
+    sound.vibrate([20, 20, 40]);
+    this.slashes.push({
+      x: gx,
+      y: gy,
+      angle: 0,
+      radius: 120,
+      color: '#fde047',
+      secondaryColor: '#f59e0b',
+      life: 0.7,
+      maxLife: 0.7,
+      kind: 'ring',
+    });
+    this.addSpeechBubble(gx, gy - 115, '休想抢走我的魔石袋！溜了溜了！', '#fde047', 3.0);
+    this.bossBanner = {
+      text: '💰 【奇遇降临】黄金宝藏地精携海量魔石现身！20 秒内截杀必爆满地重宝！',
+      color: '#fde047',
+      until: performance.now() + 5000,
+    };
+    this.pushChat('loot', '【野外奇遇】发现一只高速逃窜的【💰 黄金宝藏地精】！快在 20 秒内将其击杀夺取宝库！');
+  }
+
+  // ==================== EUDEMON SYNERGY ULTIMATE ACTIVE SKILL ([V]) ====================
+
+  public getActiveSynergyPet(): Eudemon | null {
+    const active = this.eudemons.filter((p) => (p.state === 'deployed' || p.state === 'fused') && !p.isDead);
+    if (active.length === 0) return null;
+    return active.sort((a, b) => b.stars - a.stars)[0];
+  }
+
+  public castPetSynergy(): boolean {
+    sound.unlock();
+    if (MAPS[this.mapId].isSafeZone) {
+      this.addFloatingText(this.hero.x, this.hero.y - 68, '安全区无法释放协战技', '#fbbf24', 13);
+      return false;
+    }
+    const pet = this.getActiveSynergyPet();
+    if (!pet) {
+      sound.playError();
+      this.addFloatingText(this.hero.x, this.hero.y - 68, '需先出征或合体幻兽!', '#f87171', 14);
+      return false;
+    }
+    const now = performance.now();
+    if (now < (this.hero.petSynergyCdUntil || 0)) return false;
+
+    const syn = EUDEMON_SYNERGY_SKILLS[pet.speciesId] || EUDEMON_SYNERGY_SKILLS.kailong;
+    this.hero.petSynergyCdUntil = now + syn.cooldown * 1000;
+    this.hero.attackAnimTimer = 0.45;
+
+    const target =
+      this.monsters.find((m) => m.id === this.selectedTargetId) ||
+      this.findNearestMonster(this.hero.x, this.hero.y, 440);
+    const cx = target ? target.x : this.hero.x;
+    const cy = target ? target.y : this.hero.y;
+
+    sound.playPetSynergy();
+    sound.vibrate([25, 18, 42]);
+    this.screenShake = 14;
+    this.hitstopTimer = 0.038;
+    this.screenFlashColor = syn.color;
+    this.screenFlashAlpha = 0.28;
+
+    this.addFloatingText(this.hero.x, this.hero.y - 98, `🐉 ${pet.name} · ${syn.name}!`, syn.color, 21, true);
+    this.pushChat('eudemon', `【幻兽协战技】${pet.name} (${pet.stars.toFixed(1)}★) 发动专属奥义【${syn.name}】！`);
+
+    // Dramatic species-specific VFX
+    this.slashes.push({
+      x: cx,
+      y: cy,
+      angle: 0,
+      radius: syn.aoeRadius * 0.9,
+      color: syn.color,
+      secondaryColor: syn.secondaryColor,
+      life: 0.78,
+      maxLife: 0.78,
+      kind: 'ring',
+    });
+    const fxCount = syn.effectKind === 'inferno' ? 8 : 6;
+    for (let i = 0; i < fxCount; i++) {
+      const a = (Math.PI * 2 * i) / fxCount;
+      const d = 55 + Math.random() * (syn.aoeRadius * 0.65);
+      this.slashes.push({
+        x: cx + Math.cos(a) * d,
+        y: cy + Math.sin(a) * d,
+        angle: a,
+        radius: 85,
+        color: syn.color,
+        secondaryColor: syn.secondaryColor,
+        life: 0.68,
+        maxLife: 0.68,
+        kind: syn.effectKind === 'meteors' || syn.effectKind === 'inferno' ? 'meteor' : 'pillar',
+      });
+    }
+    this.spawnBurstParticles(cx, cy, syn.color, 46, 280);
+
+    const starBoost = 1 + pet.stars * 0.045;
+    const totalDmg = this.damageMonstersInRadius(cx, cy, syn.aoeRadius, syn.damageMult * starBoost, 0.35);
+    this.damageHostileRivals(cx, cy, syn.aoeRadius, Math.round(Math.max(this.hero.totalPatk, this.hero.totalMatk) * syn.damageMult * 0.75), true);
+
+    // Unique pet utility effects!
+    if (syn.effectKind === 'shield') {
+      this.healHeroAndFused(Math.round(this.hero.maxHp * 0.4));
+      this.hero.invincibleUntil = Math.max(this.hero.invincibleUntil, now + 3500);
+      this.addFloatingText(this.hero.x, this.hero.y - 72, '🛡 圣盾金钟罩 3.5s无敌!', '#fde047', 16, true);
+    } else if (syn.effectKind === 'beam' && totalDmg > 0) {
+      this.healHeroAndFused(Math.round(totalDmg * 0.4));
+    } else if (syn.effectKind === 'supernova') {
+      this.healHeroAndFused(Math.round(this.hero.maxHp * 0.25));
+      this.hero.mp = this.hero.maxMp;
+      HERO_CLASSES[this.hero.classId].skills.forEach((sk) => {
+        if (!sk.isXp) this.hero.skillCds[sk.id] = 0;
+      });
+      this.addFloatingText(this.hero.x, this.hero.y - 72, '✦ 奇迹刷新：满蓝 + 技能CD清零!', '#fde047', 15, true);
+    } else if (syn.effectKind === 'pillars' || syn.effectKind === 'inferno') {
+      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (syn.effectKind === 'inferno' ? 28 : 20));
+    } else if (syn.effectKind === 'pulse') {
+      this.healHeroAndFused(Math.round(this.hero.maxHp * 0.25));
+      this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + Math.round(this.hero.maxMp * 0.3));
+    }
+
+    this.emitUiSnapshot(true);
+    return true;
   }
 
   // ==================== INFINITE MAGIC TOWER (无限魔塔) ====================
@@ -966,6 +1513,34 @@ export class MoyuGameEngine {
         } else {
           this.hero.targetX = m.x;
           this.hero.targetY = m.y;
+        }
+        this.emitUiSnapshot(true);
+        return;
+      }
+    }
+
+    // Click an AI Rival Adventurer: greet in Cronus or start a thrilling 1v1 Duel in wild maps!
+    for (const r of this.rivals) {
+      if (r.respawnAt > 0) continue;
+      if (Math.hypot(worldX - r.x, worldY - r.y) <= 44) {
+        if (mapDef.isSafeZone) {
+          this.addSpeechBubble(r.x, r.y - 135, `${r.name}：兄弟战力不错，一起去抢世界 BOSS 吗？`, '#fde68a', 3.0);
+        } else {
+          if (!r.hostile) {
+            r.hostile = true;
+            sound.playBossWarning();
+            this.addSpeechBubble(r.x, r.y - 135, `${r.name}：好胆！敢向我拔剑？接招吧！`, '#f43f5e', 3.2);
+            this.bossBanner = {
+              text: `⚔ 野外切磋开启！击败【${r.name}】(战力${r.battlePower}) 赢取悬赏魔石与灵魂晶石！`,
+              color: '#f43f5e',
+              until: performance.now() + 4000,
+            };
+            this.pushChat('combat', `【野外切磋】你向【${r.name}】发起了挑战！`);
+          }
+          const { damage, isCrit } = this.calcHeroDamage(1.1, null);
+          this.damageHostileRivals(r.x, r.y, 120, damage, isCrit);
+          this.hero.targetX = r.x;
+          this.hero.targetY = r.y;
         }
         this.emitUiSnapshot(true);
         return;
@@ -1666,6 +2241,8 @@ export class MoyuGameEngine {
         total += damage;
       }
     }
+    const rivalHit = this.calcHeroDamage(skillMult, null, extraCrit);
+    this.damageHostileRivals(cx, cy, radius, rivalHit.damage, rivalHit.isCrit);
     return total;
   }
 
@@ -1714,7 +2291,15 @@ export class MoyuGameEngine {
       sound.vibrate(14);
     }
 
-    // Hero Combo Counter + Affix Lifesteal!
+    // Hero Combo Counter + Boss Ownership Tracking + Goblin Gold Spill + Affix Lifesteal!
+    if (monster.isBoss) {
+      monster.heroDamage = (monster.heroDamage || 0) + damage;
+    }
+    if (monster.isTreasureGoblin && Math.random() < 0.45) {
+      const spill = 35 + Math.floor(Math.random() * 65);
+      this.hero.gold += spill;
+      this.addFloatingText(monster.x, monster.y - 45, `+${spill} 金币`, '#fde047', 12);
+    }
     if (!fromPet) {
       this.hero.comboCount = (this.hero.comboCount || 0) + 1;
       this.hero.comboTimer = 4.2;
@@ -2043,6 +2628,53 @@ export class MoyuGameEngine {
       monster.isBoss ? 300 : 135
     );
 
+    if (monster.isTreasureGoblin) {
+      this.hitstopTimer = 0.055;
+      this.screenShake = 15;
+      this.screenFlashColor = '#fde047';
+      this.screenFlashAlpha = 0.34;
+      sound.playGemDrop(true);
+      sound.vibrate([25, 20, 45]);
+      this.grantNobilityScore(55, false);
+
+      const msJackpot = 180 + Math.floor(Math.random() * 140) + this.hero.level * 3;
+      const now = performance.now();
+      const jackpotItems = [
+        { itemId: 'ms', name: `${msJackpot} 魔石`, category: 'ms' as const, count: msJackpot, quality: 'divine' as const },
+        { itemId: 'soul_stone', name: '灵魂晶石', category: 'gem' as const, count: 2, quality: 'elite' as const },
+        { itemId: 'magic_soul_stone', name: '魔魂晶石', category: 'gem' as const, count: 3, quality: 'superior' as const },
+        { itemId: 'lucky_clover', name: '幸运草', category: 'material' as const, count: 1, quality: 'superior' as const },
+        ...(Math.random() < 0.65
+          ? [{ itemId: 'egg_spirit_xo', name: '极品XO幻兽蛋', category: 'egg' as const, speciesId: 'spirit_xo', count: 1, quality: 'elite' as const }]
+          : []),
+        ...(Math.random() < 0.5
+          ? [{ itemId: 'bp_gem', name: '高级战斗力宝石', category: 'gem' as const, count: 1, quality: 'divine' as const }]
+          : []),
+      ];
+      jackpotItems.forEach((d, i) => {
+        const ang = (Math.PI * 2 * i) / jackpotItems.length;
+        const dist = 42 + Math.random() * 75;
+        this.groundLoot.push({
+          id: `loot_${this.idCounter++}`,
+          x: monster.x,
+          y: monster.y,
+          startX: monster.x,
+          startY: monster.y,
+          targetX: monster.x + Math.cos(ang) * dist,
+          targetY: monster.y + Math.sin(ang) * dist,
+          spawnTime: now,
+          ...d,
+        });
+      });
+      this.bossBanner = {
+        text: `💰 截杀黄金宝藏地精大丰收！满地 ${msJackpot} 魔石 + 灵魂晶石 + 珍稀重宝爆落！`,
+        color: '#fde047',
+        until: now + 5000,
+      };
+      this.pushChat('loot', `【宝藏地精大捷】成功截杀【💰 黄金宝藏地精】，爆出 ${msJackpot} 魔石、灵魂晶石×2、魔魂晶石×3 与大量重宝！`);
+      return;
+    }
+
     if (this.mapId === 'tower') {
       if (monster.isBoss) {
         this.hitstopTimer = 0.06;
@@ -2061,6 +2693,23 @@ export class MoyuGameEngine {
       this.hero.bossKills += 1;
       if (!this.hero.slainBossIds.includes(monster.templateId)) {
         this.hero.slainBossIds.push(monster.templateId);
+      }
+      const rivalDmg = monster.rivalDamage || 0;
+      const heroDmg = monster.heroDamage || 0;
+      const heroWonRace = rivalDmg === 0 || heroDmg >= rivalDmg;
+      if (rivalDmg > 0 && heroWonRace) {
+        const bonusMs = 60 + Math.round(monster.battlePower * 0.35);
+        this.hero.magicStones += bonusMs;
+        this.addItemToBag('soul_stone', 1);
+        this.pushChat(
+          'boss',
+          `【🏆 抢BOSS归属胜出】你压制了竞争对手【${monster.topRivalName || '宿敌'}】，独占归属权额外奖励 +${bonusMs} 魔石、灵魂晶石×1！`
+        );
+      } else if (rivalDmg > 0 && !heroWonRace) {
+        this.pushChat(
+          'boss',
+          `【归属被抢】${monster.topRivalName || '竞争勇士'} 抢走了最高输出归属权，你获得了参与击杀奖励！下次用 XP 或幻兽协战技抢先爆发！`
+        );
       }
       this.grantNobilityScore(45, false);
       this.hitstopTimer = 0.065;
@@ -2101,6 +2750,13 @@ export class MoyuGameEngine {
         y: monster.spawnY,
         respawnAt: performance.now() + tpl.respawnSeconds * 1000,
       });
+
+      // Random Encounter: Golden Treasure Goblin!
+      this.killsSinceGoblin += 1;
+      if (!this.monsters.some((m) => m.isTreasureGoblin) && (Math.random() < 0.14 || this.killsSinceGoblin >= 8)) {
+        this.killsSinceGoblin = 0;
+        this.spawnTreasureGoblin(monster.x, monster.y);
+      }
     }
 
     this.spawnMonsterLoot(monster, tpl);
@@ -2980,6 +3636,7 @@ export class MoyuGameEngine {
     this.updateHero(clampedDt, now);
     this.updateDeployedPets(clampedDt);
     this.updateMonsters(clampedDt, now);
+    this.updateRivals(clampedDt, now);
     this.updateTelegraphs(clampedDt);
     this.updateProjectiles(clampedDt);
     this.updateLoot(clampedDt, now);
@@ -3211,7 +3868,11 @@ export class MoyuGameEngine {
     }
 
     let target = this.monsters.find((m) => m.id === this.selectedTargetId) || null;
-    if (!target) {
+    const activeGoblin = this.monsters.find((m) => m.isTreasureGoblin) || null;
+    if (activeGoblin) {
+      target = activeGoblin;
+      this.selectedTargetId = activeGoblin.id;
+    } else if (!target) {
       target = this.findNearestMonster(this.hero.x, this.hero.y, 1600);
       if (target) this.selectedTargetId = target.id;
     }
@@ -3223,6 +3884,11 @@ export class MoyuGameEngine {
     if (this.hero.xpEnergy >= 100 && dist < 380) {
       this.castSkill(3);
       return;
+    }
+
+    // Auto-cast Eudemon Synergy Ultimate on Bosses or Treasure Goblin!
+    if ((target.isBoss || target.isTreasureGoblin) && dist < 290 && now >= (this.hero.petSynergyCdUntil || 0)) {
+      if (this.castPetSynergy()) return;
     }
 
     if (dist <= classDef.skills[2].range + target.radius) {
@@ -3384,11 +4050,68 @@ export class MoyuGameEngine {
     const mapDef = MAPS[this.mapId];
     if (mapDef.isSafeZone) return;
 
-    for (const m of this.monsters) {
-      m.animPhase += dt * (m.isBoss ? 4.5 : 6.5);
+    for (let idx = this.monsters.length - 1; idx >= 0; idx--) {
+      const m = this.monsters[idx];
+      m.animPhase += dt * (m.isBoss ? 4.5 : m.isTreasureGoblin ? 11 : 6.5);
       if (m.hurtFlash > 0) m.hurtFlash = Math.max(0, m.hurtFlash - dt);
       if (m.attackCd > 0) m.attackCd = Math.max(0, m.attackCd - dt);
       if (m.isBoss && m.specialCd > 0) m.specialCd = Math.max(0, m.specialCd - dt);
+
+      // Golden Treasure Goblin Fleeing AI!
+      if (m.isTreasureGoblin) {
+        m.escapeTimer = (m.escapeTimer ?? 20) - dt;
+        if (Math.random() < dt * 7) {
+          this.particles.push({
+            x: m.x + (Math.random() - 0.5) * 18,
+            y: m.y - 8,
+            z: 8,
+            vx: (Math.random() - 0.5) * 40,
+            vy: (Math.random() - 0.5) * 30,
+            vz: 40 + Math.random() * 45,
+            size: 3.2,
+            color: '#fde047',
+            alpha: 1,
+            life: 0.45,
+            maxLife: 0.45,
+            glow: true,
+          });
+        }
+        if (m.escapeTimer <= 0) {
+          this.slashes.push({
+            x: m.x,
+            y: m.y,
+            angle: 0,
+            radius: 75,
+            color: '#fde047',
+            secondaryColor: '#f59e0b',
+            life: 0.5,
+            maxLife: 0.5,
+            kind: 'ring',
+          });
+          this.addFloatingText(m.x, m.y - 60, '💰 宝藏地精钻入传送门逃走了!', '#fde047', 15, true);
+          this.pushChat('system', '【奇遇结束】黄金宝藏地精打开空间门逃走了！下次看到记得第一时间开加速追击！');
+          if (this.selectedTargetId === m.id) this.selectedTargetId = null;
+          this.monsters.splice(idx, 1);
+          continue;
+        }
+        const awayX = m.x - this.hero.x;
+        const awayY = m.y - this.hero.y;
+        const dist = Math.max(1, Math.hypot(awayX, awayY));
+        const spd = m.hurtFlash > 0 ? m.speed * 0.62 : m.speed;
+        let vx = (awayX / dist) * spd;
+        let vy = (awayY / dist) * spd;
+        // Gently steer away from map edges so it runs in a playable loop
+        if (m.x < 160) vx = Math.abs(vx) + 60;
+        if (m.x > mapDef.width - 160) vx = -Math.abs(vx) - 60;
+        if (m.y < 160) vy = Math.abs(vy) + 60;
+        if (m.y > mapDef.height - 160) vy = -Math.abs(vy) - 60;
+        const vLen = Math.max(1, Math.hypot(vx, vy));
+        m.x = Math.max(70, Math.min(mapDef.width - 70, m.x + (vx / vLen) * spd * dt));
+        m.y = Math.max(70, Math.min(mapDef.height - 70, m.y + (vy / vLen) * spd * dt));
+        this.resolvePropCollisions(m, m.radius * 0.65);
+        m.facing = Math.atan2(vy, vx);
+        continue;
+      }
 
       // Apply knockback decay
       if (Math.hypot(m.kbX, m.kbY) > 6) {
@@ -3697,6 +4420,11 @@ export class MoyuGameEngine {
       ? this.eudemons.find((p) => p.id === this.hero.mountedPetId) || null
       : null;
 
+    const synPet = this.getActiveSynergyPet();
+    const synSkill = synPet ? EUDEMON_SYNERGY_SKILLS[synPet.speciesId] || EUDEMON_SYNERGY_SKILLS.kailong : null;
+    const activeGoblin = this.monsters.find((m) => m.isTreasureGoblin) || null;
+    const totalBossDmg = target && target.isBoss ? (target.heroDamage || 0) + (target.rivalDamage || 0) : 0;
+
     this.onUiUpdate({
       hero: { ...this.hero, skillCds: { ...this.hero.skillCds }, equipment: { ...this.hero.equipment } },
       mapId: this.mapId,
@@ -3715,6 +4443,13 @@ export class MoyuGameEngine {
             isBoss: target.isBoss,
             bossTier: target.bossTier,
             enraged: target.enraged,
+            isTreasureGoblin: target.isTreasureGoblin,
+            escapeTimer: target.escapeTimer,
+            heroDamageShare:
+              target.isBoss && (target.rivalDamage || 0) > 0 && totalBossDmg > 0
+                ? Math.round(((target.heroDamage || 0) / totalBossDmg) * 100)
+                : undefined,
+            topRivalName: target.topRivalName,
           }
         : null,
       chatLog: [...this.chatLog],
@@ -3740,7 +4475,27 @@ export class MoyuGameEngine {
           : null,
       comboBonusPct: this.getComboBonuses().pct,
       nobilityDropBonus: this.nobilityDropBonus + this.affixStats.dropPct,
-      minimapMonsters: this.monsters.map((m) => ({ x: m.x, y: m.y, isBoss: m.isBoss })),
+      petSynergy:
+        synPet && synSkill
+          ? {
+              petName: synPet.name,
+              petPortrait: EUDEMON_SPECIES[synPet.speciesId]?.portrait || './assets/pet_kailong.webp',
+              petStars: synPet.stars,
+              skill: synSkill,
+              cdRemain: Math.max(0, ((this.hero.petSynergyCdUntil || 0) - now) / 1000),
+            }
+          : null,
+      pendingOfflineReward: this.pendingOfflineReward ? { ...this.pendingOfflineReward } : null,
+      goblinAlert: activeGoblin ? { remainingSec: Math.max(0, activeGoblin.escapeTimer || 0) } : null,
+      minimapMonsters: this.monsters.map((m) => ({
+        x: m.x,
+        y: m.y,
+        isBoss: m.isBoss,
+        isGoblin: m.isTreasureGoblin,
+      })),
+      minimapRivals: this.rivals
+        .filter((r) => r.respawnAt === 0)
+        .map((r) => ({ x: r.x, y: r.y, hostile: r.hostile })),
       minimapPets: this.eudemons
         .filter((p) => p.state === 'deployed' && !p.isDead)
         .map((p) => ({ x: p.x, y: p.y })),

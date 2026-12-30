@@ -1495,6 +1495,68 @@ class SoundManager {
     });
   }
 
+  public playPetSynergy() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.createOut(ctx, 0);
+    this.duckBgm(0.55, 0.72);
+
+    // Celestial Eudemon roar / shimmering brass horn + resonant sub-boom
+    const boom = ctx.createOscillator();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(165, now);
+    boom.frequency.exponentialRampToValueAtTime(30, now + 0.42);
+    const shaper = this.createShaper(ctx, false);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.3, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    boom.connect(shaper);
+    shaper.connect(bg);
+    bg.connect(out);
+    boom.start(now);
+    boom.stop(now + 0.48);
+
+    [293.66, 440.0, 587.33, 880.0, 1174.66].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.035);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, now + idx * 0.035 + 0.45);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.035);
+      g.gain.linearRampToValueAtTime(idx < 2 ? 0.095 : 0.11, now + idx * 0.035 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.035 + 0.55);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      osc.start(now + idx * 0.035);
+      osc.stop(now + idx * 0.035 + 0.58);
+    });
+  }
+
+  public playGoblinSpawn() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.createOut(ctx, 0);
+    // Mischievous golden coin cascade giggle
+    [987.77, 1318.51, 1567.98, 1975.53, 2637.02].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.13, now + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.28);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + idx * 0.045);
+      osc.stop(now + idx * 0.045 + 0.3);
+    });
+  }
+
   public playError() {
     const ctx = this.ensureSfxCtx();
     if (!ctx) return;
