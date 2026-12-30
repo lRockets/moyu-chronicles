@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
 import { UiSnapshot } from '../game/types';
-import { MobileSkillCluster, VirtualJoystick } from './MobileControls';
+import { MobileSkillCluster, MobileUtilityDock, VirtualJoystick } from './MobileControls';
 
 interface Props {
   snap: UiSnapshot;
@@ -54,6 +54,7 @@ export const GameHUD: React.FC<Props> = ({
   onOpenModal,
   onMinimapClick,
 }) => {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const mapDef = MAPS[mapId];
@@ -529,101 +530,199 @@ export const GameHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* TOP-RIGHT: Compact Minimap + Quick Feature Pills */}
+        {/* TOP-RIGHT: Decluttered 2-Button Rail + Minimap + Collapsible Feature Drawer */}
         <div
           style={{
             position: 'absolute',
             top: 'max(6px, env(safe-area-inset-top))',
             right: 'max(8px, env(safe-area-inset-right))',
             display: 'flex',
-            alignItems: 'flex-start',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
             gap: 5,
             pointerEvents: 'auto',
+            zIndex: 20,
           }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, auto)', gap: 3 }}>
-            <button
-              type="button"
-              className="gothic-btn gothic-btn-gold"
-              style={{ padding: '4px 6px', fontSize: 10, position: 'relative' }}
-              onClick={() => onOpenModal('eudemon')}
-            >
-              🐉幻兽
-              {readyEggsCount > 0 && (
-                <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 9, borderRadius: 7, padding: '0 4px' }}>
-                  {readyEggsCount}
-                </span>
-              )}
-            </button>
-            <button type="button" className="gothic-btn gothic-btn-crimson" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('evolution')}>
-              ✦幻化
-            </button>
-            <button type="button" className="gothic-btn gothic-btn-gold" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('nobility')}>
-              👑爵位
-            </button>
-            <button type="button" className="gothic-btn gothic-btn-arcane" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('hatchery')}>
-              🥚孵化
-            </button>
-            <button type="button" className="gothic-btn" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('forge')}>
-              ⚒锻造
-            </button>
-            <button type="button" className="gothic-btn gothic-btn-arcane" style={{ padding: '4px 6px', fontSize: 10 }} onClick={() => onOpenModal('map')}>
-              🗼魔塔
-            </button>
-          </div>
-
-          <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
-            <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mapDef.name.split(' ')[0]}</span>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <button
                 type="button"
-                onClick={() => onOpenModal('map')}
-                style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                className="gothic-btn gothic-btn-gold"
+                style={{ padding: '6px 10px', fontSize: 11, position: 'relative' }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('eudemon');
+                }}
               >
-                关卡▾
+                🐉 幻兽
+                {readyEggsCount > 0 && (
+                  <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 9, borderRadius: 7, padding: '0 4px' }}>
+                    {readyEggsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
+                style={{ padding: '6px 10px', fontSize: 11 }}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+              >
+                {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
               </button>
             </div>
-            <div
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                onMinimapClick(
-                  ((e.clientX - rect.left) / rect.width) * mapDef.width,
-                  ((e.clientY - rect.top) / rect.height) * mapDef.height
-                );
-              }}
-              style={{
-                width: 102,
-                height: 54,
-                background: minimapBg,
-                border: '1px solid #9a7432',
-                borderRadius: 3,
-                position: 'relative',
-                overflow: 'hidden',
-              }}
-            >
-              {mapDef.portals.map((p) => (
-                <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
-              ))}
-              {snap.minimapMonsters.map((m, i) => (
-                <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
-              ))}
-              {snap.minimapRivals.map((r, i) => (
-                <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
-              ))}
-              <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
-            </div>
-            <div style={{ display: 'flex', gap: 3, marginTop: 3 }}>
-              <button type="button" className="gothic-btn" style={{ flex: 1, padding: '2px 4px', fontSize: 9.5 }} onClick={() => onOpenModal('map')}>
-                🗺BOSS
-              </button>
-              <button type="button" className="gothic-btn" style={{ padding: '2px 5px', fontSize: 9.5 }} onClick={() => onOpenModal('settings')} title="设置与存档">
-                ⚙
-              </button>
-              <button type="button" className="gothic-btn" style={{ padding: '2px 5px', fontSize: 9.5 }} onClick={onToggleFullscreen} title="全屏">
-                ⛶
-              </button>
+
+            <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
+              <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mapDef.name.split(' ')[0]}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenModal('map');
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                >
+                  关卡▾
+                </button>
+              </div>
+              <div
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onMinimapClick(
+                    ((e.clientX - rect.left) / rect.width) * mapDef.width,
+                    ((e.clientY - rect.top) / rect.height) * mapDef.height
+                  );
+                }}
+                style={{
+                  width: 102,
+                  height: 52,
+                  background: minimapBg,
+                  border: '1px solid #9a7432',
+                  borderRadius: 3,
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
+              >
+                {mapDef.portals.map((p) => (
+                  <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
+                ))}
+                {snap.minimapMonsters.map((m, i) => (
+                  <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
+                ))}
+                {snap.minimapRivals.map((r, i) => (
+                  <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
+                ))}
+                <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
+              </div>
+              <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
+                <button
+                  type="button"
+                  className="gothic-btn"
+                  style={{ flex: 1, padding: '3px 5px', fontSize: 9.5 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenModal('map');
+                  }}
+                >
+                  🗺 关卡/魔塔
+                </button>
+                <button
+                  type="button"
+                  className="gothic-btn"
+                  style={{ padding: '3px 6px', fontSize: 10 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenModal('settings');
+                  }}
+                  title="设置与存档"
+                >
+                  ⚙
+                </button>
+              </div>
             </div>
           </div>
+
+          {mobileMenuOpen && (
+            <div
+              className="gothic-panel"
+              style={{
+                padding: 8,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(2, 1fr)',
+                gap: 6,
+                width: 196,
+                background: 'rgba(12, 8, 20, 0.96)',
+              }}
+            >
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-crimson"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('evolution');
+                }}
+              >
+                ✦ 幻化升星
+              </button>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-arcane"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('hatchery');
+                }}
+              >
+                🥚 孵化所
+              </button>
+              <button
+                type="button"
+                className="gothic-btn"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('forge');
+                }}
+              >
+                ⚒ 锻造/背包
+              </button>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-gold"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('nobility');
+                }}
+              >
+                👑 爵位殿堂
+              </button>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-arcane"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenModal('map');
+                }}
+              >
+                🗼 无限魔塔
+              </button>
+              <button
+                type="button"
+                className="gothic-btn"
+                style={{ padding: '7px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onToggleFullscreen();
+                }}
+              >
+                ⛶ 切换全屏
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Non-Blocking 2-Line Floating Drop/System Ticker above Floating Joystick */}
@@ -683,7 +782,27 @@ export const GameHUD: React.FC<Props> = ({
           {renderComboMeter(true)}
         </div>
 
-        {/* BOTTOM-RIGHT: ARPG Fan Skill Wheel + Dash + Lock Boss + Mount */}
+        {/* BOTTOM-CENTER: Separated Utility Dock (Potions / Auto / Pickup / Lock / Mount) */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 'max(8px, env(safe-area-inset-bottom))',
+            left: '44%',
+            transform: 'translateX(-50%)',
+            pointerEvents: 'auto',
+          }}
+        >
+          <MobileUtilityDock
+            snap={snap}
+            onUseItem={onUseItem}
+            onToggleAuto={onToggleAuto}
+            onPickupAll={onPickupAll}
+            onCycleTarget={onCycleTarget}
+            onToggleMount={onToggleMount}
+          />
+        </div>
+
+        {/* BOTTOM-RIGHT: Clean Spacious 7-Orb Combat Skill Wheel */}
         <div
           style={{
             position: 'absolute',
@@ -698,11 +817,6 @@ export const GameHUD: React.FC<Props> = ({
             onCastSkill={onCastSkill}
             onCastPetSynergy={onCastPetSynergy}
             onDash={onDash}
-            onCycleTarget={onCycleTarget}
-            onToggleMount={onToggleMount}
-            onUseItem={onUseItem}
-            onToggleAuto={onToggleAuto}
-            onPickupAll={onPickupAll}
           />
         </div>
       </div>
@@ -1065,8 +1179,13 @@ export const GameHUD: React.FC<Props> = ({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, width: 210 }}>
-          <button className="gothic-btn gothic-btn-gold" onClick={() => onOpenModal('eudemon')} style={{ position: 'relative' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, width: 210 }}>
+          <button
+            className="gothic-btn gothic-btn-gold"
+            onClick={() => onOpenModal('eudemon')}
+            title="幻兽军团 / 孵化所 [H] / 幻化升星 [U]"
+            style={{ position: 'relative', padding: '7px 6px' }}
+          >
             🐉 幻兽 [P]
             {readyEggsCount > 0 && (
               <span style={{ position: 'absolute', top: -5, right: -5, background: '#ef4444', color: '#fff', fontSize: 10, borderRadius: 9, padding: '0 5px', border: '1px solid #fde047' }}>
@@ -1074,20 +1193,14 @@ export const GameHUD: React.FC<Props> = ({
               </span>
             )}
           </button>
-          <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('hatchery')}>
-            🥚 孵化所 [H]
+          <button className="gothic-btn" onClick={() => onOpenModal('forge')} style={{ padding: '7px 6px' }}>
+            ⚒ 锻造 [B]
           </button>
-          <button className="gothic-btn gothic-btn-crimson" onClick={() => onOpenModal('evolution')}>
-            ✦ 幻化升星 [U]
+          <button className="gothic-btn gothic-btn-crimson" onClick={() => onOpenModal('nobility')} style={{ padding: '7px 6px' }}>
+            👑 爵位 [N]
           </button>
-          <button className="gothic-btn" onClick={() => onOpenModal('forge')}>
-            ⚒ 锻造/背包 [B]
-          </button>
-          <button className="gothic-btn gothic-btn-gold" onClick={() => onOpenModal('nobility')}>
-            👑 爵位殿堂 [N]
-          </button>
-          <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('map')}>
-            🗼 无限魔塔 [M]
+          <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('map')} style={{ padding: '7px 6px' }}>
+            🗼 魔塔 [M]
           </button>
         </div>
 

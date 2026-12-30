@@ -109,11 +109,6 @@ interface SkillClusterProps {
   onCastSkill: (index: number) => void;
   onCastPetSynergy: () => void;
   onDash: () => void;
-  onCycleTarget: () => void;
-  onToggleMount: () => void;
-  onUseItem: (itemId: string) => void;
-  onToggleAuto: () => void;
-  onPickupAll: () => void;
 }
 
 export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
@@ -122,21 +117,13 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   onCastSkill,
   onCastPetSynergy,
   onDash,
-  onCycleTarget,
-  onToggleMount,
-  onUseItem,
-  onToggleAuto,
-  onPickupAll,
 }) => {
-  const { hero, bag, petSynergy } = snap;
+  const { hero, petSynergy } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const now = performance.now();
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;
   const dashCd = Math.max(0, (hero.dashCdUntil - now) / 1000);
-
-  const hpPotCount = bag.find((b) => b.itemId === 'hp_potion')?.count || 0;
-  const mpPotCount = bag.find((b) => b.itemId === 'mp_potion')?.count || 0;
 
   const s1 = classDef.skills[0];
   const s2 = classDef.skills[1];
@@ -163,7 +150,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           width: size,
           height: size,
           borderColor: sk.isXp ? (xpReady || isXpActive ? '#fef08a' : '#b45309') : sk.color,
-          opacity: disabled && !sk.isXp ? 0.68 : 1,
+          opacity: disabled && !sk.isXp ? 0.65 : 1,
           ...style,
         }}
         onPointerDown={(e) => {
@@ -230,119 +217,23 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
       className="touch-zone"
       style={{
         position: 'relative',
-        width: 286,
-        height: 204,
+        width: 214,
+        height: 196,
         pointerEvents: 'auto',
       }}
     >
-      {/* Utility Outer Row: Potions, Auto, Pickup, Mount, Target Lock */}
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{ position: 'absolute', right: 238, bottom: 8, width: 38, height: 38, borderColor: '#ef4444' }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onUseItem('hp_potion');
-        }}
-      >
-        <span style={{ fontSize: 12, lineHeight: 1 }}>🧪</span>
-        <span style={{ fontSize: 8, color: '#fca5a5' }}>{hpPotCount}</span>
-      </button>
+      {/* Clean 7-Orb Combat Arc: Spacious >=16px gaps between every button to prevent mis-taps */}
 
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{ position: 'absolute', right: 234, bottom: 52, width: 38, height: 38, borderColor: '#38bdf8' }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onUseItem('mp_potion');
-        }}
-      >
-        <span style={{ fontSize: 12, lineHeight: 1 }}>💧</span>
-        <span style={{ fontSize: 8, color: '#bae6fd' }}>{mpPotCount}</span>
-      </button>
-
+      {/* Dash / Dodge Orb */}
       <button
         type="button"
         className="mobile-skill-orb"
         style={{
           position: 'absolute',
-          right: 214,
-          bottom: 96,
-          width: 38,
-          height: 38,
-          borderColor: snap.autoBattle ? '#fde047' : '#a17b3b',
-          background: snap.autoBattle ? 'radial-gradient(circle, #b45309, #451a03)' : undefined,
-        }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onToggleAuto();
-        }}
-      >
-        <span style={{ fontSize: 11.5, lineHeight: 1 }}>{snap.autoBattle ? '⚔' : '🤖'}</span>
-        <span style={{ fontSize: 7.5, color: '#fef08a' }}>{snap.autoBattle ? '挂机' : '自动'}</span>
-      </button>
-
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{ position: 'absolute', right: 190, bottom: 8, width: 40, height: 40, borderColor: '#c084fc' }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onPickupAll();
-        }}
-      >
-        <span style={{ fontSize: 13, lineHeight: 1 }}>💎</span>
-        <span style={{ fontSize: 8, color: '#e9d5ff' }}>拾取</span>
-      </button>
-
-      {/* Lock Boss / Cycle Target Orb */}
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{ position: 'absolute', right: 184, bottom: 54, width: 40, height: 40, borderColor: '#fbbf24' }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onCycleTarget();
-        }}
-      >
-        <span style={{ fontSize: 12.5, lineHeight: 1 }}>🎯</span>
-        <span style={{ fontSize: 8, color: '#fde68a' }}>锁敌</span>
-      </button>
-
-      {/* Mount Steed Orb */}
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{
-          position: 'absolute',
-          right: 162,
-          bottom: 102,
-          width: 40,
-          height: 40,
-          borderColor: snap.mountedPetName ? '#fde047' : snap.canMount ? '#f59e0b' : '#57534e',
-          opacity: snap.canMount || snap.mountedPetName ? 1 : 0.52,
-          background: snap.mountedPetName ? 'radial-gradient(circle, #b45309, #451a03)' : undefined,
-        }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onToggleMount();
-        }}
-      >
-        <span style={{ fontSize: 13, lineHeight: 1 }}>🐎</span>
-        <span style={{ fontSize: 7.5, color: '#fef08a' }}>{snap.mountedPetName ? '下马' : '骑乘'}</span>
-      </button>
-
-      {/* Dash / Dodge Orb (Escape Boss Red Zones!) */}
-      <button
-        type="button"
-        className="mobile-skill-orb"
-        style={{
-          position: 'absolute',
-          right: 140,
-          bottom: 8,
-          width: 44,
-          height: 44,
+          right: 160,
+          bottom: 12,
+          width: 46,
+          height: 46,
           borderColor: '#38bdf8',
           background: 'radial-gradient(circle at 35% 30%, #0369a1, #0c1f3d)',
         }}
@@ -373,6 +264,9 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
         )}
       </button>
 
+      {/* XP Ultimate Orb */}
+      {renderSkillOrb(sXp, 3, 48, { right: 148, bottom: 74 })}
+
       {/* Eudemon Synergy Ultimate Orb */}
       {petSynergy && (
         <button
@@ -380,8 +274,8 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           className={`mobile-skill-orb ${petSynergy.cdRemain <= 0 ? 'xp-ready-btn' : ''}`}
           style={{
             position: 'absolute',
-            right: 154,
-            bottom: 150,
+            right: 92,
+            bottom: 142,
             width: 46,
             height: 46,
             borderColor: petSynergy.skill.color,
@@ -418,19 +312,16 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
         </button>
       )}
 
-      {/* XP Ultimate Orb */}
-      {renderSkillOrb(sXp, 3, 50, { right: 98, bottom: 126 })}
-
-      {/* 3 Core Skills in Classic ARPG Thumb Arc around Attack */}
-      {renderSkillOrb(s1, 0, 48, { right: 86, bottom: 10 })}
-      {renderSkillOrb(s2, 1, 48, { right: 74, bottom: 68 })}
-      {renderSkillOrb(s3, 2, 52, { right: 16, bottom: 98 })}
+      {/* 3 Core Skills in Generously Spaced Thumb Arc */}
+      {renderSkillOrb(s1, 0, 50, { right: 94, bottom: 10 })}
+      {renderSkillOrb(s2, 1, 50, { right: 82, bottom: 76 })}
+      {renderSkillOrb(s3, 2, 52, { right: 12, bottom: 98 })}
 
       {/* Giant Hold-to-Attack Primary Button */}
       <button
         type="button"
         className="mobile-atk-btn"
-        style={{ position: 'absolute', right: 4, bottom: 8 }}
+        style={{ position: 'absolute', right: 6, bottom: 8 }}
         onPointerDown={(e) => {
           e.stopPropagation();
           e.preventDefault();
@@ -446,6 +337,157 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
         <span style={{ fontSize: 22, lineHeight: 1 }}>⚔</span>
         <span style={{ fontSize: 11, color: '#fef08a', marginTop: 1 }}>攻击</span>
       </button>
+    </div>
+  );
+};
+
+interface UtilityDockProps {
+  snap: UiSnapshot;
+  onUseItem: (itemId: string) => void;
+  onToggleAuto: () => void;
+  onPickupAll: () => void;
+  onCycleTarget: () => void;
+  onToggleMount: () => void;
+}
+
+/** Clean Bottom-Center Utility Dock separated from right combat thumb arc to prevent mis-taps. */
+export const MobileUtilityDock: React.FC<UtilityDockProps> = ({
+  snap,
+  onUseItem,
+  onToggleAuto,
+  onPickupAll,
+  onCycleTarget,
+  onToggleMount,
+}) => {
+  const hpPotCount = snap.bag.find((b) => b.itemId === 'hp_potion')?.count || 0;
+  const mpPotCount = snap.bag.find((b) => b.itemId === 'mp_potion')?.count || 0;
+  const showMount = snap.canMount || Boolean(snap.mountedPetName);
+
+  const pillStyle: React.CSSProperties = {
+    minWidth: 42,
+    height: 36,
+    padding: '2px 7px',
+    borderRadius: 8,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+    position: 'relative',
+    touchAction: 'none',
+  };
+
+  return (
+    <div
+      className="gothic-panel touch-zone"
+      style={{
+        padding: '4px 6px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        background: 'rgba(10, 7, 16, 0.82)',
+        borderColor: 'rgba(180, 138, 66, 0.5)',
+      }}
+    >
+      <button
+        type="button"
+        className="gothic-btn"
+        style={{ ...pillStyle, borderColor: 'rgba(239,68,68,0.65)' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onUseItem('hp_potion');
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>🧪</span>
+        <span style={{ fontSize: 8.5, color: '#fca5a5', lineHeight: 1 }}>×{hpPotCount}</span>
+      </button>
+
+      <button
+        type="button"
+        className="gothic-btn"
+        style={{ ...pillStyle, borderColor: 'rgba(56,189,248,0.65)' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onUseItem('mp_potion');
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>💧</span>
+        <span style={{ fontSize: 8.5, color: '#bae6fd', lineHeight: 1 }}>×{mpPotCount}</span>
+      </button>
+
+      <button
+        type="button"
+        className={`gothic-btn ${snap.autoBattle ? 'gothic-btn-gold' : ''}`}
+        style={pillStyle}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onToggleAuto();
+        }}
+      >
+        <span style={{ fontSize: 11.5, lineHeight: 1 }}>{snap.autoBattle ? '⚔' : '🤖'}</span>
+        <span style={{ fontSize: 8.5, color: '#fef08a', lineHeight: 1 }}>{snap.autoBattle ? '挂机' : '自动'}</span>
+      </button>
+
+      <button
+        type="button"
+        className="gothic-btn"
+        style={{ ...pillStyle, borderColor: snap.minimapLootCount > 0 ? '#c084fc' : undefined }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onPickupAll();
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>💎</span>
+        <span style={{ fontSize: 8.5, color: '#e9d5ff', lineHeight: 1 }}>拾取</span>
+        {snap.minimapLootCount > 0 && (
+          <span
+            style={{
+              position: 'absolute',
+              top: -4,
+              right: -4,
+              background: '#9333ea',
+              color: '#fff',
+              fontSize: 8,
+              fontWeight: 900,
+              borderRadius: 7,
+              padding: '0 4px',
+              border: '1px solid #fde047',
+            }}
+          >
+            {snap.minimapLootCount}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        className="gothic-btn"
+        style={{ ...pillStyle, borderColor: 'rgba(251,191,36,0.6)' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onCycleTarget();
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>🎯</span>
+        <span style={{ fontSize: 8.5, color: '#fde68a', lineHeight: 1 }}>锁敌</span>
+      </button>
+
+      {showMount && (
+        <button
+          type="button"
+          className={`gothic-btn ${snap.mountedPetName ? 'gothic-btn-gold' : ''}`}
+          style={pillStyle}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onToggleMount();
+          }}
+        >
+          <span style={{ fontSize: 12, lineHeight: 1 }}>🐎</span>
+          <span style={{ fontSize: 8.5, color: '#fef08a', lineHeight: 1 }}>
+            {snap.mountedPetName ? '下马' : '骑乘'}
+          </span>
+        </button>
+      )}
     </div>
   );
 };
