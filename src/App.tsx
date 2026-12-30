@@ -1,3 +1,5 @@
+import { Handbook, combatText, tips } from './components/Handbook';
+import { act, hints, refreshDay } from './game/quests/journal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CharacterCreate } from './components/CharacterCreate';
 import { EudemonPanel, EudemonTab } from './components/EudemonPanel';
@@ -19,6 +21,8 @@ type ActiveModal =
   | { kind: 'forge' }
   | { kind: 'map' }
   | { kind: 'nobility' }
+  | { kind: 'book'; page: number }
+  | { kind: 'pause' }
   | { kind: 'settings' };
 
 function detectViewport() {
@@ -32,25 +36,27 @@ function detectViewport() {
 }
 
 export default function App() {
-  const [inGame, setInGame] = useState(false);
+  const [session, setSession] = useState<MoyuGameEngine | null>(null);
+  const [saveError, setSaveError] = useState('');
   const [loadingPct, setLoadingPct] = useState<number | null>(null);
   const [saveSlots, setSaveSlots] = useState<Array<CharacterSlotSummary | null>>(() =>
     MoyuGameEngine.getSaveSlots()
   );
-  const [activeSlot, setActiveSlot] = useState<number>(0);
+
   const [snap, setSnap] = useState<UiSnapshot | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hatchReveal, setHatchReveal] = useState<HatchReveal | null>(null);
   const [vp, setVp] = useState(() => detectViewport());
   const [dismissRotate, setDismissRotate] = useState(false);
 
+  const panelRef = useRef(false);
+  const exitRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MoyuGameEngine | null>(null);
   const rendererRef = useRef<MoyuRenderer | null>(null);
   const zoomRef = useRef<number>(vp.zoom);
 
   useEffect(() => {
-    // Background warm preload while user is on Character Create screen
     if (!rendererRef.current) {
       rendererRef.current = new MoyuRenderer();
     }
@@ -86,20 +92,31 @@ export default function App() {
   }, []);
 
   const bootEngine = useCallback(async (engine: MoyuGameEngine) => {
+    const previous = engineRef.current;
+    if (previous) {
+      previous.onUiUpdate = undefined;
+      previous.onSaveStatus = undefined;
+    }
     engineRef.current = engine;
+    setSession(null);
+    setSaveError('');
+    setHatchReveal(null);
+    setModal(null);
     if (!rendererRef.current) {
       rendererRef.current = new MoyuRenderer();
     }
 
-    setLoadingPct(15);
+    setLoadingPct(0);
     await rendererRef.current.startPreload(
       (done, total) => {
-        setLoadingPct(Math.round((done / Math.max(1, total)) * 100));
+        if (engineRef.current === engine) setLoadingPct(Math.round((done / Math.max(1, total)) * 100));
       },
       engine.mapId,
       engine.hero.classId
     );
+    if (engineRef.current !== engine) return;
     setLoadingPct(null);
+    engine.onSaveStatus = ok => setSaveError(ok ? '' : '保存失败，请检查浏览器存储空间并在设置中导出备份');
 
     engine.onUiUpdate = (nextSnap) => setSnap(nextSnap);
     engine.onNpcInteract = (npc: MapNpc) => {
@@ -110,17 +127,23 @@ export default function App() {
     };
     engine.onHatchReveal = (reveal) => setHatchReveal(reveal);
 
-    setInGame(true);
+    setSession(engine);
     engine.emitUiSnapshot(true);
   }, []);
 
   const handleStartNewInSlot = useCallback(
     (slotIndex: number, classId: HeroClassId, name: string) => {
       sound.unlock();
-      MoyuGameEngine.deleteSlot(slotIndex);
-      setActiveSlot(slotIndex);
+      if (MoyuGameEngine.hasSlotData(slotIndex)) {
+        const old = MoyuGameEngine.loadSlot(slotIndex);
+        const label = old ? `「${old.hero.name}」Lv.${old.hero.level}` : '无法读取的存档';
+        if (!window.confirm(`槽位 ${slotIndex + 1} 已有${label}。新建角色将永久覆盖该存档，确定继续吗？`)) return;
+      }
       const engine = new MoyuGameEngine(classId, name, undefined, slotIndex);
-      engine.saveGame();
+      if (!engine.saveGame()) {
+        setSaveError('新角色保存失败，请检查浏览器存储权限和剩余空间');
+        return;
+      }
       setSaveSlots(MoyuGameEngine.getSaveSlots());
       bootEngine(engine);
     },
@@ -132,10 +155,11 @@ export default function App() {
       sound.unlock();
       const saved = MoyuGameEngine.loadSlot(slotIndex);
       if (!saved) {
+        setSaveError('无法读取该存档，请检查存档或浏览器存储权限');
         setSaveSlots(MoyuGameEngine.getSaveSlots());
         return;
       }
-      setActiveSlot(slotIndex);
+
       const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, slotIndex);
       bootEngine(engine);
     },
@@ -143,27 +167,46 @@ export default function App() {
   );
 
   const handleDeleteSlot = useCallback((slotIndex: number) => {
-    MoyuGameEngine.deleteSlot(slotIndex);
+    if (!MoyuGameEngine.deleteSlot(slotIndex)) {
+      setSaveError('删除失败，请检查浏览器存储权限');
+      return;
+    }
+    setSaveError('');
     setSaveSlots(MoyuGameEngine.getSaveSlots());
   }, []);
 
-  const handleSwitchCharacter = useCallback(() => {
-    engineRef.current?.saveGame();
-    sound.setBgmTrack('none');
-    setModal(null);
-    setInGame(false);
-    setSaveSlots(MoyuGameEngine.getSaveSlots());
-    engineRef.current = null;
+  const requestExit = useCallback(() => {
+    const current = engineRef.current;
+    if (!current || exitRef.current?.open) return;
+    current.keysDown.clear();
+    current.setJoystick(0, 0);
+    current.setHoldingAttack(false);
+    exitRef.current?.showModal();
   }, []);
 
-  const handleResetHero = useCallback(() => {
-    MoyuGameEngine.deleteSlot(activeSlot);
+  const leaveGame = useCallback((action: 'switch' | 'exit' | 'delete') => {
+    const current = engineRef.current;
+    if (!current) return;
+    const remove = action === 'delete';
+    if (remove ? !MoyuGameEngine.deleteSlot(current.slotIndex) : !current.saveGame()) {
+      exitRef.current?.close();
+      setModal({ kind: 'settings' });
+      setSaveError(remove ? '删除失败，请检查浏览器存储权限' : '保存失败，请先导出存档备份');
+      return;
+    }
+    engineRef.current = null;
+    exitRef.current?.close();
+    if (action === 'exit' && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
     sound.setBgmTrack('none');
     setModal(null);
-    setInGame(false);
+    setSnap(null);
+    setHatchReveal(null);
+    setSession(null);
+    setSaveError('');
     setSaveSlots(MoyuGameEngine.getSaveSlots());
-    engineRef.current = null;
-  }, [activeSlot]);
+  }, []);
 
   const handleQuestClick = useCallback(() => {
     const engine = engineRef.current;
@@ -189,11 +232,11 @@ export default function App() {
 
   // 60FPS Game Loop & Responsive Canvas Resize with Mobile Zoom
   useEffect(() => {
-    if (!inGame) return;
+    if (!session) return;
     const canvas = canvasRef.current;
-    const engine = engineRef.current;
+    const engine = session;
     const renderer = rendererRef.current;
-    if (!canvas || !engine || !renderer) return;
+    if (!canvas || !renderer) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -201,7 +244,7 @@ export default function App() {
     let width = window.innerWidth;
     let height = window.innerHeight;
     const handleResize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][engine.journal.settings.quality]);
       width = window.innerWidth;
       height = window.innerHeight;
       canvas.width = Math.round(width * dpr);
@@ -216,52 +259,134 @@ export default function App() {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let quality = engine.journal.settings.quality;
+    let sample = lastTime, frames = 0, cost = 0, nextFrame = 0, lastTick = 0;
 
+    let hiddenAt: number | null = null;
+    const resetInput = () => {
+      engine.keysDown.clear();
+      engine.setJoystick(0, 0);
+      engine.setHoldingAttack(false);
+    };
     const frame = (now: number) => {
+      if (engineRef.current !== engine || hiddenAt !== null) return;
       rafId = requestAnimationFrame(frame);
+      const cfg = engine.journal.settings;
+      const paused = !!(exitRef.current?.open || panelRef.current || engine.death || engine.pendingOfflineReward);
+      engine.setPaused(paused);
+      if (now + 1 < nextFrame) return;
+      const step = 1000 / cfg.fps;
+      nextFrame = now - nextFrame > step ? now + step : nextFrame + step;
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       const z = zoomRef.current;
       try {
-        engine.update(dt, width / z, height / z);
+        const start = performance.now();
+        if (quality !== cfg.quality) {
+          quality = cfg.quality;
+          handleResize();
+        }
+        if (paused) {
+          if (now - lastTick < 250) return;
+          lastTick = now;
+          refreshDay(engine.journal, engine.hero);
+          engine.emitUiSnapshot();
+        } else {
+          engine.update(dt, width / z, height / z);
+        }
         renderer.render(ctx, engine, width, height, z);
+        if (!paused) {
+          frames++;
+          cost += performance.now() - start;
+        }
+        if (now - sample >= 1000) {
+          if (frames) {
+            engine.fps = Math.round(frames * 1000 / (now - sample));
+            engine.frameMs = Math.round(cost * 10 / frames) / 10;
+          }
+          frames = cost = 0;
+          sample = now;
+        }
       } catch (err) {
         console.error('[GameLoop Error]', err);
       }
     };
-    rafId = requestAnimationFrame(frame);
-
-    const onPageLeave = () => {
-      engineRef.current?.saveGame();
+    const suspend = () => {
+      if (engineRef.current !== engine || hiddenAt !== null) return;
+      exitRef.current?.close();
+      engine.setPaused(true);
+      hiddenAt = Date.now();
+      cancelAnimationFrame(rafId);
+      resetInput();
+      engine.saveGame();
+      sound.setBgmTrack('none');
     };
-    window.addEventListener('beforeunload', onPageLeave);
-    document.addEventListener('visibilitychange', onPageLeave);
+    const syncVisibility = () => {
+      if (engineRef.current !== engine) return;
+      if (document.hidden) return suspend();
+      if (hiddenAt === null) return;
+      engine.computeOfflineRewards(hiddenAt);
+      hiddenAt = null;
+      lastTime = performance.now();
+      engine.emitUiSnapshot(true);
+      rafId = requestAnimationFrame(frame);
+    };
+    if (document.hidden) suspend();
+    else rafId = requestAnimationFrame(frame);
+    window.addEventListener('blur', resetInput);
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', syncVisibility);
+    document.addEventListener('visibilitychange', syncVisibility);
 
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
-      window.removeEventListener('beforeunload', onPageLeave);
-      document.removeEventListener('visibilitychange', onPageLeave);
+      window.removeEventListener('blur', resetInput);
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', syncVisibility);
+      document.removeEventListener('visibilitychange', syncVisibility);
     };
-  }, [inGame]);
+  }, [session]);
+
+  useEffect(() => {
+    panelRef.current = !!modal && (modal.kind === 'pause' || !!snap?.settings.pause ||
+      (modal.kind === 'book' && modal.page === 7));
+    if (!session || !modal) return;
+    session.aim = null;
+    session.keysDown.clear();
+    session.setJoystick(0, 0);
+    session.setHoldingAttack(false);
+  }, [session, modal, snap?.settings.pause]);
 
   // Keyboard Controls (Desktop)
   useEffect(() => {
-    if (!inGame) return;
+    if (!session) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
-      if (!engine) return;
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
+      if (!engine || engine.death || engine.pendingOfflineReward || document.hidden || exitRef.current?.open) return;
+      if (e.repeat && ['KeyJ','KeyP', 'KeyH', 'KeyU', 'KeyB', 'KeyM', 'KeyN', 'KeyZ', 'KeyR', 'F1', 'F2', 'F3'].includes(e.code)) return;
+      if ((e.target as HTMLElement)?.tagName === 'SELECT' || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
         return;
       }
 
       if (e.code === 'Escape') {
-        setModal(null);
-        setHatchReveal(null);
+        if (e.repeat) return;
+        if (modal || hatchReveal) {
+          setModal(null);
+          setHatchReveal(null);
+        } else {
+          e.preventDefault();
+          requestExit();
+        }
         return;
       }
 
+      if (modal?.kind === 'pause') return;
+      if (e.code === 'KeyJ') {
+        setModal(m => m?.kind === 'book' ? null : { kind: 'book', page: 0 });
+        return;
+      }
       if (e.code === 'KeyP') {
         setModal((m) => (m?.kind === 'eudemon' && m.tab === 'roster' ? null : { kind: 'eudemon', tab: 'roster' }));
         return;
@@ -333,7 +458,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [inGame, modal]);
+  }, [session, modal, hatchReveal, requestExit]);
 
   if (loadingPct !== null) {
     return (
@@ -379,9 +504,14 @@ export default function App() {
     );
   }
 
-  if (!inGame) {
+  const warning = saveError && (
+    <div role="alert" className="save-warning">{saveError}</div>
+  );
+
+  if (!session) {
     return (
       <>
+        {warning}
         <CharacterCreate
           slots={saveSlots}
           compactLandscape={vp.h <= 540}
@@ -399,10 +529,27 @@ export default function App() {
     );
   }
 
-  const engine = engineRef.current!;
+  const engine = session;
+  const j = engine.journal;
+  const stats = [
+    j.settings.stats && engine.meter.damage ? combatText(engine) : '',
+    j.settings.monitor ? `${engine.fps} FPS · ${engine.frameMs} ms · ${engine.particles.length} 粒子` : '',
+  ].filter(Boolean).join(' ｜ ');
+  const restore = (raw: string) => {
+    if (engineRef.current !== engine) return '角色已切换，请重新打开设置';
+    const next = MoyuGameEngine.importGame(raw, engine.slotIndex);
+    if (typeof next === 'string') return next;
+    void bootEngine(next);
+    return null;
+  };
+  const report = engine.report;
+  const guide = j.guide;
+  const stage = engine.stage;
+  const { forge, ...rewards } = hints(engine);
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100dvh', overflow: 'hidden', background: '#08060a' }}>
+      {warning}
       <canvas
         ref={canvasRef}
         className="touch-zone"
@@ -424,7 +571,13 @@ export default function App() {
           isMobile={vp.isMobile}
           onJoystickMove={(dx, dy) => engine.setJoystick(dx, dy)}
           onHoldAttack={(holding) => engine.setHoldingAttack(holding)}
-          onCastSkill={(i) => engine.castSkill(i)}
+          onCastSkill={(i, angle) => engine.castSkill(i, angle)}
+          onAim={aim => {engine.aim = aim;}}
+          onBook={page=>setModal({kind:'book',page})}
+          onHome={()=>act(engine,'home')}
+          onPause={()=>setModal({kind:'pause'})}
+          hasReward={Object.values(rewards).some(Boolean)}
+          stats={stats}
           onCastPetSynergy={() => engine.castPetSynergy()}
           onDash={() => engine.performDash()}
           onCycleTarget={() => engine.cycleTarget()}
@@ -442,14 +595,13 @@ export default function App() {
             engine.emitUiSnapshot(true);
           }}
           onToggleFullscreen={requestLandscapeFullscreen}
+          onExitGame={requestExit}
           onDeployPet={(id) => engine.deployEudemon(id)}
           onFusePet={(id) => engine.fuseEudemon(id)}
           onRecallPet={(id) => engine.recallEudemon(id)}
           onAdvanceTower={() => engine.advanceTowerFloor()}
           onExitTower={() => engine.enterMap('cronus')}
           onOpenModal={(m) => {
-            engine.setJoystick(0, 0);
-            engine.setHoldingAttack(false);
             if (m === 'eudemon') setModal({ kind: 'eudemon', tab: 'roster' });
             else if (m === 'hatchery') setModal({ kind: 'eudemon', tab: 'hatchery' });
             else if (m === 'evolution') setModal({ kind: 'eudemon', tab: 'evolution' });
@@ -468,7 +620,8 @@ export default function App() {
       {snap && modal?.kind === 'eudemon' && (
         <EudemonPanel
           snap={snap}
-          initialTab={modal.tab}
+          tab={modal.tab}
+          onTabChange={(tab) => setModal({ kind: 'eudemon', tab })}
           hatchReveal={hatchReveal}
           onClearHatchReveal={() => setHatchReveal(null)}
           onClose={() => setModal(null)}
@@ -515,7 +668,7 @@ export default function App() {
 
       {snap && modal?.kind === 'settings' && (
         <SettingsModal
-          slotIndex={activeSlot}
+          slotIndex={engine.slotIndex}
           heroName={snap.hero.name}
           heroLevel={snap.hero.level}
           soundMuted={snap.soundMuted}
@@ -535,15 +688,69 @@ export default function App() {
           }}
           onToggleFullscreen={requestLandscapeFullscreen}
           onExportSave={() => engine.exportSaveJson()}
-          onImportSuccess={() => {
-            setModal(null);
-            handleLoadSlot(activeSlot);
-          }}
-          onSwitchCharacter={handleSwitchCharacter}
-          onResetHero={handleResetHero}
+          onImport={restore}
+          onExitGame={requestExit}
+          onSwitchCharacter={() => leaveGame('switch')}
+          onResetHero={() => leaveGame('delete')}
           onClose={() => setModal(null)}
         />
       )}
+
+      {!modal && !engine.death && !engine.pendingOfflineReward && stage?.left === 0 &&
+        <section className="gothic-panel hb-clear">
+          <b>本关已清空 · {stage.total}/{stage.total}</b>
+          <div className="hb-actions">
+            {!!engine.groundLoot.length && <button className="gothic-btn" onClick={()=>{engine.pickupAllNearbyLoot(Infinity);engine.saveGame();}}>全部拾取</button>}
+            <button className="gothic-btn" onClick={()=>engine.restartStage()}>重新挑战</button>
+            {stage.next && <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.enterMap(stage.next)}>下一关</button>}
+            <button className="gothic-btn" onClick={()=>act(engine,'home')}>回城</button>
+          </div>
+        </section>}
+      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !report && !snap?.tower && guide < tips.length && (
+        <div className="gothic-panel hb-guide">
+          <b>新手指引　{guide+1}/{tips.length}</b><p>{tips[guide]}</p>
+          <div className="hb-actions">
+            <button className="gothic-btn" onClick={()=>act(engine,'guide',5)}>跳过</button>
+            <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'guide',guide+1)}>{guide===4?'完成':'下一步'}</button>
+          </div>
+        </div>
+      )}
+      {modal?.kind === 'book' && <Handbook e={engine} page={modal.page} close={()=>setModal(null)}
+        restore={restore} open={kind=>setModal(kind==='hatchery'||kind==='evolution'?{kind:'eudemon',tab:kind}:{kind})}/>}
+      {modal?.kind === 'pause' && <div className="hb-mask"><div className="gothic-panel hb-pop">
+        <h2>战斗已暂停</h2><p>单机战斗和技能冷却已暂停。孵化、远征与世界活动照常计时。</p>
+        <button className="gothic-btn gothic-btn-gold" onClick={()=>setModal(null)}>继续游戏</button>
+        <button className="gothic-btn" onClick={()=>setModal({kind:'book',page:8})}>战斗设置</button>
+        <button className="gothic-btn" onClick={requestExit}>退出游戏</button>
+      </div></div>}
+      {engine.death && !engine.pendingOfflineReward && <div className="hb-mask" style={{zIndex:70}}><div className="gothic-panel hb-pop">
+        <h2>勇士倒下了</h2>
+        {!!engine.death.damage && <p>受到「{engine.death.source}」的攻击，最后一击造成 {engine.death.damage} 点伤害。</p>}
+        <p>复活后恢复生命与魔力，获得 3 秒保护。当前有 {engine.hero.magicStones} 魔石。</p>
+        <div className="hb-actions">
+          <button className="gothic-btn" onClick={()=>engine.revive(false)}>免费回城复活</button>
+          <button className="gothic-btn gothic-btn-gold" disabled={engine.hero.magicStones<20} onClick={()=>engine.revive(true)}>原地复活 · 20 魔石</button>
+        </div>
+      </div></div>}
+      {report && !modal && !engine.death && <details className="gothic-panel hb-report">
+        <summary>战报 · {report.name}　{report.seconds.toFixed(1)} 秒 ▾</summary>
+        <p>{report.won?'归属胜出':'参与击杀'}　伤害 {report.damage}　DPS {report.dps}　幻兽 {report.pets}</p>
+        <p>经验 +{report.exp}{report.bonus ? ` · 归属奖励 ${report.bonus} 魔石和灵魂晶石 ×1` : ''}</p>
+        <p>地面掉落 · {report.drops.map(([name,n])=>name+' ×'+n).join('、')}</p>
+        <button className="gothic-btn" onClick={()=>{engine.report=null;engine.emitUiSnapshot(true);}}>收起战报</button>
+      </details>}
+
+      <dialog ref={exitRef} className="gothic-panel exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
+        <h2 id="exit-title" className="gold-title-text">退出游戏？</h2>
+        <p id="exit-description">
+          将保存「{engine.hero.name}」的进度到槽位 {engine.slotIndex + 1}，停止挂机并返回选角页。
+          {engine.mapId === 'tower' && '当前魔塔挑战将结束，已通关的最高层数会保留。'}
+        </p>
+        <div>
+          <button type="button" className="gothic-btn" onClick={() => exitRef.current?.close()}>取消</button>
+          <button type="button" className="gothic-btn gothic-btn-gold" onClick={() => leaveGame('exit')}>保存并退出</button>
+        </div>
+      </dialog>
 
       {snap?.pendingOfflineReward && (
         <OfflineRewardModal

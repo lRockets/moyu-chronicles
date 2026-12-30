@@ -1,3 +1,13 @@
+import { incomingDamage, Leech } from './combat/damage';
+import { spawns, fields, isField, newStage, count, invasion, type Stages } from './world/stages';
+import { createJournal, refreshDay, eventId, medals, type Journal } from './quests/journal';
+import { clearHistory, writeSlot } from './save/backups';
+import { rollGear, salvageValue } from './equipment/drops';
+import { Navigation } from './world/navigation';
+import { ParticlePool } from './core/particles';
+import { BattleMeter, makeElite, summarize } from './combat/encounters';
+import { parseSave, type SavedPayload } from './save';
+export type { SavedPayload } from './save';
 import { sound } from './audio';
 import {
   createStarterEquipment,
@@ -32,7 +42,7 @@ import {
   Afterimage,
   BagItem,
   BatchEvolutionResult,
-  BossRespawnState,
+  BossState,
   BossTelegraph,
   CharacterSlotSummary,
   ChatMessage,
@@ -50,7 +60,6 @@ import {
   MapNpc,
   MonsterEntity,
   OfflineRewardSummary,
-  Particle,
   Projectile,
   RivalHeroEntity,
   SkillDef,
@@ -62,15 +71,6 @@ import {
 const LEGACY_SAVE_KEY = 'moyu_chronicles_save_v1';
 const SLOT_KEY_PREFIX = 'moyu_chronicles_slot_';
 const MAX_SAVE_SLOTS = 3;
-
-export interface SavedPayload {
-  hero: HeroState;
-  mapId: MapId;
-  eudemons: Eudemon[];
-  hatchSlots: HatchSlot[];
-  bag: BagItem[];
-  savedAt?: number;
-}
 
 const NPC_QUOTES: Record<string, string[]> = {
   npc_hatch: ['把幻兽蛋放进熔炉，祈祷至尊血脉降临吧！', '孵化出⚡雷属性幻兽可直接多加 1★ 战力！'],
@@ -89,13 +89,37 @@ export class MoyuGameEngine {
 
   public monsters: MonsterEntity[] = [];
   public rivals: RivalHeroEntity[] = [];
-  public bossStates: Map<string, BossRespawnState> = new Map();
+  public bossStates: Map<string, BossState> = new Map();
   public pendingOfflineReward: OfflineRewardSummary | null = null;
   public telegraphs: BossTelegraph[] = [];
   public speechBubbles: SpeechBubble[] = [];
   public groundLoot: GroundLoot[] = [];
   public projectiles: Projectile[] = [];
-  public particles: Particle[] = [];
+  private pool = new ParticlePool();
+  public particles = this.pool.active;
+  public journal: Journal;
+  public meter = new BattleMeter();
+  public report: ReturnType<typeof summarize> | null = null;
+  public death: { source: string; damage: number } | null = null;
+  public fps = 0;
+  public frameMs = 0;
+  public aim: { index: number; angle: number } | null = null;
+  public get title() { return medals[this.journal.title]?.[2] ?? ''; }
+  private navigation = new Navigation('cronus');
+  private clockOffset = 0;
+  private pauseStart: number | null = null;
+  public now() { return (this.pauseStart ?? performance.now()) - this.clockOffset; }
+  public setPaused(paused: boolean) {
+    if (paused && this.pauseStart === null) this.pauseStart = performance.now();
+    if (!paused && this.pauseStart !== null) {
+      this.clockOffset += performance.now() - this.pauseStart;
+      this.pauseStart = null;
+    }
+  }
+  public allowsLoot(item: GroundLoot) {
+    return item.category === 'gold' || item.category === 'ms' ||
+      QUALITY_ORDER.indexOf(item.quality) >= this.journal.settings.minQuality;
+  }
   public slashes: SlashEffect[] = [];
   public afterimages: Afterimage[] = [];
   public floatingTexts: FloatingText[] = [];
@@ -110,6 +134,8 @@ export class MoyuGameEngine {
 
   public selectedTargetId: string | null = null;
   public autoBattle = false;
+  private leech = new Leech();
+  private potionUntil = 0;
   public bossBanner: { text: string; color: string; until: number } | null = null;
 
   public keysDown: Set<string> = new Set();
@@ -121,7 +147,7 @@ export class MoyuGameEngine {
   private chatIdCounter = 1;
   private floatIdCounter = 1;
   private comboQueue: Array<{ executeAt: number; targetId: string; skill: SkillDef; hitIdx: number }> = [];
-  private respawnQueue: Array<{ templateId: string; x: number; y: number; respawnAt: number }> = [];
+  private stages: Stages = {};
   private lastUiPush = 0;
   private lastSaveTime = 0;
   private npcQuoteTimer = 4;
@@ -130,7 +156,6 @@ export class MoyuGameEngine {
   // Infinite Magic Tower & Equipment Affix/Resonance cached combat bonuses
   private towerFloor = 1;
   private towerFloorCleared = false;
-  private towerNextCountdown = 0;
   private towerBossName = '';
   private towerRecBp = 40;
   private affixStats = {
@@ -145,10 +170,11 @@ export class MoyuGameEngine {
   };
   private resonanceCritPct = 0;
   private nobilityDropBonus = 0;
-  private killsSinceGoblin = 0;
+
   private mapEpoch = 0;
   private snapCameraNextFrame = true;
 
+  public onSaveStatus?: (success: boolean) => void;
   public onUiUpdate?: (snapshot: UiSnapshot) => void;
   public onNpcInteract?: (npc: MapNpc) => void;
   public onHatchReveal?: (reveal: HatchReveal) => void;
@@ -205,7 +231,13 @@ export class MoyuGameEngine {
       this.initStarterPack(classId);
     }
 
-    this.initBossTrackers();
+    this.journal = restored?.journal ?? createJournal(this.hero, this.eudemons);
+    if (restored && !restored.journal) this.journal.guide = 5;
+    refreshDay(this.journal, this.hero);
+    this.stages = restored?.stages ?? {};
+    this.initBossTrackers(restored?.bossRespawns);
+    if (restored?.hero.hp === 0) this.death = { source: '上次战斗', damage: 0 };
+    this.pendingOfflineReward = restored?.pendingOfflineReward ?? null;
     this.recalcHeroStats();
     if (restored?.savedAt) {
       this.computeOfflineRewards(restored.savedAt);
@@ -214,7 +246,7 @@ export class MoyuGameEngine {
 
     this.pushChat(
       'system',
-      `欢迎踏入卡诺萨城，勇士【${this.hero.name}】！可跟随左上角主线任务冲星、打 BOSS、按 [V] 放幻兽协战大招！`
+      `欢迎踏入【${MAPS[this.mapId].name}】，勇士【${this.hero.name}】！可跟随左上角主线任务冲星、打 BOSS、按 [V] 放幻兽协战大招！`
     );
     this.pushChat(
       'eudemon',
@@ -234,14 +266,15 @@ export class MoyuGameEngine {
   }
 
   public static getSaveSlots(): Array<CharacterSlotSummary | null> {
-    MoyuGameEngine.migrateLegacySaveIfNeeded();
     const result: Array<CharacterSlotSummary | null> = [];
     for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
       const payload = MoyuGameEngine.loadSlot(i);
       if (!payload) {
         result.push(null);
       } else {
-        const topPet = [...(payload.eudemons || [])].sort((a, b) => (b.stars || 0) - (a.stars || 0))[0];
+        const topPet = payload.eudemons.reduce<Eudemon | undefined>(
+          (best, pet) => !best || pet.stars > best.stars ? pet : best, undefined
+        );
         result.push({
           slotIndex: i,
           name: payload.hero.name,
@@ -266,11 +299,11 @@ export class MoyuGameEngine {
   }
 
   public static loadSlot(slotIndex: number): SavedPayload | null {
-    MoyuGameEngine.migrateLegacySaveIfNeeded();
+    if (slotIndex === 0) MoyuGameEngine.migrateLegacySaveIfNeeded();
     try {
       const raw = localStorage.getItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
       if (!raw) return null;
-      return JSON.parse(raw) as SavedPayload;
+      return parseSave(raw);
     } catch {
       return null;
     }
@@ -282,12 +315,23 @@ export class MoyuGameEngine {
     return first ? MoyuGameEngine.loadSlot(first.slotIndex) : null;
   }
 
-  public static deleteSlot(slotIndex: number) {
+  public static hasSlotData(slotIndex: number): boolean {
     try {
+      return localStorage.getItem(`${SLOT_KEY_PREFIX}${slotIndex}`) !== null ||
+        (slotIndex === 0 && localStorage.getItem(LEGACY_SAVE_KEY) !== null);
+    } catch {
+      return true;
+    }
+  }
+
+  public static deleteSlot(slotIndex: number): boolean {
+    try {
+      clearHistory(slotIndex);
       localStorage.removeItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
       if (slotIndex === 0) localStorage.removeItem(LEGACY_SAVE_KEY);
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   }
 
@@ -299,6 +343,10 @@ export class MoyuGameEngine {
 
   public exportSaveJson(): string {
     const payload: SavedPayload = {
+      version: 3,
+      journal: this.journal,
+      stages: this.stages,
+      pendingOfflineReward: this.pendingOfflineReward,
       hero: this.hero,
       mapId: this.mapId,
       eudemons: this.eudemons,
@@ -309,31 +357,36 @@ export class MoyuGameEngine {
     return JSON.stringify(payload);
   }
 
-  public static validateAndStoreImport(raw: string, slotIndex = 0): string | null {
+  public static importGame(raw: string, slotIndex: number): MoyuGameEngine | string {
+    const saved = parseSave(raw);
+    if (!saved) return '存档内容不完整或版本不兼容，原存档已保留';
+    // Construct the replacement first. A failed restore must never erase the existing slot.
+    saved.savedAt = Date.now();
     try {
-      const parsed = JSON.parse(raw) as SavedPayload;
-      if (!parsed?.hero?.classId || !Array.isArray(parsed.eudemons)) {
-        return '存档格式无效，请确认导入完整的 JSON 存档';
-      }
-      parsed.savedAt = Date.now();
-      localStorage.setItem(`${SLOT_KEY_PREFIX}${slotIndex}`, JSON.stringify(parsed));
-      return null;
+      const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, slotIndex);
+      if (!engine.saveGame()) return '无法写入存档，请检查浏览器存储空间';
+      return engine;
     } catch {
-      return 'JSON 解析失败，请检查存档文件是否完整';
+      return '无法恢复角色，原存档已保留';
     }
   }
 
-  public saveGame() {
+  public saveGame(): boolean {
     try {
-      localStorage.setItem(`${SLOT_KEY_PREFIX}${this.slotIndex}`, this.exportSaveJson());
+      writeSlot(`${SLOT_KEY_PREFIX}${this.slotIndex}`, this.slotIndex, this.exportSaveJson());
     } catch {
-      // ignore
+      this.onSaveStatus?.(false);
+      return false;
     }
+    this.lastSaveTime = this.now();
+    this.onSaveStatus?.(true);
+    return true;
   }
 
-  private computeOfflineRewards(savedAt: number) {
-    const elapsedSec = Math.floor((Date.now() - savedAt) / 1000);
-    if (elapsedSec < 60) return; // require >= 1 min offline
+  public computeOfflineRewards(savedAt: number) {
+    const away = Math.floor((Date.now() - savedAt) / 1000);
+    if (away < 60) return;
+    const elapsedSec = away + (this.pendingOfflineReward?.offlineSeconds ?? 0);
     const cappedSec = Math.min(12 * 3600, elapsedSec);
     const mins = cappedSec / 60;
     const bp = this.hero.battlePower || 24;
@@ -365,7 +418,7 @@ export class MoyuGameEngine {
     this.pendingOfflineReward = null;
     this.hero.gold += rw.gold;
     this.hero.magicStones += rw.magicStones;
-    this.grantHeroExp(rw.exp);
+    this.grantHeroExp(rw.exp, false);
     if (rw.magicSoulStones > 0) this.addItemToBag('magic_soul_stone', rw.magicSoulStones);
     if (rw.soulStones > 0) this.addItemToBag('soul_stone', rw.soulStones);
 
@@ -473,38 +526,40 @@ export class MoyuGameEngine {
     this.addItemToBag('egg_spirit_o', 2);
   }
 
-  private initBossTrackers() {
+  private initBossTrackers(deadlines: Record<string, number> = {}) {
     this.bossStates.clear();
-    const bossCoords: Record<string, { x: number; y: number }> = {
-      boss_pumpkin: { x: 1120, y: 460 },
-      boss_lich: { x: 1740, y: 980 },
-      boss_spider: { x: 1620, y: 760 },
-      boss_barlog: { x: 1860, y: 780 },
-      boss_ice_dragon: { x: 1840, y: 780 },
-      boss_demon_emperor: { x: 1890, y: 800 },
-    };
-    Object.values(MONSTER_TEMPLATES)
-      .filter((t) => t.isBoss)
-      .forEach((tpl) => {
-        const pos = bossCoords[tpl.id] || { x: 1200, y: 750 };
-        this.bossStates.set(tpl.id, {
-          templateId: tpl.id,
-          mapId: tpl.mapId,
-          name: tpl.name,
-          bossTier: tpl.bossTier || 'good',
-          battlePower: tpl.battlePower,
-          alive: true,
-          respawnAt: 0,
-          spawnX: pos.x,
-          spawnY: pos.y,
+    for (const mapId of fields) {
+      spawns[mapId].forEach(([templateId, spawnX, spawnY], i) => {
+        const tpl = MONSTER_TEMPLATES[templateId];
+        if (!tpl.isBoss) return;
+        const run = this.stages[mapId] ??= newStage();
+        if (deadlines[templateId] > Date.now() && !run.defeated.includes(i)) run.defeated.push(i);
+        this.bossStates.set(templateId, {
+          mapId, templateId, spawnX, spawnY, name: tpl.name, battlePower: tpl.battlePower,
+          bossTier: tpl.bossTier || 'good', alive: !run.defeated.includes(i),
         });
       });
+    }
+  }
+
+  public get stage() {
+    const id = this.mapId;
+    if (!isField(id)) return null;
+    const total = count(id, this.stages[id]);
+    return { total, left: total - (this.stages[id]?.defeated.length ?? 0), next: fields[fields.indexOf(id)+1] };
+  }
+
+  public restartStage() {
+    if (!isField(this.mapId) || this.death || this.stage?.left !== 0) return;
+    this.stages[this.mapId] = newStage();
+    this.initBossTrackers();
+    this.enterMap(this.mapId, undefined, undefined, false, true);
   }
 
   public recalcHeroStats() {
     const def = HERO_CLASSES[this.hero.classId];
     const lv = this.hero.level;
-    const isXpActive = performance.now() < this.hero.xpActiveUntil;
+    const isXpActive = this.now() < this.hero.xpActiveUntil;
 
     let eqAtk = 0;
     let eqDef = 0;
@@ -546,7 +601,18 @@ export class MoyuGameEngine {
         }
       }
     });
+    const [power, guard, agility] = this.journal.talents;
+    af.patkPct += power * 4;
+    af.matkPct += power * 4;
+    af.hpPct += guard * 6;
+    af.speedPct += agility * 3;
+    if (power === 5) af.critPct += 8;
+    if (guard === 5) af.lifestealPct += 4;
+    af.bp += this.journal.known.length * 2;
     this.affixStats = af;
+    if (this.hero.mountedPetId && !this.eudemons.some(p => p.id === this.hero.mountedPetId && !p.isDead)) {
+      this.hero.mountedPetId = null;
+    }
 
     const resonance = getSetResonance(this.hero.equipment);
     this.resonanceCritPct = resonance.critPct;
@@ -587,7 +653,7 @@ export class MoyuGameEngine {
 
     this.hero.maxHp = Math.round((def.baseHp + (lv - 1) * 48 + eqHp) * (1 + af.hpPct / 100));
     this.hero.maxMp = Math.round(def.baseMp + (lv - 1) * 18 + eqHp * 0.15);
-    this.hero.hp = Math.max(1, Math.min(this.hero.maxHp, Math.round(this.hero.maxHp * hpRatio)));
+    this.hero.hp = this.death ? 0 : Math.max(1, Math.min(this.hero.maxHp, Math.round(this.hero.maxHp * hpRatio)));
     this.hero.mp = Math.max(0, Math.min(this.hero.maxMp, Math.round(this.hero.maxMp * mpRatio)));
 
     this.hero.totalPatk = Math.round(
@@ -607,11 +673,14 @@ export class MoyuGameEngine {
     );
   }
 
-  public enterMap(mapId: MapId, spawnX?: number, spawnY?: number, silent = false) {
+  public enterMap(mapId: MapId, spawnX?: number, spawnY?: number, silent = false, restart = false) {
+    const keep = !restart && this.mapEpoch > 0 && isField(mapId) && this.mapId === mapId;
     const mapDef = MAPS[mapId];
     this.mapEpoch += 1;
     this.snapCameraNextFrame = true;
     this.mapId = mapId;
+    this.navigation = new Navigation(mapId);
+    this.aim = null;
     const rawX = spawnX ?? mapDef.spawnX;
     const rawY = spawnY ?? mapDef.spawnY;
     this.hero.x = Math.max(60, Math.min(mapDef.width - 60, Number.isFinite(rawX) ? rawX : mapDef.spawnX));
@@ -628,15 +697,19 @@ export class MoyuGameEngine {
     this.screenShake = 0;
     this.screenFlashAlpha = 0;
     this.selectedTargetId = null;
-    this.monsters = [];
+    if (!keep) this.monsters = [];
     this.telegraphs = [];
     this.speechBubbles = [];
-    this.groundLoot = [];
+    if (!keep) this.groundLoot = [];
     this.projectiles = [];
     this.slashes = [];
+    this.pool.reset();
+    this.floatingTexts = [];
+    this.bossBanner = null;
     this.afterimages = [];
     this.comboQueue = [];
-    this.respawnQueue = [];
+    this.report = null;
+    if (!keep) this.meter = new BattleMeter();
 
     let deployIdx = 0;
     this.eudemons.forEach((pet) => {
@@ -648,8 +721,11 @@ export class MoyuGameEngine {
       }
     });
 
-    this.spawnMonstersForMap(mapId);
-    this.spawnRivalsForMap(mapId);
+    if (!keep) {
+      this.spawnMonstersForMap(mapId);
+      this.spawnRivalsForMap(mapId);
+    }
+    if (this.stage?.left === 0) this.autoBattle = false;
     this.updateDynamicBgm();
 
     this.slashes.push({
@@ -684,66 +760,18 @@ export class MoyuGameEngine {
   }
 
   private spawnMonstersForMap(mapId: MapId) {
-    if (mapId === 'cronus') return;
-
-    if (mapId === 'treeheart') {
-      [
-        [540, 520], [640, 440], [720, 600], [580, 920], [740, 1020],
-        [920, 680], [990, 520], [870, 920],
-      ].forEach(([x, y]) => this.spawnMonster('green_goblin', x, y));
-
-      [
-        [1320, 440], [1480, 560], [1390, 820], [1560, 740], [1660, 540],
-        [1420, 1080], [1620, 1140], [1810, 690],
-      ].forEach(([x, y]) => this.spawnMonster('shadow_wraith', x, y));
-    } else if (mapId === 'swamp') {
-      [
-        [520, 520], [660, 440], [720, 820], [580, 1020], [880, 620],
-        [940, 960], [1080, 520],
-      ].forEach(([x, y]) => this.spawnMonster('swamp_goblin', x, y));
-
-      [
-        [1240, 460], [1360, 680], [1280, 980], [1520, 480], [1580, 1040],
-        [1820, 640], [1860, 940],
-      ].forEach(([x, y]) => this.spawnMonster('swamp_witch', x, y));
-    } else if (mapId === 'gobi') {
-      [
-        [560, 560], [680, 720], [610, 980], [840, 460], [920, 860],
-        [1040, 1080], [1120, 520], [790, 1120],
-      ].forEach(([x, y]) => this.spawnMonster('sand_wolf', x, y));
-
-      [
-        [1360, 540], [1480, 720], [1410, 1020], [1640, 480], [1690, 1040],
-        [1980, 560], [2060, 940], [1740, 760],
-      ].forEach(([x, y]) => this.spawnMonster('hell_knight', x, y));
-    } else if (mapId === 'icefield') {
-      [
-        [540, 560], [680, 740], [610, 1000], [860, 480], [940, 880],
-        [1080, 1060], [1140, 540],
-      ].forEach(([x, y]) => this.spawnMonster('ice_wolf', x, y));
-
-      [
-        [1360, 520], [1480, 740], [1420, 1020], [1660, 480], [1700, 1060],
-        [2020, 580], [2040, 960],
-      ].forEach(([x, y]) => this.spawnMonster('ice_guard', x, y));
-    } else if (mapId === 'abyss') {
-      [
-        [560, 540], [720, 740], [620, 1040], [920, 460], [960, 920],
-        [1140, 640], [1120, 1080],
-      ].forEach(([x, y]) => this.spawnMonster('fallen_angel', x, y));
-
-      [
-        [1380, 520], [1500, 760], [1420, 1060], [1680, 520], [1720, 1060],
-        [2080, 600], [2100, 980],
-      ].forEach(([x, y]) => this.spawnMonster('abyss_knight', x, y));
-    } else if (mapId === 'tower') {
-      this.spawnTowerFloor(this.towerFloor);
-      return;
-    }
-
-    this.bossStates.forEach((bs) => {
-      if (bs.mapId === mapId && bs.alive) {
-        this.spawnMonster(bs.templateId, bs.spawnX, bs.spawnY);
+    if (mapId === 'tower') return this.spawnTowerFloor(this.towerFloor);
+    if (!isField(mapId)) return;
+    const run = this.stages[mapId] ??= newStage();
+    const points = run.invasion ? spawns[mapId].concat(invasion) : spawns[mapId];
+    points.forEach(([id,x,y], i) => {
+      if (run.defeated.includes(i)) return;
+      const m = this.spawnMonster(id,x,y);
+      m.stageIndex = i;
+      if (i >= spawns[mapId].length) {
+        if (!m.elite) makeElite(m);
+        m.name = '入侵 · ' + m.name;
+        m.aiState = 'chase';
       }
     });
   }
@@ -887,7 +915,7 @@ export class MoyuGameEngine {
               maxLife: 0.24,
               kind: r.classId === 'vampire' ? 'claw' : 'arc',
             });
-            this.applyDamageToHero(Math.round(r.atk * 0.85), r.battlePower);
+            this.applyDamageToHero(Math.round(r.atk * 0.85), r.battlePower, { source: r.name });
             if (this.mapEpoch !== epoch) return;
           }
         }
@@ -958,11 +986,18 @@ export class MoyuGameEngine {
     if (m.hp <= 0) return;
     // Prevent rival from completely solo-killing a World Boss while player hasn't even arrived
     if (m.isBoss && (m.heroDamage || 0) === 0 && m.hp - dmg < m.maxHp * 0.65) return;
-    m.hp = Math.max(0, m.hp - dmg);
+    const dealt = Math.min(m.hp, dmg);
+    m.hp -= dealt;
     m.hurtFlash = 0.1;
     if (m.isBoss) {
-      m.rivalDamage = (m.rivalDamage || 0) + dmg;
-      m.topRivalName = rival.name;
+      const contributions = (m.rivalContributions ??= new Map<string, number>());
+      const total = (contributions.get(rival.id) ?? 0) + dealt;
+      contributions.set(rival.id, total);
+      if (total > (m.rivalDamage ?? 0)) {
+        m.rivalDamage = total;
+        m.topRivalName = rival.name;
+      }
+      if (!m.enraged && m.hp > 0 && m.hp <= m.maxHp * 0.4) this.triggerBossRage(m);
     }
     if (m.hp <= 0) {
       this.handleMonsterDeath(m);
@@ -978,7 +1013,7 @@ export class MoyuGameEngine {
         this.addFloatingText(r.x, r.y - 80, isCrit ? `暴击 ${damage}!` : `${damage}`, isCrit ? '#fbbf24' : '#fda4af', isCrit ? 19 : 15, isCrit);
         if (r.hp <= 0) {
           r.hostile = false;
-          r.respawnAt = performance.now() + 25000;
+          r.respawnAt = this.now() + 25000;
           const msBounty = 75 + Math.round(r.battlePower * 0.45);
           this.hero.magicStones += msBounty;
           this.addItemToBag('soul_stone', 1);
@@ -989,7 +1024,7 @@ export class MoyuGameEngine {
           this.bossBanner = {
             text: `🏆 切磋完胜！击败宿敌【${r.name}】夺得 ${msBounty} 魔石 + 灵魂晶石×1 + 35爵位值！`,
             color: '#fbbf24',
-            until: performance.now() + 4600,
+            until: this.now() + 4600,
           };
           this.pushChat('combat', `【野外切磋胜出】击败【${r.name}】，赢取悬赏 ${msBounty} 魔石、灵魂晶石×1 与 35 爵位值！`);
           this.saveGame();
@@ -1066,7 +1101,7 @@ export class MoyuGameEngine {
     this.bossBanner = {
       text: '💰 【奇遇降临】黄金宝藏地精携海量魔石现身！20 秒内截杀必爆满地重宝！',
       color: '#fde047',
-      until: performance.now() + 5000,
+      until: this.now() + 5000,
     };
     this.pushChat('loot', '【野外奇遇】发现一只高速逃窜的【💰 黄金宝藏地精】！快在 20 秒内将其击杀夺取宝库！');
   }
@@ -1074,9 +1109,11 @@ export class MoyuGameEngine {
   // ==================== EUDEMON SYNERGY ULTIMATE ACTIVE SKILL ([V]) ====================
 
   public getActiveSynergyPet(): Eudemon | null {
-    const active = this.eudemons.filter((p) => (p.state === 'deployed' || p.state === 'fused') && !p.isDead);
-    if (active.length === 0) return null;
-    return active.sort((a, b) => b.stars - a.stars)[0];
+    let best: Eudemon | null = null;
+    for (const pet of this.eudemons) {
+      if (pet.state !== 'rest' && !pet.isDead && (!best || pet.stars > best.stars)) best = pet;
+    }
+    return best;
   }
 
   public castPetSynergy(): boolean {
@@ -1091,7 +1128,7 @@ export class MoyuGameEngine {
       this.addFloatingText(this.hero.x, this.hero.y - 68, '需先出征或合体幻兽!', '#f87171', 14);
       return false;
     }
-    const now = performance.now();
+    const now = this.now();
     if (now < (this.hero.petSynergyCdUntil || 0)) return false;
 
     const syn = EUDEMON_SYNERGY_SKILLS[pet.speciesId] || EUDEMON_SYNERGY_SKILLS.kailong;
@@ -1145,7 +1182,7 @@ export class MoyuGameEngine {
     this.spawnBurstParticles(cx, cy, syn.color, 46, 280);
 
     const starBoost = 1 + pet.stars * 0.045;
-    const totalDmg = this.damageMonstersInRadius(cx, cy, syn.aoeRadius, syn.damageMult * starBoost, 0.35);
+    const totalDmg = this.damageMonstersInRadius(cx, cy, syn.aoeRadius, syn.damageMult * starBoost, 0.35, true);
     this.damageHostileRivals(cx, cy, syn.aoeRadius, Math.round(Math.max(this.hero.totalPatk, this.hero.totalMatk) * syn.damageMult * 0.75), true);
 
     // Unique pet utility effects!
@@ -1154,7 +1191,7 @@ export class MoyuGameEngine {
       this.hero.invincibleUntil = Math.max(this.hero.invincibleUntil, now + 3500);
       this.addFloatingText(this.hero.x, this.hero.y - 72, '🛡 圣盾金钟罩 3.5s无敌!', '#fde047', 16, true);
     } else if (syn.effectKind === 'beam' && totalDmg > 0) {
-      this.healHeroAndFused(Math.round(totalDmg * 0.4));
+      this.lifeSteal(Math.round(totalDmg * 0.4));
     } else if (syn.effectKind === 'supernova') {
       this.healHeroAndFused(Math.round(this.hero.maxHp * 0.25));
       this.hero.mp = this.hero.maxMp;
@@ -1180,18 +1217,17 @@ export class MoyuGameEngine {
     const targetFloor = Math.max(1, Math.min(maxAllowed, floor ?? maxAllowed));
     this.towerFloor = targetFloor;
     this.towerFloorCleared = false;
-    this.towerNextCountdown = 0;
     this.enterMap('tower', MAPS.tower.spawnX, MAPS.tower.spawnY);
     this.bossBanner = {
       text: `🗼 无限魔塔 · 第 ${targetFloor} 层试炼开始！（推荐战力 ${this.towerRecBp}）`,
       color: '#c084fc',
-      until: performance.now() + 4200,
+      until: this.now() + 4200,
     };
     this.emitUiSnapshot(true);
   }
 
   public advanceTowerFloor() {
-    if (this.mapId !== 'tower') return;
+    if (this.mapId !== 'tower' || !this.towerFloorCleared) return;
     this.enterMagicTower(this.towerFloor + 1);
   }
 
@@ -1199,7 +1235,6 @@ export class MoyuGameEngine {
     this.monsters = [];
     this.telegraphs = [];
     this.towerFloorCleared = false;
-    this.towerNextCountdown = 0;
 
     const bossCycle = [
       'boss_pumpkin',
@@ -1263,7 +1298,10 @@ export class MoyuGameEngine {
 
   private handleTowerFloorCleared() {
     this.towerFloorCleared = true;
-    this.towerNextCountdown = 3.5;
+    this.telegraphs = [];
+    this.hero.targetX = this.hero.targetY = null;
+    this.autoBattle = false;
+    for (const loot of [...this.groundLoot]) if (this.allowsLoot(loot)) this.pickupLoot(loot);
     const floor = this.towerFloor;
     const isFirstClear = floor > (this.hero.towerMaxFloor || 0);
     if (isFirstClear) {
@@ -1315,7 +1353,7 @@ export class MoyuGameEngine {
     this.bossBanner = {
       text: `🗼 无限魔塔第 ${floor} 层通关！${tag} +${msReward}魔石 +${nobGain}爵位值！`,
       color: '#fde047',
-      until: performance.now() + 5000,
+      until: this.now() + 5000,
     };
     this.pushChat(
       'boss',
@@ -1350,7 +1388,7 @@ export class MoyuGameEngine {
       this.bossBanner = {
         text: `👑 爵位晋升！荣膺【${newTier.title}】战力+${newTier.bpBonus} · 极品爆率+${newTier.dropBonusPct}%！`,
         color: newTier.color,
-        until: performance.now() + 5200,
+        until: this.now() + 5200,
       };
       this.pushChat(
         'system',
@@ -1407,6 +1445,15 @@ export class MoyuGameEngine {
     };
   }
 
+  public startInvasion() {
+    const run = this.stages.treeheart ??= newStage();
+    if (run.invasion) return false;
+    run.invasion = true;
+    this.enterMap('treeheart', 480, 780, true, true);
+    this.pushChat('boss', '深渊入侵！四名精英已在树心城外现身，击杀必掉装备。');
+    return true;
+  }
+
   private spawnMonster(templateId: string, x: number, y: number): MonsterEntity {
     const tpl = MONSTER_TEMPLATES[templateId];
     const entity: MonsterEntity = {
@@ -1435,7 +1482,7 @@ export class MoyuGameEngine {
       accentColor: tpl.accentColor,
       shape: tpl.shape,
       facing: Math.random() * Math.PI * 2,
-      attackCd: 0.4,
+      attackCd: 0,
       specialCd: tpl.isBoss ? 3.5 : 99,
       hurtFlash: 0,
       kbX: 0,
@@ -1446,6 +1493,7 @@ export class MoyuGameEngine {
       wanderTargetY: y,
       wanderTimer: 1 + Math.random() * 2.5,
     };
+    if (!entity.isBoss && this.mapId !== 'tower' && Math.random() < .09) makeElite(entity);
     this.monsters.push(entity);
     return entity;
   }
@@ -1454,7 +1502,7 @@ export class MoyuGameEngine {
 
   private resolvePropCollisions(pos: { x: number; y: number }, entityRadius: number) {
     const mapDef = MAPS[this.mapId];
-    for (const prop of mapDef.props) {
+    for (const prop of this.navigation.nearby(pos)) {
       const baseR = PROP_COLLISION_RADIUS[prop.kind] || 0;
       if (baseR <= 0) continue;
       const r = baseR * prop.scale + entityRadius;
@@ -1486,6 +1534,9 @@ export class MoyuGameEngine {
 
     for (const portal of mapDef.portals) {
       if (Math.hypot(worldX - portal.x, worldY - portal.y) <= 65) {
+        this.comboQueue = [];
+        this.holdingAttack = false;
+        this.selectedTargetId = null;
         this.hero.targetX = portal.x;
         this.hero.targetY = portal.y;
         return;
@@ -1533,7 +1584,7 @@ export class MoyuGameEngine {
             this.bossBanner = {
               text: `⚔ 野外切磋开启！击败【${r.name}】(战力${r.battlePower}) 赢取悬赏魔石与灵魂晶石！`,
               color: '#f43f5e',
-              until: performance.now() + 4000,
+              until: this.now() + 4000,
             };
             this.pushChat('combat', `【野外切磋】你向【${r.name}】发起了挑战！`);
           }
@@ -1588,7 +1639,7 @@ export class MoyuGameEngine {
 
   public performDash(): boolean {
     sound.unlock();
-    const now = performance.now();
+    const now = this.now();
     if (now < this.hero.dashCdUntil) return false;
 
     const wasInDanger = this.telegraphs.some((tg) => this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg));
@@ -1664,7 +1715,7 @@ export class MoyuGameEngine {
   public getEligibleMountPet(): Eudemon | null {
     return (
       this.eudemons.find((p) => {
-        if (p.isDead) return false;
+        if (p.isDead || this.journal.mission?.pet === p.id) return false;
         const sp = EUDEMON_SPECIES[p.speciesId];
         return Boolean(sp?.isMountable || p.stars >= 10);
       }) || null
@@ -1749,6 +1800,7 @@ export class MoyuGameEngine {
   }
 
   public toggleAutoBattle() {
+    if (this.stage?.left === 0 || (this.mapId === 'tower' && this.towerFloorCleared)) return;
     this.autoBattle = !this.autoBattle;
     if (this.autoBattle && MAPS[this.mapId].isSafeZone) {
       this.pushChat('system', '提示：当前位于卡诺萨安全区，前往野外地图后自动战斗将自动寻怪、躲圈、放技能并拾取宝石！');
@@ -1778,7 +1830,7 @@ export class MoyuGameEngine {
     if (!nextQuest) return null;
 
     const maxSoul = Math.max(0, ...Object.values(this.hero.equipment).map((e) => e.soulLevel));
-    const maxStars = Math.max(0, ...this.eudemons.map((p) => p.stars));
+    const maxStars = this.eudemons.reduce((max, p) => Math.max(max, p.stars), 0);
     const slain = new Set(this.hero.slainBossIds || []);
 
     let completed = false;
@@ -1834,7 +1886,7 @@ export class MoyuGameEngine {
     const active = this.getActiveQuestSnapshot();
     if (!active || !active.completed) return false;
 
-    this.hero.claimedQuestIds.push(active.def.id);
+    this.hero.claimedQuestIds = [...this.hero.claimedQuestIds, active.def.id];
     this.hero.magicStones += active.def.rewardMs;
     const itemNames: string[] = [`${active.def.rewardMs} 魔石`];
     active.def.rewardItems?.forEach((ri) => {
@@ -1852,7 +1904,8 @@ export class MoyuGameEngine {
 
   // ==================== SKILLS & COMBAT ====================
 
-  public castSkill(skillIndex: number): boolean {
+  public castSkill(skillIndex: number, angle?: number): boolean {
+    if (this.death) return false;
     sound.unlock();
     const classDef = HERO_CLASSES[this.hero.classId];
     const skill = classDef.skills[skillIndex];
@@ -1863,7 +1916,7 @@ export class MoyuGameEngine {
       return false;
     }
 
-    const now = performance.now();
+    const now = this.now();
     const cdEnd = this.hero.skillCds[skill.id] || 0;
     if (now < cdEnd) return false;
 
@@ -1885,6 +1938,18 @@ export class MoyuGameEngine {
       if (target) this.selectedTargetId = target.id;
     }
 
+    if (angle !== undefined && !skill.isXp) {
+      this.hero.facing = angle;
+      target = this.monsters.filter(m => {
+        const dx = m.x - this.hero.x, dy = m.y - this.hero.y;
+        return Math.hypot(dx,dy) <= skill.range + m.radius && Math.cos(Math.atan2(dy,dx) - angle) > .88;
+      }).sort((a,b) => Math.hypot(a.x-this.hero.x,a.y-this.hero.y) - Math.hypot(b.x-this.hero.x,b.y-this.hero.y))[0] ?? null;
+      this.selectedTargetId = target?.id ?? null;
+    }
+    if (!target && (skill.visual === 'flying_slash' || skill.visual === 'blood_cycle')) {
+      this.addFloatingText(this.hero.x, this.hero.y - 64, '方向内没有可连击的目标', '#fde047');
+      return false;
+    }
     if (!skill.isXp && target && Math.hypot(target.x - this.hero.x, target.y - this.hero.y) > skill.range + target.radius) {
       this.hero.targetX = target.x;
       this.hero.targetY = target.y;
@@ -1892,7 +1957,8 @@ export class MoyuGameEngine {
     }
 
     const isXpActive = now < this.hero.xpActiveUntil;
-    const cdMult = isXpActive ? 0.65 : 1.0;
+    const agility = this.journal.talents[2];
+    const cdMult = (isXpActive ? .65 : 1) * (1 - agility * .04 - (agility === 5 ? .05 : 0));
 
     if (skill.isXp) {
       this.hero.xpEnergy = 0;
@@ -1910,7 +1976,7 @@ export class MoyuGameEngine {
     } else {
       this.hero.mp = Math.max(0, this.hero.mp - skill.mpCost);
       this.hero.attackAnimTimer = 0.36;
-      this.executeRegularSkill(skill, target);
+      this.executeRegularSkill(skill, target, angle !== undefined);
     }
 
     this.hero.skillCds[skill.id] = now + skill.cooldown * 1000 * cdMult;
@@ -1918,9 +1984,10 @@ export class MoyuGameEngine {
     return true;
   }
 
-  private executeRegularSkill(skill: SkillDef, target: MonsterEntity | null) {
-    const tx = target ? target.x : this.hero.x + Math.cos(this.hero.facing) * 110;
-    const ty = target ? target.y : this.hero.y + Math.sin(this.hero.facing) * 110;
+  private executeRegularSkill(skill: SkillDef, target: MonsterEntity | null, aimed: boolean) {
+    const reach = aimed ? skill.range : 110;
+    const tx = target ? target.x : this.hero.x + Math.cos(this.hero.facing) * reach;
+    const ty = target ? target.y : this.hero.y + Math.sin(this.hero.facing) * reach;
     this.hero.facing = Math.atan2(ty - this.hero.y, tx - this.hero.x);
     const mastery = this.hero.skillMastery || 0;
     const classDef = HERO_CLASSES[this.hero.classId];
@@ -1934,7 +2001,7 @@ export class MoyuGameEngine {
       const totalHits = skill.hits + Math.min(3, mastery);
       const title = mastery > 0 ? `✦${classDef.masteryTitle} Lv.${mastery}✦` : skill.name + '!';
       this.addFloatingText(this.hero.x, this.hero.y - 84, title, mastery > 0 ? '#fde047' : skill.color, 19, true);
-      const now = performance.now();
+      const now = this.now();
       for (let i = 0; i < totalHits; i++) {
         this.comboQueue.push({
           executeAt: now + i * 105,
@@ -2043,7 +2110,7 @@ export class MoyuGameEngine {
       this.spawnBurstParticles(this.hero.x, this.hero.y, skill.color, 24, 190);
       const totalDealt = this.damageMonstersInRadius(this.hero.x, this.hero.y, skill.aoeRadius, skill.damageMult, 0.1);
       if (this.hero.classId === 'vampire' && totalDealt > 0) {
-        this.healHeroAndFused(Math.round(totalDealt * 0.14));
+        this.lifeSteal(Math.round(totalDealt * 0.14));
       }
       return;
     }
@@ -2064,7 +2131,7 @@ export class MoyuGameEngine {
     const hitY = this.hero.y + Math.sin(this.hero.facing) * 52;
     const dealt = this.damageMonstersInRadius(hitX, hitY, skill.aoeRadius, skill.damageMult, 0.1);
     if (this.hero.classId === 'vampire' && dealt > 0) {
-      this.healHeroAndFused(Math.round(dealt * 0.12));
+      this.lifeSteal(Math.round(dealt * 0.12));
     }
   }
 
@@ -2106,12 +2173,12 @@ export class MoyuGameEngine {
     let totalDealt = 0;
     victims.forEach((m) => {
       const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, m, 0.45);
+      totalDealt += Math.min(m.hp, damage);
       this.applyDamageToMonster(m, damage, isCrit, true);
-      totalDealt += damage;
     });
 
     if (this.hero.classId === 'vampire' && totalDealt > 0) {
-      this.healHeroAndFused(Math.round(totalDealt * 0.25));
+      this.lifeSteal(Math.round(totalDealt * 0.25));
     }
   }
 
@@ -2162,10 +2229,11 @@ export class MoyuGameEngine {
 
       const finalMult = isFinal ? step.skill.damageMult * 1.65 : step.skill.damageMult;
       const { damage, isCrit } = this.calcHeroDamage(finalMult, target, 0.22);
+      const actualDamage = Math.min(target.hp, damage);
       this.applyDamageToMonster(target, damage, isCrit);
 
       if (this.hero.classId === 'vampire') {
-        this.healHeroAndFused(Math.round(damage * (0.14 + (this.hero.skillMastery || 0) * 0.02)));
+        this.lifeSteal(Math.round(actualDamage * (0.14 + (this.hero.skillMastery || 0) * 0.02)));
       }
     }
   }
@@ -2223,15 +2291,16 @@ export class MoyuGameEngine {
     cy: number,
     radius: number,
     skillMult: number,
-    extraCrit = 0
+    extraCrit = 0,
+    fromPet = false
   ): number {
     let total = 0;
     const list = [...this.monsters];
     for (const m of list) {
       if (Math.hypot(m.x - cx, m.y - cy) <= radius + m.radius) {
         const { damage, isCrit, suppressed } = this.calcHeroDamage(skillMult, m, extraCrit);
-        this.applyDamageToMonster(m, damage, isCrit, false, suppressed);
-        total += damage;
+        total += Math.min(m.hp, damage);
+        this.applyDamageToMonster(m, damage, isCrit, false, suppressed, fromPet);
       }
     }
     const rivalHit = this.calcHeroDamage(skillMult, null, extraCrit);
@@ -2249,7 +2318,10 @@ export class MoyuGameEngine {
     isMagic?: boolean
   ) {
     if (monster.hp <= 0) return;
-    monster.hp = Math.max(0, monster.hp - damage);
+    const dealt = Math.min(monster.hp, damage);
+    this.meter.hit(monster, dealt, fromPet, this.worldTime);
+    monster.hp -= dealt;
+    monster.heroDamage = (monster.heroDamage ?? 0) + dealt;
     monster.hurtFlash = 0.16;
     monster.aiState = 'chase';
 
@@ -2276,9 +2348,6 @@ export class MoyuGameEngine {
     }
 
     // Hero Combo Counter + Boss Ownership Tracking + Goblin Gold Spill + Affix Lifesteal!
-    if (monster.isBoss) {
-      monster.heroDamage = (monster.heroDamage || 0) + damage;
-    }
     if (monster.isTreasureGoblin && Math.random() < 0.45) {
       const spill = 35 + Math.floor(Math.random() * 65);
       this.hero.gold += spill;
@@ -2291,8 +2360,8 @@ export class MoyuGameEngine {
         this.hero.maxCombo = this.hero.comboCount;
       }
       if (this.affixStats.lifestealPct > 0 && this.hero.hp < this.hero.maxHp) {
-        const leech = Math.max(2, Math.round((damage * this.affixStats.lifestealPct) / 100));
-        this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + leech);
+        const leech = Math.max(2, Math.round((dealt * this.affixStats.lifestealPct) / 100));
+        this.lifeSteal(leech);
       }
     }
 
@@ -2301,7 +2370,7 @@ export class MoyuGameEngine {
       this.triggerBossRage(monster);
     }
 
-    if (!fromXp && performance.now() >= this.hero.xpActiveUntil) {
+    if (!fromXp && this.now() >= this.hero.xpActiveUntil) {
       this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (fromPet ? 1.4 : 4.2));
     }
 
@@ -2363,7 +2432,7 @@ export class MoyuGameEngine {
     this.bossBanner = {
       text: `🔥 【狂暴二阶段】${boss.name} 血脉暴走！攻速移速提升、连环大招来袭！`,
       color: '#ef4444',
-      until: performance.now() + 4200,
+      until: this.now() + 4200,
     };
     this.pushChat('boss', `【BOSS狂暴】${boss.name} 血量跌破 40%，进入狂暴二阶段！请善用闪避躲避连环红圈！`);
   }
@@ -2564,10 +2633,10 @@ export class MoyuGameEngine {
         this.spawnBurstParticles(tg.x, tg.y, tg.color, 30, 220);
 
         if (this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg)) {
-          if (performance.now() < this.hero.invincibleUntil) {
+          if (this.now() < this.hero.invincibleUntil) {
             this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 无敌闪避!', '#38bdf8', 17, true);
           } else {
-            this.applyDamageToHero(tg.damage, tg.attackerBp, { isBoss: true, heavy: true });
+            this.applyDamageToHero(tg.damage, tg.attackerBp, { isBoss: true, heavy: true, source: tg.label });
             if (this.mapEpoch !== epoch) return;
           }
         }
@@ -2577,17 +2646,29 @@ export class MoyuGameEngine {
 
   private handleMonsterDeath(monster: MonsterEntity) {
     const idx = this.monsters.findIndex((m) => m.id === monster.id);
-    if (idx !== -1) this.monsters.splice(idx, 1);
+    if (idx === -1) return;
+    this.monsters.splice(idx, 1);
     if (this.selectedTargetId === monster.id) this.selectedTargetId = null;
 
     const tpl = MONSTER_TEMPLATES[monster.templateId];
+    const lootStart = this.groundLoot.length;
+    let extraMs = 0;
+    if (isField(this.mapId) && monster.stageIndex !== undefined) {
+      this.stages[this.mapId]!.defeated.push(monster.stageIndex);
+      const boss = this.bossStates.get(monster.templateId);
+      if (boss) boss.alive = false;
+      if (!monster.heroDamage) {
+        this.finishFieldKill();
+        return;
+      }
+    }
     this.hero.kills += 1;
 
-    if (performance.now() >= this.hero.xpActiveUntil) {
+    if (this.now() >= this.hero.xpActiveUntil) {
       this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (monster.isBoss ? 40 : 10));
     }
 
-    this.grantHeroExp(monster.expReward);
+    this.grantHeroExp(monster.expReward, false);
     this.eudemons.forEach((pet) => {
       if ((pet.state === 'deployed' || pet.state === 'fused') && !pet.isDead) {
         const petLeveled = grantEudemonExp(pet, Math.round(monster.expReward * 1.15));
@@ -2623,7 +2704,7 @@ export class MoyuGameEngine {
       this.grantNobilityScore(55, false);
 
       const msJackpot = 180 + Math.floor(Math.random() * 140) + this.hero.level * 3;
-      const now = performance.now();
+      const now = this.now();
       const jackpotItems = [
         { itemId: 'ms', name: `${msJackpot} 魔石`, category: 'ms' as const, count: msJackpot, quality: 'divine' as const },
         { itemId: 'soul_stone', name: '灵魂晶石', category: 'gem' as const, count: 2, quality: 'elite' as const },
@@ -2668,6 +2749,7 @@ export class MoyuGameEngine {
         sound.vibrate([12, 22, 18]);
       }
       this.spawnMonsterLoot(monster, tpl);
+      if (monster.isBoss) this.report = summarize(monster, this.worldTime, this.groundLoot.slice(lootStart), 0);
       if (this.monsters.length === 0 && !this.towerFloorCleared) {
         this.handleTowerFloorCleared();
       }
@@ -2677,13 +2759,14 @@ export class MoyuGameEngine {
     if (monster.isBoss) {
       this.hero.bossKills += 1;
       if (!this.hero.slainBossIds.includes(monster.templateId)) {
-        this.hero.slainBossIds.push(monster.templateId);
+        this.hero.slainBossIds = [...this.hero.slainBossIds, monster.templateId];
       }
       const rivalDmg = monster.rivalDamage || 0;
       const heroDmg = monster.heroDamage || 0;
       const heroWonRace = rivalDmg === 0 || heroDmg >= rivalDmg;
       if (rivalDmg > 0 && heroWonRace) {
         const bonusMs = 60 + Math.round(monster.battlePower * 0.35);
+        extraMs = bonusMs;
         this.hero.magicStones += bonusMs;
         this.addItemToBag('soul_stone', 1);
         this.pushChat(
@@ -2704,12 +2787,6 @@ export class MoyuGameEngine {
       sound.playGemDrop(true);
       sound.vibrate([14, 24, 20]);
 
-      const bs = this.bossStates.get(monster.templateId);
-      if (bs) {
-        bs.alive = false;
-        bs.respawnAt = performance.now() + tpl.respawnSeconds * 1000;
-      }
-
       const tierLabel =
         monster.bossTier === 'mythic'
           ? '神话BOSS'
@@ -2725,30 +2802,38 @@ export class MoyuGameEngine {
       this.bossBanner = {
         text: `✦ 击杀 [${tierLabel}] ${monster.name} — 满地光柱爆落! ✦`,
         color: '#fbbf24',
-        until: performance.now() + 4500,
+        until: this.now() + 4500,
       };
       this.updateDynamicBgm();
-    } else {
-      this.respawnQueue.push({
-        templateId: monster.templateId,
-        x: monster.spawnX,
-        y: monster.spawnY,
-        respawnAt: performance.now() + tpl.respawnSeconds * 1000,
-      });
-
-      // Random Encounter: Golden Treasure Goblin!
-      this.killsSinceGoblin += 1;
-      if (!this.monsters.some((m) => m.isTreasureGoblin) && (Math.random() < 0.14 || this.killsSinceGoblin >= 8)) {
-        this.killsSinceGoblin = 0;
+    } else if (isField(this.mapId)) {
+      const run = this.stages[this.mapId]!;
+      if (!run.bonus && this.stage?.left && (Math.random() < 0.14 || run.defeated.length >= 8)) {
+        run.bonus = true;
         this.spawnTreasureGoblin(monster.x, monster.y);
       }
     }
 
     this.spawnMonsterLoot(monster, tpl);
+    if (monster.isBoss) this.report = summarize(monster, this.worldTime, this.groundLoot.slice(lootStart), extraMs);
+    this.finishFieldKill();
+  }
+
+  private finishFieldKill() {
+    if (this.stage?.left === 0) {
+      this.monsters = [];
+      this.selectedTargetId = null;
+      this.autoBattle = false;
+      this.comboQueue = [];
+      this.hero.targetX = this.hero.targetY = null;
+      this.telegraphs = [];
+      this.pushChat('system', '本关已清空！可重新挑战、前往下一关或返回主城。');
+      for (const loot of [...this.groundLoot]) if (this.allowsLoot(loot)) this.pickupLoot(loot);
+    }
+    this.saveGame();
   }
 
   private spawnMonsterLoot(monster: MonsterEntity, tpl: (typeof MONSTER_TEMPLATES)[string]) {
-    const now = performance.now();
+    const now = this.now();
     const drops: Array<Omit<GroundLoot, 'id' | 'x' | 'y' | 'startX' | 'startY' | 'targetX' | 'targetY' | 'spawnTime'>> = [];
 
     drops.push({
@@ -2792,7 +2877,13 @@ export class MoyuGameEngine {
 
     let droppedRare = false;
     let divineHighlightName: string | null = null;
-    const dropRateMult = 1 + (this.nobilityDropBonus + this.affixStats.dropPct) / 100;
+    const dropRateMult = (1 + (this.nobilityDropBonus + this.affixStats.dropPct) / 100) * (eventId() % 3 === 1 ? 2 : 1);
+    const equipment = rollGear(this.hero.classId, monster, dropRateMult);
+    if (equipment) {
+      drops.push({ itemId: 'equipment', category: 'equipment', equipment, count: 1,
+        name: equipment.name, quality: equipment.quality });
+      droppedRare = true;
+    }
     tpl.lootTable.forEach((entry) => {
       if (Math.random() <= Math.min(1, entry.chance * dropRateMult)) {
         const meta = ITEM_CATALOG[entry.itemId];
@@ -2864,7 +2955,16 @@ export class MoyuGameEngine {
     this.groundLoot.splice(idx, 1);
 
     sound.playPickup();
-    if (loot.category === 'gold') {
+    if (loot.equipment) {
+      if (this.journal.gear.length < 60) {
+        this.journal.gear.push(loot.equipment);
+        this.pushChat('loot', '新装备 · ' + loot.name + ' 已放入装备仓库');
+      } else {
+        const count = salvageValue(loot.equipment);
+        this.addItemToBag('magic_soul_stone', count);
+        this.pushChat('loot', '装备仓库已满，新掉落自动分解 · 魔魂晶石 ×' + count);
+      }
+    } else if (loot.category === 'gold') {
       this.hero.gold += loot.count;
       this.addFloatingText(this.hero.x, this.hero.y - 52, `+${loot.count} 金币`, '#fde047', 13);
     } else if (loot.category === 'ms') {
@@ -2888,7 +2988,7 @@ export class MoyuGameEngine {
     }
   }
 
-  private grantHeroExp(amount: number) {
+  private grantHeroExp(amount: number, saveOnLevel = true) {
     this.hero.exp += amount;
     let leveled = false;
     while (this.hero.exp >= this.hero.maxExp && this.hero.level < 130) {
@@ -2899,7 +2999,7 @@ export class MoyuGameEngine {
     }
     if (leveled) {
       this.recalcHeroStats();
-      this.hero.hp = this.hero.maxHp;
+      if (!this.death && MAPS[this.mapId].isSafeZone) this.hero.hp = this.hero.maxHp;
       this.hero.mp = this.hero.maxMp;
       sound.playLevelUp();
       this.slashes.push({
@@ -2915,33 +3015,28 @@ export class MoyuGameEngine {
       });
       this.addFloatingText(this.hero.x, this.hero.y - 95, `LEVEL UP! Lv.${this.hero.level}`, '#fde047', 22, true);
       this.pushChat('system', `恭喜升级！当前等级 Lv.${this.hero.level}，战斗力提升至 ${this.hero.battlePower}！`);
-      this.saveGame();
+      if (saveOnLevel) this.saveGame();
     }
   }
 
   private applyDamageToHero(
     rawDamage: number,
     attackerBp: number,
-    opts: { isBoss?: boolean; heavy?: boolean } = {}
+    opts: { isBoss?: boolean; heavy?: boolean; source?: string } = {}
   ) {
-    if (performance.now() < this.hero.invincibleUntil) return;
-
-    const bpDiff = this.hero.battlePower - attackerBp;
-    let dmgMult = 1.0;
-    if (bpDiff > 0) dmgMult = Math.max(0.28, 1 - bpDiff * 0.014);
-    else if (bpDiff < -10) dmgMult = 1 + Math.min(1.1, Math.abs(bpDiff) * 0.016);
-
-    const avgDef = (this.hero.totalPdef + this.hero.totalMdef) * 0.5;
-    let remaining = Math.max(6, Math.round((rawDamage - avgDef * 0.36) * dmgMult));
+    if (this.death || MAPS[this.mapId].isSafeZone || rawDamage <= 0 || this.now() < this.hero.invincibleUntil) return;
+    let remaining = incomingDamage(this.hero, rawDamage, attackerBp);
+    let shield = Math.floor(remaining * .35);
 
     this.hero.hurtFlash = 0.14;
 
     let absorbedAny = false;
     let shatteredAny = false;
     const fusedPets = this.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
-    for (let i = fusedPets.length - 1; i >= 0 && remaining > 0; i--) {
+    for (let i = fusedPets.length - 1; i >= 0 && shield > 0; i--) {
       const pet = fusedPets[i];
-      const absorbed = Math.min(pet.hp, remaining);
+      const absorbed = Math.min(Math.ceil(pet.hp), shield);
+      shield -= absorbed;
       pet.hp -= absorbed;
       remaining -= absorbed;
       pet.hurtFlash = 0.18;
@@ -2979,7 +3074,7 @@ export class MoyuGameEngine {
       }
     }
 
-    if (absorbedAny && remaining === 0 && !shatteredAny) {
+    if (absorbedAny && !shatteredAny) {
       this.spawnBurstParticles(this.hero.x, this.hero.y - 16, '#38bdf8', 7, 110);
     }
 
@@ -3002,37 +3097,48 @@ export class MoyuGameEngine {
     }
 
     if (this.hero.hp <= 0) {
-      this.pushChat('system', '你已力竭倒下，圣泉之力将你传送回卡诺萨城复活！去提升幻兽星级与装备魔魂再战吧！');
-      this.hero.hp = this.hero.maxHp;
-      this.hero.mp = this.hero.maxMp;
-      this.hero.invincibleUntil = performance.now() + 2200;
-      this.eudemons.forEach((p) => {
-        p.isDead = false;
-        p.hp = p.maxHp;
-      });
+      this.death = { source: opts.source ?? '敌方攻击', damage: Math.ceil(remaining) };
+      this.mapEpoch++;
       this.autoBattle = false;
+      this.comboQueue = [];
       this.keysDown.clear();
-      this.joystickX = 0;
-      this.joystickY = 0;
+      this.setJoystick(0,0);
       this.holdingAttack = false;
-      this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 95);
-      this.bossBanner = {
-        text: '✨ 圣泉复苏！已安全护送回卡诺萨城并恢复满血满魔',
-        color: '#38bdf8',
-        until: performance.now() + 3600,
-      };
+      this.hero.targetX = this.hero.targetY = null;
+      this.selectedTargetId = null;
+      this.saveGame();
       this.emitUiSnapshot(true);
     }
   }
 
+  public revive(here: boolean) {
+    if (!this.death || (here && this.hero.magicStones < 20)) return false;
+    this.death = null;
+    if (here) this.hero.magicStones -= 20;
+    this.hero.hp = this.hero.maxHp;
+    this.hero.mp = this.hero.maxMp;
+    this.hero.invincibleUntil = this.now() + 3000;
+    for (const p of this.eudemons) { p.isDead = false; p.hp = p.maxHp; }
+    if (!here) this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 95);
+    else { this.saveGame(); this.emitUiSnapshot(true); }
+    return true;
+  }
+
+  private lifeSteal(amount: number) {
+    const value = this.leech.take(this.hero, amount, this.now());
+    if (value > 0) this.healHeroAndFused(value);
+  }
+
   public healHeroAndFused(amount: number) {
-    this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + amount);
+    if (this.death) return;
+    const recovered = Math.min(this.hero.maxHp - this.hero.hp, amount);
+    this.hero.hp += recovered;
     this.eudemons.forEach((p) => {
       if ((p.state === 'fused' || p.state === 'deployed') && !p.isDead) {
         p.hp = Math.min(p.maxHp, p.hp + Math.round(amount * 0.85));
       }
     });
-    this.addFloatingText(this.hero.x, this.hero.y - 56, `+${amount}`, '#4ade80', 14);
+    if (recovered > 0) this.addFloatingText(this.hero.x, this.hero.y - 56, `+${Math.round(recovered)}`, '#4ade80', 14);
   }
 
   // ==================== EUDEMON ACTIONS (出征 / 合体 / 批量孵化 / 幻化) ====================
@@ -3044,6 +3150,7 @@ export class MoyuGameEngine {
   public deployEudemon(petId: string): string | null {
     const pet = this.eudemons.find((p) => p.id === petId);
     if (!pet) return '未找到该幻兽';
+    if (this.journal.mission?.pet === petId) return '该幻兽正在远征';
     if (pet.isDead) return '幻兽已阵亡，请先使用圣泉露复活或回卡诺萨圣泉';
 
     if (pet.state === 'rest') {
@@ -3078,6 +3185,7 @@ export class MoyuGameEngine {
   public fuseEudemon(petId: string): string | null {
     const pet = this.eudemons.find((p) => p.id === petId);
     if (!pet) return '未找到该幻兽';
+    if (this.journal.mission?.pet === petId) return '该幻兽正在远征';
     if (pet.isDead) return '幻兽已阵亡，无法合体';
 
     if (pet.state === 'rest') {
@@ -3103,7 +3211,7 @@ export class MoyuGameEngine {
     });
     this.spawnBurstParticles(this.hero.x, this.hero.y, '#fbbf24', 24, 150);
     this.addFloatingText(this.hero.x, this.hero.y - 84, `★ 合体: ${pet.name} ★`, '#fbbf24', 17, true);
-    this.pushChat('eudemon', `【合体成功】${pet.name} 融入体内！攻防与战斗力飙升，优先为你扛伤！`);
+    this.pushChat('eudemon', `【合体成功】${pet.name} 融入体内！攻防与战斗力飙升，合体幻兽合计最多分担 35% 伤害！`);
     this.saveGame();
     this.emitUiSnapshot(true);
     return null;
@@ -3127,7 +3235,7 @@ export class MoyuGameEngine {
     else if (pet.state === 'fused') this.deployEudemon(pet.id);
   }
 
-  public startHatchingEgg(eggItemId: string): string | null {
+  public startHatchingEgg(eggItemId: string, batch = false): string | null {
     const meta = ITEM_CATALOG[eggItemId];
     if (!meta || meta.category !== 'egg' || !meta.speciesId) return '无效的幻兽蛋';
     if (this.getItemCount(eggItemId) <= 0) return '背包中没有该幻兽蛋';
@@ -3141,18 +3249,22 @@ export class MoyuGameEngine {
     let slotIndex = 0;
     while (usedSlots.has(slotIndex)) slotIndex++;
 
-    this.hatchSlots.push({
+    this.hatchSlots = [...this.hatchSlots, {
       slotIndex,
       speciesId: sp.id,
       startedAt: Date.now(),
       durationMs: sp.hatchSeconds * 1000,
-    });
+    }];
 
     sound.playPickup();
     this.pushChat('eudemon', `【孵化所】已放入 [${meta.name}]，预计 ${sp.hatchSeconds} 秒后破壳！`);
+    if (!batch) this.commitHatch();
+    return null;
+  }
+
+  private commitHatch() {
     this.saveGame();
     this.emitUiSnapshot(true);
-    return null;
   }
 
   public batchStartHatching(): { added: number; message: string } {
@@ -3160,10 +3272,11 @@ export class MoyuGameEngine {
     while (this.hatchSlots.length < 5) {
       const egg = this.bag.find((b) => b.category === 'egg' && b.count > 0);
       if (!egg) break;
-      const err = this.startHatchingEgg(egg.itemId);
+      const err = this.startHatchingEgg(egg.itemId, true);
       if (err) break;
       added++;
     }
+    if (added) this.commitHatch();
     return {
       added,
       message: added > 0 ? `已一键放入 ${added} 颗幻兽蛋至孵化熔炉！` : '没有空闲孵化位或背包中无剩余幻兽蛋',
@@ -3186,12 +3299,17 @@ export class MoyuGameEngine {
       this.hero.magicStones -= cost;
     }
 
-    this.hatchSlots.splice(idx, 1);
+    this.hatchSlots = this.hatchSlots.filter(s => s !== slot);
     const newPet = createEudemonFromSpecies(slot.speciesId, {
       x: this.hero.x,
       y: this.hero.y,
     });
     this.eudemons.push(newPet);
+    if (!this.journal.known.includes(newPet.speciesId)) {
+      this.journal.known.push(newPet.speciesId);
+      this.recalcHeroStats();
+      this.pushChat('eudemon', '图鉴解锁 · ' + newPet.name + ' · 永久战力 +2');
+    }
     this.hero.hatchedCount = (this.hero.hatchedCount || 0) + 1;
     sound.playEvolutionSuccess();
 
@@ -3204,9 +3322,10 @@ export class MoyuGameEngine {
       `【孵化破壳】恭喜获得 [${newPet.name}] 初始 ${newPet.stars.toFixed(2)}★ (评分 ${newPet.starScore}) ${tags}！`
     );
     const reveal: HatchReveal = { eudemon: newPet, isNewRecord: newPet.isSupreme || newPet.isThunder };
-    if (!silentReveal) this.onHatchReveal?.(reveal);
-    this.saveGame();
-    this.emitUiSnapshot(true);
+    if (!silentReveal) {
+      this.onHatchReveal?.(reveal);
+      this.commitHatch();
+    }
     return reveal;
   }
 
@@ -3222,7 +3341,10 @@ export class MoyuGameEngine {
       const r = this.claimHatchedEgg(slotIdx, false, true);
       if (typeof r !== 'string') lastReveal = r;
     });
-    if (lastReveal) this.onHatchReveal?.(lastReveal);
+    if (lastReveal) {
+      this.onHatchReveal?.(lastReveal);
+      this.commitHatch();
+    }
     return {
       claimed: readySlots.length,
       message: `一键领取了 ${readySlots.length} 只新破壳幻兽！`,
@@ -3238,6 +3360,7 @@ export class MoyuGameEngine {
     const mainPet = this.eudemons.find((p) => p.id === mainPetId);
     const subPet = this.eudemons.find((p) => p.id === subPetId);
     if (!mainPet || !subPet) return '请选择主幻兽与副幻兽';
+    if ([mainPetId, subPetId].includes(this.journal.mission?.pet ?? '')) return '远征中的幻兽无法参与幻化';
     if (!canUseAsSubEudemon(mainPet, subPet)) {
       return '副幻兽必须处于休息状态，且为同类幻兽或 O型/XO型 万能副宠';
     }
@@ -3286,10 +3409,11 @@ export class MoyuGameEngine {
   ): BatchEvolutionResult | string {
     const mainPet = this.eudemons.find((p) => p.id === mainPetId);
     if (!mainPet) return '请先选择主幻兽';
+    if (this.journal.mission?.pet === mainPetId) return '远征中的幻兽无法参与幻化';
 
     // Select eligible resting sub-pets sorted lowest-star first (protect high-star >=8★ mains)
     const candidates = this.eudemons
-      .filter((p) => p.id !== mainPet.id && canUseAsSubEudemon(mainPet, p) && p.stars < 8)
+      .filter((p) => p.id !== this.journal.mission?.pet && p.id !== mainPet.id && canUseAsSubEudemon(mainPet, p) && p.stars < 8)
       .sort((a, b) => a.stars - b.stars);
 
     if (candidates.length === 0) {
@@ -3396,24 +3520,31 @@ export class MoyuGameEngine {
     const meta = ITEM_CATALOG[itemId];
     if (!meta || count <= 0) return;
     const existing = this.bag.find((b) => b.itemId === itemId);
-    if (existing) existing.count += count;
-    else this.bag.push({ ...meta, count });
+    this.bag = existing
+      ? this.bag.map(b => b === existing ? { ...b, count: b.count + count } : b)
+      : [...this.bag, { ...meta, count }];
   }
 
   public consumeItemFromBag(itemId: string, count: number): boolean {
     const idx = this.bag.findIndex((b) => b.itemId === itemId);
     if (idx === -1 || this.bag[idx].count < count) return false;
-    this.bag[idx].count -= count;
-    if (this.bag[idx].count <= 0) this.bag.splice(idx, 1);
+    const remaining = this.bag[idx].count - count;
+    this.bag = remaining === 0
+      ? this.bag.filter((_, i) => i !== idx)
+      : this.bag.map((b, i) => i === idx ? { ...b, count: remaining } : b);
     return true;
   }
 
   public useBagItem(itemId: string): string | null {
     if (this.getItemCount(itemId) <= 0) return '物品数量不足';
 
+    if (this.death) return '请先复活';
     if (itemId === 'hp_potion') {
+      if (this.hero.hp >= this.hero.maxHp) return '生命已满';
+      if (this.now() < this.potionUntil) return '圣血魔药冷却中';
+      this.potionUntil = this.now() + 6000;
       this.consumeItemFromBag(itemId, 1);
-      this.healHeroAndFused(Math.round(this.hero.maxHp * 0.5));
+      this.healHeroAndFused(Math.round(this.hero.maxHp * 0.25));
       sound.playPickup();
       this.emitUiSnapshot(true);
       return null;
@@ -3470,7 +3601,8 @@ export class MoyuGameEngine {
       const slots = Object.keys(this.hero.equipment) as EquipSlot[];
       const upgradable = slots.filter((s) => this.hero.equipment[s].quality !== 'divine' || this.hero.equipment[s].soulLevel < 12);
       const pick = upgradable.length ? upgradable[Math.floor(Math.random() * upgradable.length)] : 'weapon';
-      const eq = this.hero.equipment[pick];
+      const eq = { ...this.hero.equipment[pick] };
+      this.hero.equipment[pick] = eq;
       const qIdx = QUALITY_ORDER.indexOf(eq.quality);
       if (qIdx < QUALITY_ORDER.length - 1) eq.quality = QUALITY_ORDER[qIdx + 1];
       eq.soulLevel = Math.min(12, eq.soulLevel + (Math.random() < 0.5 ? 2 : 1));
@@ -3495,8 +3627,9 @@ export class MoyuGameEngine {
     slot: EquipSlot,
     type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge'
   ): { ok: boolean; message: string } {
-    const eq = this.hero.equipment[slot];
-    if (!eq) return { ok: false, message: '装备槽位异常' };
+    if (!this.hero.equipment[slot]) return { ok: false, message: '装备槽位异常' };
+    const eq = { ...this.hero.equipment[slot] };
+    this.hero.equipment[slot] = eq;
 
     if (type === 'reforge') {
       const cost = 3000;
@@ -3569,6 +3702,7 @@ export class MoyuGameEngine {
         return { ok: true, message: `锻造成功！${eq.name} 晋升至 魔魂+${eq.soulLevel} ${glowNote}` };
       } else {
         sound.playError();
+        this.saveGame();
         this.emitUiSnapshot(true);
         return { ok: false, message: `魔魂晶石能量逸散，本次强化未提升（圣殿保护未掉级）` };
       }
@@ -3607,8 +3741,9 @@ export class MoyuGameEngine {
   // ==================== MAIN 60FPS UPDATE LOOP ====================
 
   public update(dt: number, viewportW: number, viewportH: number) {
-    const clampedDt = Math.min(0.05, dt);
-    const now = performance.now();
+    if (this.death || this.pauseStart !== null) return;
+    const clampedDt = Math.max(0, Math.min(0.05, dt));
+    const now = this.now();
 
     // Hitstop micro-freeze for crunchy ARPG impact feel!
     if (this.hitstopTimer > 0) {
@@ -3628,23 +3763,15 @@ export class MoyuGameEngine {
     this.updateHero(clampedDt, now);
     this.updateDeployedPets(clampedDt);
     this.updateMonsters(clampedDt, now);
-    this.updateRivals(clampedDt, now);
+    if (this.death) return;
+    if (this.stage?.left !== 0) this.updateRivals(clampedDt, now);
+    if (this.death) return;
     this.updateTelegraphs(clampedDt);
+    if (this.death) return;
     this.updateProjectiles(clampedDt);
     this.updateLoot(clampedDt, now);
-    this.updateRespawns(now);
     this.updateVfx(clampedDt);
     this.updateNpcQuotes(clampedDt);
-
-    // Auto-advance Infinite Magic Tower when autoBattle is active
-    if (this.mapId === 'tower' && this.towerFloorCleared) {
-      if (this.autoBattle && this.towerNextCountdown > 0) {
-        this.towerNextCountdown = Math.max(0, this.towerNextCountdown - clampedDt);
-        if (this.towerNextCountdown <= 0) {
-          this.advanceTowerFloor();
-        }
-      }
-    }
 
     const mapDef = MAPS[this.mapId];
     const desiredCamX = Math.max(0, Math.min(mapDef.width - viewportW, this.hero.x - viewportW / 2));
@@ -3664,14 +3791,15 @@ export class MoyuGameEngine {
     if (this.screenFlashAlpha > 0) this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - clampedDt * 1.1);
 
     if (now - this.lastUiPush > 85) {
+      refreshDay(this.journal, this.hero);
       this.updateDynamicBgm();
       this.emitUiSnapshot(false);
       this.lastUiPush = now;
     }
 
     if (now - this.lastSaveTime > 7000) {
-      this.saveGame();
       this.lastSaveTime = now;
+      this.saveGame();
     }
   }
 
@@ -3728,7 +3856,12 @@ export class MoyuGameEngine {
     if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) kx -= 1;
     if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) kx += 1;
 
-    if (Math.hypot(kx, ky) > 0.08) {
+    const manualMove = Math.hypot(kx, ky) > 0.08;
+    // An explicit portal click takes priority over combat until the player steers away.
+    const requestedPortal = !manualMove && this.hero.targetX !== null
+      ? mapDef.portals.find(p => p.x === this.hero.targetX && p.y === this.hero.targetY)
+      : undefined;
+    if (manualMove) {
       const len = Math.max(1, Math.hypot(kx, ky));
       this.hero.x += (kx / len) * speed * dt;
       this.hero.y += (ky / len) * speed * dt;
@@ -3747,7 +3880,7 @@ export class MoyuGameEngine {
         this.triggerBasicAttack();
       }
 
-      if (this.autoBattle && !mapDef.isSafeZone) {
+      if (this.autoBattle && !mapDef.isSafeZone && !requestedPortal) {
         this.runAutoBattleTick(now);
       }
 
@@ -3770,10 +3903,11 @@ export class MoyuGameEngine {
       }
 
       if (this.hero.targetX !== null && this.hero.targetY !== null) {
-        const dx = this.hero.targetX - this.hero.x;
-        const dy = this.hero.targetY - this.hero.y;
+        const waypoint = this.navigation.steer(this.hero, { x: this.hero.targetX, y: this.hero.targetY }, now);
+        const dx = waypoint.x - this.hero.x;
+        const dy = waypoint.y - this.hero.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 8) {
+        if (dist > 3) {
           const step = Math.min(dist, speed * dt);
           this.hero.x += (dx / dist) * step;
           this.hero.y += (dy / dist) * step;
@@ -3793,6 +3927,8 @@ export class MoyuGameEngine {
     }
 
     for (const portal of mapDef.portals) {
+      // Pursuing a monster or a drop must not send an idle player into a harder map.
+      if (!manualMove && requestedPortal !== portal) continue;
       if (Math.hypot(this.hero.x - portal.x, this.hero.y - portal.y) <= 44) {
         this.enterMap(portal.targetMap, portal.targetX, portal.targetY);
         return;
@@ -3851,27 +3987,35 @@ export class MoyuGameEngine {
       return;
     }
 
-    if (this.hero.hp / this.hero.maxHp < 0.48 && this.getItemCount('hp_potion') > 0) {
+    const settings = this.journal.settings;
+    if (now >= this.potionUntil && this.hero.hp / this.hero.maxHp < settings.hp / 100 && this.getItemCount('hp_potion') > 0) {
       this.useBagItem('hp_potion');
     }
-    if (this.hero.mp / this.hero.maxMp < 0.3 && this.getItemCount('mp_potion') > 0) {
+    if (this.hero.mp / this.hero.maxMp < settings.mp / 100 && this.getItemCount('mp_potion') > 0) {
       this.useBagItem('mp_potion');
     }
 
-    const rareLoot = this.groundLoot.find((l) => Math.hypot(l.x - this.hero.x, l.y - this.hero.y) < 360);
-    if (rareLoot) {
-      this.hero.targetX = rareLoot.x;
-      this.hero.targetY = rareLoot.y;
+    const nearbyLoot = this.groundLoot.find((l) => this.allowsLoot(l) && Math.hypot(l.x - this.hero.x, l.y - this.hero.y) < Math.min(360, settings.radius));
+    if (nearbyLoot) {
+      this.selectedTargetId = null;
+      this.hero.targetX = nearbyLoot.x;
+      this.hero.targetY = nearbyLoot.y;
       return;
     }
 
     let target = this.monsters.find((m) => m.id === this.selectedTargetId) || null;
-    const activeGoblin = this.monsters.find((m) => m.isTreasureGoblin) || null;
+    const withinRange = (m: MonsterEntity) => Math.hypot(m.x - this.hero.x, m.y - this.hero.y) <= settings.radius;
+    if (target && !withinRange(target)) {
+      target = null;
+      this.selectedTargetId = null;
+      this.hero.targetX = this.hero.targetY = null;
+    }
+    const activeGoblin = this.monsters.find((m) => m.isTreasureGoblin && withinRange(m)) || null;
     if (activeGoblin) {
       target = activeGoblin;
       this.selectedTargetId = activeGoblin.id;
     } else if (!target) {
-      target = this.findNearestMonster(this.hero.x, this.hero.y, 1600);
+      target = this.findNearestMonster(this.hero.x, this.hero.y, settings.radius);
       if (target) this.selectedTargetId = target.id;
     }
     if (!target) return;
@@ -3889,19 +4033,11 @@ export class MoyuGameEngine {
       if (this.castPetSynergy()) return;
     }
 
-    if (dist <= classDef.skills[2].range + target.radius) {
-      if (now >= (this.hero.skillCds[classDef.skills[2].id] || 0) && this.hero.mp >= classDef.skills[2].mpCost) {
-        this.castSkill(2);
-        return;
-      }
-      if (now >= (this.hero.skillCds[classDef.skills[1].id] || 0) && this.hero.mp >= classDef.skills[1].mpCost) {
-        this.castSkill(1);
-        return;
-      }
-      if (now >= (this.hero.skillCds[classDef.skills[0].id] || 0) && this.hero.mp >= classDef.skills[0].mpCost) {
-        this.castSkill(0);
-        return;
-      }
+    for (const number of settings.order) {
+      const idx = Number(number) - 1;
+      const skill = classDef.skills[idx];
+      if (dist <= skill.range + target.radius && now >= (this.hero.skillCds[skill.id] ?? 0) &&
+          this.hero.mp >= skill.mpCost && this.castSkill(idx)) return;
     }
 
     if (dist > classDef.attackRange + target.radius - 12) {
@@ -3911,7 +4047,7 @@ export class MoyuGameEngine {
   }
 
   private performBasicAttack(target: MonsterEntity) {
-    const isXp = performance.now() < this.hero.xpActiveUntil;
+    const isXp = this.now() < this.hero.xpActiveUntil;
     this.hero.attackCd = (this.hero.classId === 'vampire' ? 0.42 : 0.56) * (isXp ? 0.72 : 1.0);
     this.hero.attackAnimTimer = 0.32;
     const classDef = HERO_CLASSES[this.hero.classId];
@@ -3946,9 +4082,10 @@ export class MoyuGameEngine {
         maxLife: 0.2,
         kind: this.hero.classId === 'vampire' ? 'claw' : 'arc',
       });
+      const actualDamage = Math.min(target.hp, damage);
       this.applyDamageToMonster(target, damage, isCrit, false, suppressed, false, false);
       if (this.hero.classId === 'vampire') {
-        this.healHeroAndFused(Math.round(damage * 0.08));
+        this.lifeSteal(Math.round(actualDamage * 0.08));
       }
     }
   }
@@ -4052,7 +4189,7 @@ export class MoyuGameEngine {
       m.animPhase += dt * (m.isBoss ? 4.5 : m.isTreasureGoblin ? 11 : 6.5);
       if (m.hurtFlash > 0) m.hurtFlash = Math.max(0, m.hurtFlash - dt);
       if (m.attackCd > 0) m.attackCd = Math.max(0, m.attackCd - dt);
-      if (m.isBoss && m.specialCd > 0) m.specialCd = Math.max(0, m.specialCd - dt);
+      if ((m.isBoss || m.elite) && m.specialCd > 0) m.specialCd = Math.max(0, m.specialCd - dt);
 
       // Golden Treasure Goblin Fleeing AI!
       if (m.isTreasureGoblin) {
@@ -4132,19 +4269,25 @@ export class MoyuGameEngine {
 
       if (m.aiState === 'chase') {
         // Trigger Boss Telegraphed AoE Skill!
-        if (m.isBoss && m.specialCd <= 0 && distHero <= 340) {
+        if (m.elite && m.specialCd <= 0 && distHero < 240) {
+          m.specialCd = 6;
+          this.telegraphs.push({ id: this.idCounter++, kind: 'circle', x: this.hero.x, y: this.hero.y,
+            angle: 0, radius: m.elite === '磐石' ? 105 : 75, elapsed: 0, duration: m.elite === '急袭' ? .7 : 1.2,
+            damage: m.atk * 1.5, attackerBp: m.battlePower, color: '#fb923c', label: m.name + '·震击' });
+        } else if (m.isBoss && m.specialCd <= 0 && distHero <= 340) {
           m.specialCd = 6.2 + Math.random() * 2.0;
           m.attackCd = 1.4;
           this.castBossTelegraph(m);
         } else if (distHero > m.aggroRange * 1.9 && !m.isBoss) {
           m.aiState = 'idle';
-        } else if (distHero <= m.attackRange + 22) {
+        } else if (distHero <= m.attackRange + m.radius + 18) {
           m.facing = Math.atan2(this.hero.y - m.y, this.hero.x - m.x);
           if (m.attackCd <= 0) {
             m.attackCd = m.isBoss ? 1.15 : 1.35;
-            this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss });
+            if (m.elite === '汲血') m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * .08));
+            this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss, source: m.name });
             if (this.mapEpoch !== epoch) return;
-            if (m.isBoss) {
+            if (m.isBoss || m.templateId === 'shadow_wraith') {
               this.slashes.push({
                 x: this.hero.x,
                 y: this.hero.y,
@@ -4154,7 +4297,7 @@ export class MoyuGameEngine {
                 secondaryColor: m.accentColor,
                 life: 0.3,
                 maxLife: 0.3,
-                kind: 'claw',
+                kind: m.isBoss ? 'claw' : 'ring',
               });
             }
           }
@@ -4242,71 +4385,27 @@ export class MoyuGameEngine {
     for (let i = this.groundLoot.length - 1; i >= 0; i--) {
       const l = this.groundLoot[i];
       const elapsed = now - l.spawnTime;
-      const t = Math.min(1, elapsed / 420);
-      const ease = 1 - Math.pow(1 - t, 3);
-      l.x = l.startX + (l.targetX - l.startX) * ease;
-      l.y = l.startY + (l.targetY - l.startY) * ease;
+      if (elapsed > 180000 && !this.allowsLoot(l)) {
+        this.groundLoot.splice(i, 1);
+        continue;
+      }
+      if (elapsed < 420) {
+        const ease = 1 - Math.pow(1 - elapsed / 420, 3);
+        l.x = l.startX + (l.targetX - l.startX) * ease;
+        l.y = l.startY + (l.targetY - l.startY) * ease;
+      } else {
+        l.x = l.targetX;
+        l.y = l.targetY;
+      }
 
-      if (t >= 0.85 && Math.hypot(this.hero.x - l.x, this.hero.y - l.y) <= 72) {
+      if (this.allowsLoot(l) && elapsed >= 420 * 0.85 && Math.hypot(this.hero.x - l.x, this.hero.y - l.y) <= 72) {
         this.pickupLoot(l);
       }
     }
   }
 
-  private updateRespawns(now: number) {
-    for (let i = this.respawnQueue.length - 1; i >= 0; i--) {
-      if (now >= this.respawnQueue[i].respawnAt) {
-        const r = this.respawnQueue.splice(i, 1)[0];
-        if (MONSTER_TEMPLATES[r.templateId]?.mapId === this.mapId) {
-          this.spawnMonster(r.templateId, r.x, r.y);
-        }
-      }
-    }
-
-    this.bossStates.forEach((bs) => {
-      if (!bs.alive && now >= bs.respawnAt) {
-        bs.alive = true;
-        bs.respawnAt = 0;
-        const mapName = MAPS[bs.mapId].name;
-        const tierLabel =
-          bs.bossTier === 'mythic'
-            ? '神话BOSS'
-            : bs.bossTier === 'elite'
-            ? '精品BOSS'
-            : bs.bossTier === 'superior'
-            ? '上品BOSS'
-            : '良品BOSS';
-        this.pushChat(
-          'boss',
-          `【BOSS降临】[${tierLabel}·${bs.name}] 已在【${mapName}】现身！速去争夺灵魂晶石、技能书与稀有幻兽蛋！`
-        );
-        this.bossBanner = {
-          text: `☠ [${tierLabel}] ${bs.name} 已降临 ${mapName}！ ☠`,
-          color: '#f43f5e',
-          until: now + 5000,
-        };
-        sound.playBossSpawn();
-        if (bs.mapId === this.mapId) {
-          this.spawnMonster(bs.templateId, bs.spawnX, bs.spawnY);
-        }
-      }
-    });
-  }
-
   private updateVfx(dt: number) {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      if (p.life <= 0) {
-        this.particles.splice(i, 1);
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z = Math.max(0, p.z + p.vz * dt);
-      p.vz -= 220 * dt;
-      p.alpha = p.life / p.maxLife;
-    }
+    this.pool.step(dt);
 
     for (let i = this.slashes.length - 1; i >= 0; i--) {
       this.slashes[i].life -= dt;
@@ -4333,10 +4432,13 @@ export class MoyuGameEngine {
   }
 
   private spawnBurstParticles(x: number, y: number, color: string, count: number, speed: number) {
+    const { quality, effects } = this.journal.settings;
+    count = Math.min([120, 260, 512][quality] - this.particles.length, Math.round(count * effects / 100));
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = speed * (0.3 + Math.random() * 0.7);
-      this.particles.push({
+      const particle = this.pool.take();
+      Object.assign(particle, {
         x,
         y,
         z: 14,
@@ -4350,6 +4452,7 @@ export class MoyuGameEngine {
         maxLife: 0.7,
         glow: true,
       });
+      this.particles.push(particle);
     }
   }
 
@@ -4386,8 +4489,7 @@ export class MoyuGameEngine {
     const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(
       d.getSeconds()
     ).padStart(2, '0')}`;
-    this.chatLog.push({ id: this.chatIdCounter++, time, channel, text });
-    if (this.chatLog.length > 40) this.chatLog.shift();
+    this.chatLog = [...this.chatLog.slice(-39), { id: this.chatIdCounter++, time, channel, text }];
   }
 
   private findNearestMonster(x: number, y: number, maxRange: number): MonsterEntity | null {
@@ -4407,12 +4509,33 @@ export class MoyuGameEngine {
     return this.worldTime;
   }
 
+  private roster: UiSnapshot['eudemons'] = [];
+
+  // Level and rebirth changes recalculate the derived stats. Walking alone should
+  // not invalidate the panel's sorted roster or its list of evolution candidates.
+  private snapshotRoster() {
+    const old = this.roster;
+    let next = old;
+    for (let i = 0; i < this.eudemons.length; i++) {
+      const pet = this.eudemons[i];
+      const prev = old[i];
+      if (prev && prev.id === pet.id && prev.state === pet.state && prev.hp === pet.hp &&
+          prev.isDead === pet.isDead && prev.level === pet.level && prev.exp === pet.exp &&
+          prev.rebirthCount === pet.rebirthCount) continue;
+      if (next === old) next = old.slice();
+      next[i] = { ...pet };
+    }
+    if (next.length !== this.eudemons.length) next = next.slice(0, this.eudemons.length);
+    this.roster = next;
+    return next;
+  }
+
   public emitUiSnapshot(force = false) {
     if (!this.onUiUpdate) return;
-    if (force) this.lastUiPush = performance.now();
+    if (force) this.lastUiPush = this.now();
 
     const target = this.monsters.find((m) => m.id === this.selectedTargetId) || null;
-    const now = performance.now();
+    const now = this.now();
     const activeBanner = this.bossBanner && now < this.bossBanner.until ? this.bossBanner : null;
     const mountedPet = this.hero.mountedPetId
       ? this.eudemons.find((p) => p.id === this.hero.mountedPetId) || null
@@ -4424,11 +4547,14 @@ export class MoyuGameEngine {
     const totalBossDmg = target && target.isBoss ? (target.heroDamage || 0) + (target.rivalDamage || 0) : 0;
 
     this.onUiUpdate({
+      settings: { ...this.journal.settings }, clock: this.now(),
+      potionSeconds: Math.max(0, Math.ceil((this.potionUntil - this.now()) / 1000)), missionPet: this.journal.mission?.pet,
       hero: { ...this.hero, skillCds: { ...this.hero.skillCds }, equipment: { ...this.hero.equipment } },
       mapId: this.mapId,
-      eudemons: this.eudemons.map((p) => ({ ...p })),
-      hatchSlots: this.hatchSlots.map((s) => ({ ...s })),
-      bag: this.bag.map((b) => ({ ...b })),
+      eudemons: this.snapshotRoster(),
+      hatchSlots: this.hatchSlots,
+      bag: this.bag,
+      stages: fields.map(id => ({ id, total: count(id,this.stages[id]), defeated: this.stages[id]?.defeated.length ?? 0 })),
       bossStates: Array.from(this.bossStates.values()).map((b) => ({ ...b })),
       selectedTarget: target
         ? {
@@ -4443,6 +4569,7 @@ export class MoyuGameEngine {
             enraged: target.enraged,
             isTreasureGoblin: target.isTreasureGoblin,
             escapeTimer: target.escapeTimer,
+            leadingRace: (target.heroDamage ?? 0) >= (target.rivalDamage ?? 0),
             heroDamageShare:
               target.isBoss && (target.rivalDamage || 0) > 0 && totalBossDmg > 0
                 ? Math.round(((target.heroDamage || 0) / totalBossDmg) * 100)
@@ -4450,7 +4577,7 @@ export class MoyuGameEngine {
             topRivalName: target.topRivalName,
           }
         : null,
-      chatLog: [...this.chatLog],
+      chatLog: this.chatLog,
       autoBattle: this.autoBattle,
       soundMuted: sound.muted,
       bgmMuted: sound.bgmMuted,
@@ -4466,7 +4593,6 @@ export class MoyuGameEngine {
               maxFloor: this.hero.towerMaxFloor || 0,
               remainingEnemies: this.monsters.length,
               floorCleared: this.towerFloorCleared,
-              nextFloorCountdown: this.towerNextCountdown,
               bossName: this.towerBossName,
               recommendedBp: this.towerRecBp,
             }

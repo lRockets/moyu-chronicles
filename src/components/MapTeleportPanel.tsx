@@ -21,7 +21,6 @@ const BOSS_DROP_SUMMARY: Record<string, string> = {
 };
 
 export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower }) => {
-  const now = performance.now();
   const slain = new Set(snap.hero.slainBossIds || []);
   const maxFloor = snap.hero.towerMaxFloor || 0;
   const nextFloor = maxFloor + 1;
@@ -126,12 +125,12 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
             <div style={{ fontSize: 13, fontWeight: 800, color: '#d4a44e', marginBottom: 8 }}>
               ✦ 经典六大区域星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(215px, 100%), 1fr))', gap: 10 }}>
               {MAP_LIST.map((mid) => {
                 const m = MAPS[mid];
                 const isHere = snap.mapId === mid;
-                const mapBosses = snap.bossStates.filter((b) => b.mapId === mid);
-                const cleared = mapBosses.length > 0 && mapBosses.every((b) => slain.has(b.templateId));
+                const run = snap.stages.find(s => s.id === mid);
+                const cleared = run && run.defeated === run.total;
                 const bpReady = snap.hero.battlePower >= m.recommendedBp;
 
                 return (
@@ -171,7 +170,7 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                         {m.isSafeZone ? '安全区' : cleared ? '✓ 已通关' : `战力 ${m.recommendedBp}+`}
                       </span>
                     </div>
-                    <div style={{ fontSize: 11, color: '#d6c7a8', lineHeight: 1.45, flex: 1 }}>{m.subtitle}</div>
+                    <div style={{ fontSize: 11, color: '#d6c7a8', lineHeight: 1.45, flex: 1 }}>{m.subtitle}{run && <div>剩余 {run.total - run.defeated}/{run.total} · 推荐战力 {m.recommendedBp}</div>}</div>
                     <button
                       className={`gothic-btn ${isHere ? '' : 'gothic-btn-gold'}`}
                       onClick={() => {
@@ -187,14 +186,13 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
             </div>
           </div>
 
-          {/* Live 6-Boss Respawn Tracker */}
+          {/* Current stage bosses */}
           <div>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#fb7185', marginBottom: 8 }}>
-              ☠ 六大世界 BOSS 实时刷新监控（点击「瞬移蹲点」直达 BOSS 领地！）
+              ☠ 关卡 BOSS · 每局只出现一次，清空本关后可重新挑战
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
               {snap.bossStates.map((bs) => {
-                const remain = bs.alive ? 0 : Math.max(0, Math.ceil((bs.respawnAt - now) / 1000));
                 const isSlain = slain.has(bs.templateId);
                 const tierColor =
                   bs.bossTier === 'mythic'
@@ -251,7 +249,7 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {bs.alive ? '● 已刷新存活' : `⏳ ${remain}s`}
+                        {bs.alive ? '● 存活' : '本局已击败'}
                       </span>
                       <button
                         className={`gothic-btn ${bs.alive ? 'gothic-btn-crimson' : ''}`}
@@ -260,7 +258,7 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                           onClose();
                         }}
                       >
-                        ⚔ 瞬移蹲点
+                        {bs.alive ? '⚔ 前往挑战' : '返回关卡'}
                       </button>
                     </div>
                   </div>

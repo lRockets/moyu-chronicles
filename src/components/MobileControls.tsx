@@ -1,3 +1,4 @@
+import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useRef, useState } from 'react';
 import { HERO_CLASSES } from '../game/data';
 import { UiSnapshot } from '../game/types';
@@ -75,6 +76,7 @@ export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
         e.stopPropagation();
         reset();
       }}
+      onLostPointerCapture={(e) => { if (pointerIdRef.current === e.pointerId) reset(); }}
       onPointerCancel={(e) => {
         if (pointerIdRef.current !== e.pointerId) return;
         reset();
@@ -103,10 +105,9 @@ export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
   );
 };
 
-interface SkillClusterProps {
+interface SkillClusterProps extends SkillInput {
   snap: UiSnapshot;
   onHoldAttack: (holding: boolean) => void;
-  onCastSkill: (index: number) => void;
   onCastPetSynergy: () => void;
   onDash: () => void;
 }
@@ -115,12 +116,14 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   snap,
   onHoldAttack,
   onCastSkill,
+  onAim,
   onCastPetSynergy,
   onDash,
 }) => {
   const { hero, petSynergy } = snap;
   const classDef = HERO_CLASSES[hero.classId];
-  const now = performance.now();
+  const gesture = useSkillGesture({onCastSkill, onAim}, hero.facing);
+  const now = snap.clock;
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;
   const dashCd = Math.max(0, (hero.dashCdUntil - now) / 1000);
@@ -153,11 +156,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           opacity: disabled && !sk.isXp ? 0.65 : 1,
           ...style,
         }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          onCastSkill(idx);
-        }}
+        {...gesture(idx)}
       >
         {sk.isXp && (
           <div
@@ -219,7 +218,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
         position: 'relative',
         width: 214,
         height: 196,
-        pointerEvents: 'auto',
+        pointerEvents: 'none',
       }}
     >
       {/* Clean 7-Orb Combat Arc: Spacious >=16px gaps between every button to prevent mis-taps */}
@@ -333,6 +332,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           onHoldAttack(false);
         }}
         onPointerCancel={() => onHoldAttack(false)}
+        onLostPointerCapture={() => onHoldAttack(false)}
       >
         <span style={{ fontSize: 22, lineHeight: 1 }}>⚔</span>
         <span style={{ fontSize: 11, color: '#fef08a', marginTop: 1 }}>攻击</span>
@@ -379,7 +379,7 @@ export const MobileUtilityDock: React.FC<UtilityDockProps> = ({
 
   return (
     <div
-      className="gothic-panel touch-zone"
+      className="gothic-panel touch-zone mobile-dock"
       style={{
         padding: '4px 6px',
         display: 'flex',
@@ -399,7 +399,7 @@ export const MobileUtilityDock: React.FC<UtilityDockProps> = ({
         }}
       >
         <span style={{ fontSize: 12, lineHeight: 1 }}>🧪</span>
-        <span style={{ fontSize: 8.5, color: '#fca5a5', lineHeight: 1 }}>×{hpPotCount}</span>
+        <span style={{ fontSize: 8.5, color: '#fca5a5', lineHeight: 1 }}>{snap.potionSeconds ? snap.potionSeconds+'s' : '×'+hpPotCount}</span>
       </button>
 
       <button

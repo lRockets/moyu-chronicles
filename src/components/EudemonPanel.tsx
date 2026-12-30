@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { EUDEMON_SPECIES, ITEM_CATALOG, QUALITY_META } from '../game/data';
 import { canUseAsSubEudemon, EvolutionMode } from '../game/eudemonSystem';
-import { BatchEvolutionResult, Eudemon, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
+import { BatchEvolutionResult, RosterPet, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
 
 export type EudemonTab = 'roster' | 'hatchery' | 'evolution' | 'shop';
 
 interface Props {
   snap: UiSnapshot;
-  initialTab: EudemonTab;
+  tab: EudemonTab;
+  onTabChange: (tab: EudemonTab) => void;
   hatchReveal: HatchReveal | null;
   onClearHatchReveal: () => void;
   onClose: () => void;
@@ -49,7 +50,8 @@ const STAGE_LABELS: Record<number, { text: string; color: string }> = {
 
 export const EudemonPanel: React.FC<Props> = ({
   snap,
-  initialTab,
+  tab,
+  onTabChange: setTab,
   hatchReveal,
   onClearHatchReveal,
   onClose,
@@ -66,7 +68,6 @@ export const EudemonPanel: React.FC<Props> = ({
   onBuyEgg,
   onBuyItem,
 }) => {
-  const [tab, setTab] = useState<EudemonTab>(initialTab);
   const [selectedPetId, setSelectedPetId] = useState<string>(snap.eudemons[0]?.id || '');
   const [evoMainId, setEvoMainId] = useState<string>(snap.eudemons[0]?.id || '');
   const [evoSubId, setEvoSubId] = useState<string>('');
@@ -87,14 +88,14 @@ export const EudemonPanel: React.FC<Props> = ({
     });
   }, [snap.eudemons]);
 
-  const selectedPet: Eudemon | undefined =
+  const selectedPet: RosterPet | undefined =
     snap.eudemons.find((p) => p.id === selectedPetId) || sortedPets[0];
 
   const mainPet = snap.eudemons.find((p) => p.id === evoMainId) || sortedPets[0];
   const validSubs = useMemo(() => {
     if (!mainPet) return [];
-    return snap.eudemons.filter((p) => canUseAsSubEudemon(mainPet, p));
-  }, [snap.eudemons, mainPet]);
+    return snap.eudemons.filter((p) => p.id !== snap.missionPet && canUseAsSubEudemon(mainPet, p));
+  }, [snap.eudemons, mainPet, snap.missionPet]);
 
   const batchEligibleCount = useMemo(
     () => validSubs.filter((p) => p.stars < 8).length,

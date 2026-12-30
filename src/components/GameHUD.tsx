@@ -1,14 +1,14 @@
+import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
 import { UiSnapshot } from '../game/types';
 import { MobileSkillCluster, MobileUtilityDock, VirtualJoystick } from './MobileControls';
 
-interface Props {
+interface Props extends SkillInput {
   snap: UiSnapshot;
   isMobile: boolean;
   onJoystickMove: (dx: number, dy: number) => void;
   onHoldAttack: (holding: boolean) => void;
-  onCastSkill: (index: number) => void;
   onCastPetSynergy: () => void;
   onDash: () => void;
   onCycleTarget: () => void;
@@ -20,6 +20,12 @@ interface Props {
   onToggleMute: () => void;
   onToggleBgm: () => void;
   onToggleFullscreen: () => void;
+  onExitGame: () => void;
+  onBook: (page: number) => void;
+  onHome: () => void;
+  onPause: () => void;
+  hasReward: boolean;
+  stats: string;
   onDeployPet: (id: string) => void;
   onFusePet: (id: string) => void;
   onRecallPet: (id: string) => void;
@@ -35,6 +41,7 @@ export const GameHUD: React.FC<Props> = ({
   onJoystickMove,
   onHoldAttack,
   onCastSkill,
+  onAim,
   onCastPetSynergy,
   onDash,
   onCycleTarget,
@@ -46,6 +53,7 @@ export const GameHUD: React.FC<Props> = ({
   onToggleMute,
   onToggleBgm,
   onToggleFullscreen,
+  onExitGame, onBook, onHome, onPause, hasReward, stats,
   onDeployPet,
   onFusePet,
   onRecallPet,
@@ -54,6 +62,13 @@ export const GameHUD: React.FC<Props> = ({
   onOpenModal,
   onMinimapClick,
 }) => {
+  const cfg = snap.settings;
+  const quick = <>
+    <button type="button" className="hb-launch" style={{padding:isMobile?'5px 7px':'6px 8px',fontSize:isMobile?11:12,minHeight:28}}
+      onClick={()=>{setMobileMenuOpen(false);onBook(0);}} title="冒险手册 [J]">手册{hasReward && <i className="hb-dot"/>}</button>
+    <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onPause}>暂停</button>
+    <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onHome}>回城</button>
+  </>;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
@@ -69,7 +84,8 @@ export const GameHUD: React.FC<Props> = ({
       : hero.comboCount >= 10
       ? '#38bdf8'
       : '#e2e8f0';
-  const now = performance.now();
+  const gesture = useSkillGesture({onCastSkill, onAim}, hero.facing);
+  const now = snap.clock;
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;
   const dashCd = Math.max(0, (hero.dashCdUntil - now) / 1000);
@@ -77,6 +93,8 @@ export const GameHUD: React.FC<Props> = ({
   const activePets = eudemons.filter((p) => p.state === 'deployed' || p.state === 'fused');
   const readyEggsCount = hatchSlots.filter((s) => Date.now() >= s.startedAt + s.durationMs).length;
 
+  const stage = snap.stages.find(s => s.id === mapId);
+  const progress = stage && (stage.defeated === stage.total ? '已通关' : '剩余 '+(stage.total-stage.defeated)+'/'+stage.total);
   const hpPct = Math.max(0, Math.min(100, (hero.hp / Math.max(1, hero.maxHp)) * 100));
   const mpPct = Math.max(0, Math.min(100, (hero.mp / Math.max(1, hero.maxMp)) * 100));
   const expPct = Math.max(0, Math.min(100, (hero.exp / Math.max(1, hero.maxExp)) * 100));
@@ -133,7 +151,6 @@ export const GameHUD: React.FC<Props> = ({
             onClick={onAdvanceTower}
           >
             ⚡ 下一层 (第{tower.floor + 1}层)
-            {snap.autoBattle && tower.nextFloorCountdown > 0 ? ` ${Math.ceil(tower.nextFloorCountdown)}s` : ''}
           </button>
         ) : (
           <span style={{ fontSize: compact ? 9 : 10.5, color: '#fbbf24', whiteSpace: 'nowrap' }}>
@@ -311,14 +328,14 @@ export const GameHUD: React.FC<Props> = ({
               marginTop: 3,
               fontSize: compact ? 8.5 : 10,
               fontWeight: 800,
-              color: selectedTarget.heroDamageShare >= 50 ? '#4ade80' : '#fb7185',
+              color: selectedTarget.leadingRace ? '#4ade80' : '#fb7185',
             }}
           >
             <span>
-              {selectedTarget.heroDamageShare >= 50 ? '🏆 归属领先：你' : `⚠ 归属争夺：${selectedTarget.topRivalName || '宿敌'}`}
+              {selectedTarget.leadingRace ? '🏆 归属领先：你' : `⚠ 归属争夺：${selectedTarget.topRivalName || '宿敌'}`}
             </span>
             <span>
-              你 {selectedTarget.heroDamageShare}% vs 宿敌 {100 - selectedTarget.heroDamageShare}%
+              你 {selectedTarget.heroDamageShare}% vs 最强对手 {100 - selectedTarget.heroDamageShare}%
             </span>
           </div>
         )}
@@ -530,7 +547,7 @@ export const GameHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* TOP-RIGHT: Decluttered 2-Button Rail + Minimap + Collapsible Feature Drawer */}
+        {/* TOP-RIGHT: Quick Actions + Minimap + Collapsible Feature Drawer */}
         <div
           style={{
             position: 'absolute',
@@ -570,11 +587,22 @@ export const GameHUD: React.FC<Props> = ({
               >
                 {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
               </button>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-crimson"
+                style={{ padding: '6px 8px', fontSize: 11 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onExitGame();
+                }}
+              >
+                退出游戏
+              </button>
             </div>
 
             <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
               <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mapDef.name.split(' ')[0]}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -643,6 +671,8 @@ export const GameHUD: React.FC<Props> = ({
             </div>
           </div>
 
+          <div className="hb-actions">{quick}</div>
+          {stats && <div className="hb-mini" style={{position:'absolute',right:0,top:'100%',whiteSpace:'nowrap'}}>{stats}</div>}
           {mobileMenuOpen && (
             <div
               className="gothic-panel"
@@ -652,6 +682,8 @@ export const GameHUD: React.FC<Props> = ({
                 gridTemplateColumns: 'repeat(2, 1fr)',
                 gap: 6,
                 width: 196,
+                maxHeight: 'calc(100dvh - 168px)',
+                overflowY: 'auto',
                 background: 'rgba(12, 8, 20, 0.96)',
               }}
             >
@@ -765,6 +797,8 @@ export const GameHUD: React.FC<Props> = ({
             position: 'absolute',
             bottom: 'max(4px, env(safe-area-inset-bottom))',
             left: 'max(4px, env(safe-area-inset-left))',
+            opacity: cfg.opacity / 100,
+            transform: `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
             pointerEvents: 'auto',
           }}
         >
@@ -787,7 +821,7 @@ export const GameHUD: React.FC<Props> = ({
           style={{
             position: 'absolute',
             bottom: 'max(8px, env(safe-area-inset-bottom))',
-            left: '44%',
+            left: 'calc((100% + max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)) - 76px) / 2)',
             transform: 'translateX(-50%)',
             pointerEvents: 'auto',
           }}
@@ -808,13 +842,17 @@ export const GameHUD: React.FC<Props> = ({
             position: 'absolute',
             bottom: 'max(4px, env(safe-area-inset-bottom))',
             right: 'max(8px, env(safe-area-inset-right))',
-            pointerEvents: 'auto',
+            opacity: cfg.opacity / 100,
+            transform: `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale/100})`,
+            transformOrigin: 'right bottom',
+            pointerEvents: 'none',
           }}
         >
           <MobileSkillCluster
             snap={snap}
             onHoldAttack={onHoldAttack}
             onCastSkill={onCastSkill}
+            onAim={onAim}
             onCastPetSynergy={onCastPetSynergy}
             onDash={onDash}
           />
@@ -1121,7 +1159,7 @@ export const GameHUD: React.FC<Props> = ({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
             <span style={{ fontSize: 12, fontWeight: 900, color: '#fef08a' }}>{mapDef.name}</span>
             <span style={{ fontSize: 10.5, color: '#b8a88a' }}>
-              ({Math.round(hero.x / 10)}, {Math.round(hero.y / 10)})
+              {progress || '('+ Math.round(hero.x/10)+', '+Math.round(hero.y/10)+')'}
             </span>
           </div>
 
@@ -1202,8 +1240,21 @@ export const GameHUD: React.FC<Props> = ({
           <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('map')} style={{ padding: '7px 6px' }}>
             🗼 魔塔 [M]
           </button>
+          <button
+            type="button"
+            className="gothic-btn"
+            style={{ gridColumn: '1 / -1', padding: '7px 6px' }}
+            onClick={onExitGame}
+            title="保存进度并返回选角页"
+          >
+            退出游戏 [Esc]
+          </button>
         </div>
 
+        <div className="hb-actions" style={{width:210,justifyContent:'space-between'}}>{quick}
+          <button className="gothic-btn" onClick={()=>onBook(7)}>联机</button>
+        </div>
+        {stats && <div className="hb-mini">{stats}</div>}
         {/* Desktop Combo Counter */}
         <div style={{ marginTop: 6 }}>{renderComboMeter(false)}</div>
       </div>
@@ -1299,7 +1350,7 @@ export const GameHUD: React.FC<Props> = ({
               return (
                 <button
                   key={sk.id}
-                  onClick={() => onCastSkill(idx)}
+                  {...gesture(idx)}
                   title={`${sk.name} (${sk.description})`}
                   className={`gothic-btn ${sk.isXp && xpReady ? 'xp-ready-btn gothic-btn-crimson' : ''}`}
                   style={{
@@ -1379,7 +1430,7 @@ export const GameHUD: React.FC<Props> = ({
             <button className="gothic-btn" onClick={() => onUseItem('hp_potion')} style={{ width: 42, height: 50, flexDirection: 'column', padding: 2, position: 'relative' }} title="圣血魔药 (Q)">
               <span style={{ position: 'absolute', top: 1, left: 3, fontSize: 8.5, color: '#fca5a5' }}>Q</span>
               <span style={{ fontSize: 15 }}>🧪</span>
-              <span style={{ fontSize: 9.5, color: '#fca5a5' }}>×{hpPotCount}</span>
+              <span style={{ fontSize: 9.5, color: '#fca5a5' }}>{snap.potionSeconds ? snap.potionSeconds+'s' : '×'+hpPotCount}</span>
             </button>
 
             <button className="gothic-btn" onClick={() => onUseItem('mp_potion')} style={{ width: 42, height: 50, flexDirection: 'column', padding: 2, position: 'relative' }} title="星蓝魔药 (E)">

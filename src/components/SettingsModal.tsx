@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import { sound } from '../game/audio';
-import { MoyuGameEngine } from '../game/gameEngine';
 
 interface Props {
   slotIndex: number;
@@ -14,7 +13,8 @@ interface Props {
   onToggleHaptics: () => void;
   onToggleFullscreen: () => void;
   onExportSave: () => string;
-  onImportSuccess: () => void;
+  onImport: (raw: string) => string | null;
+  onExitGame: () => void;
   onSwitchCharacter: () => void;
   onResetHero: () => void;
   onClose: () => void;
@@ -32,7 +32,8 @@ export const SettingsModal: React.FC<Props> = ({
   onToggleHaptics,
   onToggleFullscreen,
   onExportSave,
-  onImportSuccess,
+  onImport,
+  onExitGame,
   onSwitchCharacter,
   onResetHero,
   onClose,
@@ -65,13 +66,9 @@ export const SettingsModal: React.FC<Props> = ({
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result || '').trim();
-      const err = MoyuGameEngine.validateAndStoreImport(content, slotIndex);
-      if (err) {
-        setFeedback({ ok: false, msg: err });
-      } else {
-        setFeedback({ ok: true, msg: `已从文件【${file.name}】成功恢复存档！正在加载...` });
-        setTimeout(() => onImportSuccess(), 350);
-      }
+      if (!fileInputRef.current) return;
+      const err = onImport(content);
+      if (err) setFeedback({ ok: false, msg: err });
     };
     reader.onerror = () => setFeedback({ ok: false, msg: '读取存档文件失败，请重试' });
     reader.readAsText(file);
@@ -94,13 +91,8 @@ export const SettingsModal: React.FC<Props> = ({
       setFeedback({ ok: false, msg: '请先在下方粘贴导出的存档 JSON 文本' });
       return;
     }
-    const err = MoyuGameEngine.validateAndStoreImport(importText.trim(), slotIndex);
-    if (err) {
-      setFeedback({ ok: false, msg: err });
-    } else {
-      setFeedback({ ok: true, msg: '存档导入成功！正在加载你的亚特勇士...' });
-      setTimeout(() => onImportSuccess(), 350);
-    }
+    const err = onImport(importText.trim());
+    if (err) setFeedback({ ok: false, msg: err });
   };
 
   return (
@@ -135,9 +127,10 @@ export const SettingsModal: React.FC<Props> = ({
           <span style={{ fontSize: 16, fontWeight: 900, color: '#fef08a', letterSpacing: '0.1em' }}>
             ⚙ 圣殿设置 & 存档管理
           </span>
-          <button className="gothic-btn" onClick={onClose}>
-            ✕ 关闭
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="gothic-btn gothic-btn-crimson" onClick={onExitGame}>退出游戏</button>
+            <button type="button" className="gothic-btn" onClick={onClose}>✕ 关闭</button>
+          </div>
         </div>
 
         <div className="gothic-scroll" style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -233,7 +226,7 @@ export const SettingsModal: React.FC<Props> = ({
 
           {/* Save Export / Import */}
           <div className="gothic-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 800, color: '#d4a44e' }}>💾 存档备份与跨端迁移</div>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: '#d4a44e' }}>💾 存档备份与跨端迁移（导入会覆盖当前角色，请先备份）</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button className="gothic-btn gothic-btn-gold" onClick={handleDownloadFile}>
                 ⬇ 下载存档文件 (.json)

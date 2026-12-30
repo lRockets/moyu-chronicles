@@ -33,6 +33,8 @@ export const OfflineRewardModal: React.FC<Props> = ({ reward, onClaim }) => {
         className="gothic-panel gothic-card-active"
         style={{
           width: 'min(460px, 94vw)',
+          maxHeight: '100%',
+          overflowY: 'auto',
           padding: '20px 22px',
           textAlign: 'center',
           display: 'flex',

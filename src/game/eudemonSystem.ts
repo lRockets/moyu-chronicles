@@ -1,5 +1,5 @@
 import { EUDEMON_SPECIES } from './data';
-import { Eudemon, EvolutionResult } from './types';
+import { Eudemon, EvolutionResult, RosterPet } from './types';
 
 let petUidCounter = 1;
 
@@ -123,7 +123,7 @@ export function createEudemonFromSpecies(
   return pet;
 }
 
-export function canUseAsSubEudemon(mainPet: Eudemon, subPet: Eudemon): boolean {
+export function canUseAsSubEudemon(mainPet: RosterPet, subPet: RosterPet): boolean {
   if (mainPet.id === subPet.id) return false;
   if (subPet.state !== 'rest') return false;
   const subSp = EUDEMON_SPECIES[subPet.speciesId];

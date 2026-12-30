@@ -357,7 +357,6 @@ export interface MonsterTemplate {
   radius: number;
   isBoss: boolean;
   bossTier?: BossTier;
-  respawnSeconds: number;
   color: string;
   accentColor: string;
   shape: MonsterShape;
@@ -370,6 +369,10 @@ export interface MonsterTemplate {
 }
 
 export interface MonsterEntity {
+  stageIndex?: number;
+  elite?: '急袭' | '磐石' | '汲血';
+  firstHit?: number;
+  petDamage?: number;
   id: string;
   templateId: string;
   name: string;
@@ -395,7 +398,8 @@ export interface MonsterEntity {
   isTreasureGoblin?: boolean;
   escapeTimer?: number;
   heroDamage?: number;
-  rivalDamage?: number;
+  rivalDamage?: number; // Highest damage by one rival, used for ownership.
+  rivalContributions?: Map<string, number>;
   topRivalName?: string;
   color: string;
   accentColor: string;
@@ -440,19 +444,19 @@ export interface SpeechBubble {
   maxLife: number;
 }
 
-export interface BossRespawnState {
+export interface BossState {
   templateId: string;
   mapId: MapId;
   name: string;
   bossTier: BossTier;
   battlePower: number;
   alive: boolean;
-  respawnAt: number;
   spawnX: number;
   spawnY: number;
 }
 
 export interface GroundLoot {
+  equipment?: EquipmentItem;
   id: string;
   x: number;
   y: number;
@@ -463,7 +467,7 @@ export interface GroundLoot {
   spawnTime: number;
   itemId: string;
   name: string;
-  category: 'gem' | 'egg' | 'potion' | 'material' | 'gold' | 'ms';
+  category: 'gem' | 'egg' | 'potion' | 'material' | 'gold' | 'ms' | 'equipment';
   speciesId?: string;
   count: number;
   quality: ItemQuality;
@@ -632,7 +636,6 @@ export interface TowerStateSnapshot {
   maxFloor: number;
   remainingEnemies: number;
   floorCleared: boolean;
-  nextFloorCountdown: number;
   bossName: string;
   recommendedBp: number;
 }
@@ -643,13 +646,21 @@ export interface ActiveQuestSnapshot {
   completed: boolean;
 }
 
+// Live positions are published separately for the minimap.
+export type RosterPet = Omit<Eudemon, 'x' | 'y' | 'facing' | 'attackCd' | 'hurtFlash' | 'animPhase'>;
+
 export interface UiSnapshot {
+  clock: number;
+  potionSeconds: number;
+  missionPet?: string;
+  settings: import('./quests/journal').Preferences;
   hero: HeroState;
   mapId: MapId;
-  eudemons: Eudemon[];
+  eudemons: RosterPet[];
   hatchSlots: HatchSlot[];
   bag: BagItem[];
-  bossStates: BossRespawnState[];
+  stages: { id: MapId; total: number; defeated: number }[];
+  bossStates: BossState[];
   selectedTarget: {
     id: string;
     name: string;
@@ -663,6 +674,7 @@ export interface UiSnapshot {
     isTreasureGoblin?: boolean;
     escapeTimer?: number;
     heroDamageShare?: number;
+    leadingRace?: boolean;
     topRivalName?: string;
   } | null;
   chatLog: ChatMessage[];

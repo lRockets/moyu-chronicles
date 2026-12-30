@@ -13,6 +13,22 @@ import {
   SpeechBubble,
 } from './types';
 
+// Realistic Painted 2.5D Prop Sprite Table!
+const propSpec: Record<
+  Exclude<MapProp['kind'], 'lava_altar'>,
+  { key: string; baseH: number; shadowRx: number; shadowRy: number; footSink: number }
+> = {
+  fountain: { key: 'prop_fountain', baseH: 180, shadowRx: 66, shadowRy: 32, footSink: 18 },
+  pillar: { key: 'prop_pillar', baseH: 168, shadowRx: 32, shadowRy: 15, footSink: 10 },
+  brazier: { key: 'prop_brazier', baseH: 102, shadowRx: 26, shadowRy: 12, footSink: 8 },
+  statue: { key: 'prop_statue', baseH: 205, shadowRx: 48, shadowRy: 22, footSink: 12 },
+  tree: { key: 'prop_tree', baseH: 210, shadowRx: 72, shadowRy: 30, footSink: 16 },
+  mushroom: { key: 'prop_mushroom', baseH: 82, shadowRx: 30, shadowRy: 14, footSink: 8 },
+  rock: { key: 'prop_rock', baseH: 145, shadowRx: 54, shadowRy: 24, footSink: 12 },
+  ice_spire: { key: 'prop_ice_spire', baseH: 190, shadowRx: 44, shadowRy: 20, footSink: 12 },
+  swamp_ruin: { key: 'prop_swamp_ruin', baseH: 175, shadowRx: 58, shadowRy: 24, footSink: 14 },
+};
+
 const SPRITE_FILES: Record<string, string> = {
   // Hero Multi-Frame Sprites (WebP Alpha — ~80% smaller than PNG!)
   hero_warrior: './assets/sprites/hero_warrior.webp',
@@ -273,6 +289,10 @@ export class MoyuRenderer {
     const shakeY = shakeAmp > 0.15 ? Math.cos(t * 47) * shakeAmp * 0.6 : 0;
     const camX = Number.isFinite(engine.cameraX) ? engine.cameraX : 0;
     const camY = Number.isFinite(engine.cameraY) ? engine.cameraY : 0;
+    // Cull before depth sorting. Padding includes the sprite, nameplate, glow and camera shake.
+    const visible = (point: { x: number; y: number }, pad = 240) =>
+      point.x >= camX - pad && point.x <= camX + viewW + pad &&
+      point.y >= camY - pad && point.y <= camY + viewH + pad;
 
     ctx.save();
     ctx.fillStyle = mapDef.fogColor;
@@ -283,21 +303,43 @@ export class MoyuRenderer {
 
     // 1. Textured Gothic Ground
     this.drawGround(ctx, mapDef, camX, camY, viewW, viewH, t);
+    if (engine.aim) {
+      const sk = HERO_CLASSES[engine.hero.classId].skills[engine.aim.index];
+      const radius = Math.max(sk.range, sk.aoeRadius);
+      ctx.save();
+      ctx.translate(engine.hero.x, engine.hero.y);
+      ctx.rotate(engine.aim.angle);
+      ctx.strokeStyle = '#fce588';
+      ctx.fillStyle = 'rgba(56,189,248,.15)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+      ctx.fill(); ctx.stroke();
+      if (!sk.isXp && !['whirlwind','blood_storm'].includes(sk.visual)) {
+        ctx.beginPath();
+        ctx.moveTo(0,0); ctx.arc(0,0,sk.range,-.49,.49); ctx.closePath();
+        ctx.fillStyle = 'rgba(251,191,36,.25)';
+        ctx.fill(); ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 2. Portals (ground layer)
-    mapDef.portals.forEach((p) => this.drawPortal(ctx, p, t));
+    mapDef.portals.forEach((p) => { if (visible(p)) this.drawPortal(ctx, p, t); });
 
     // 2.5 Boss Telegraphed Danger Zones (红圈 / 扇形 / 直线预警!)
     engine.telegraphs.forEach((tg) => this.drawBossTelegraph(ctx, tg));
 
     // 3. Ground Loot + Vertical Light Beams
-    engine.groundLoot.forEach((loot) => this.drawGroundLoot(ctx, loot, t));
+    const visibleLoot = engine.groundLoot.filter(loot => visible(loot) && (!engine.journal.settings.hideLow || engine.allowsLoot(loot)));
+    visibleLoot.forEach((loot) => this.drawGroundLoot(ctx, loot, t, engine.now()));
 
     // 4. True-Silhouette Action Afterimages (飞天连斩 / 血影轮回!)
     const heroAtkSprite =
       this.sprites.get(`hero_${engine.hero.classId}_atk`) ||
       this.sprites.get(`hero_${engine.hero.classId}`);
     engine.afterimages.forEach((ai) => {
+      if (!visible(ai)) return;
       const alpha = (ai.life / ai.maxLife) * 0.65;
       ctx.save();
       ctx.translate(ai.x, ai.y);
@@ -318,6 +360,7 @@ export class MoyuRenderer {
     const drawList: DrawItem[] = [];
 
     mapDef.props.forEach((prop) => {
+      if (!visible(prop, 260 * Math.max(1, prop.scale))) return;
       drawList.push({
         y: prop.y,
         draw: () => this.drawProp(ctx, prop, t),
@@ -325,6 +368,7 @@ export class MoyuRenderer {
     });
 
     mapDef.npcs.forEach((npc) => {
+      if (!visible(npc)) return;
       drawList.push({
         y: npc.y,
         draw: () => this.drawNpc(ctx, npc, t),
@@ -332,6 +376,7 @@ export class MoyuRenderer {
     });
 
     engine.monsters.forEach((m) => {
+      if (!visible(m, m.isBoss ? 320 : 210)) return;
       const isSelected = engine.selectedTargetId === m.id;
       drawList.push({
         y: m.y,
@@ -340,7 +385,7 @@ export class MoyuRenderer {
     });
 
     engine.rivals
-      .filter((r) => r.respawnAt === 0)
+      .filter((r) => r.respawnAt === 0 && visible(r))
       .forEach((r) => {
         drawList.push({
           y: r.y,
@@ -349,7 +394,7 @@ export class MoyuRenderer {
       });
 
     engine.eudemons
-      .filter((p) => p.state === 'deployed' && !p.isDead)
+      .filter((p) => p.state === 'deployed' && !p.isDead && visible(p))
       .forEach((pet) => {
         drawList.push({
           y: pet.y,
@@ -369,6 +414,7 @@ export class MoyuRenderer {
 
     // 6. Projectiles
     engine.projectiles.forEach((p) => {
+      if (!visible(p, p.radius * 3 + 10)) return;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.radius * 2.2);
@@ -387,6 +433,7 @@ export class MoyuRenderer {
 
     // 8. Particles
     engine.particles.forEach((p) => {
+      if (!visible(p, Math.abs(p.z) + p.size + 10)) return;
       ctx.save();
       if (p.glow) ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.max(0, p.alpha);
@@ -398,11 +445,12 @@ export class MoyuRenderer {
     });
 
     // 9. Loot Nameplates & NPC/Boss Speech Bubbles
-    engine.groundLoot.forEach((loot) => this.drawLootLabel(ctx, loot));
+    visibleLoot.forEach((loot) => this.drawLootLabel(ctx, loot));
     engine.speechBubbles.forEach((sb) => this.drawSpeechBubble(ctx, sb));
 
     // 10. Floating Combat Damage / Crit / System Text
     engine.floatingTexts.forEach((ft) => {
+      if (!visible(ft, ft.text.length * ft.size + 20)) return;
       const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
       const scale = ft.isCrit ? 1 + Math.sin((1 - ft.life / ft.maxLife) * Math.PI) * 0.25 : 1;
       ctx.save();
@@ -422,7 +470,7 @@ export class MoyuRenderer {
     ctx.restore();
 
     // 11. Screen-space Weather Particles (Snow / Spores / Hellfire Embers) + Vignette + XP Glow
-    this.drawAmbientWeather(ctx, mapDef.ambientWeather, w, h, t);
+    if (engine.journal.settings.quality && engine.journal.settings.effects) this.drawAmbientWeather(ctx, mapDef.ambientWeather, w, h, t);
     this.drawScreenAtmosphere(ctx, engine, w, h, t);
   }
 
@@ -627,22 +675,6 @@ export class MoyuRenderer {
       return;
     }
 
-    // Realistic Painted 2.5D Prop Sprite Table!
-    const propSpec: Record<
-      Exclude<MapProp['kind'], 'lava_altar'>,
-      { key: string; baseH: number; shadowRx: number; shadowRy: number; footSink: number }
-    > = {
-      fountain: { key: 'prop_fountain', baseH: 180, shadowRx: 66, shadowRy: 32, footSink: 18 },
-      pillar: { key: 'prop_pillar', baseH: 168, shadowRx: 32, shadowRy: 15, footSink: 10 },
-      brazier: { key: 'prop_brazier', baseH: 102, shadowRx: 26, shadowRy: 12, footSink: 8 },
-      statue: { key: 'prop_statue', baseH: 205, shadowRx: 48, shadowRy: 22, footSink: 12 },
-      tree: { key: 'prop_tree', baseH: 210, shadowRx: 72, shadowRy: 30, footSink: 16 },
-      mushroom: { key: 'prop_mushroom', baseH: 82, shadowRx: 30, shadowRy: 14, footSink: 8 },
-      rock: { key: 'prop_rock', baseH: 145, shadowRx: 54, shadowRy: 24, footSink: 12 },
-      ice_spire: { key: 'prop_ice_spire', baseH: 190, shadowRx: 44, shadowRy: 20, footSink: 12 },
-      swamp_ruin: { key: 'prop_swamp_ruin', baseH: 175, shadowRx: 58, shadowRy: 24, footSink: 14 },
-    };
-
     const spec = propSpec[prop.kind];
     const h = spec.baseH * prop.scale;
 
@@ -749,7 +781,7 @@ export class MoyuRenderer {
   private drawHero(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, t: number) {
     const hero = engine.hero;
     const classDef = HERO_CLASSES[hero.classId];
-    const isXp = performance.now() < hero.xpActiveUntil;
+    const isXp = engine.now() < hero.xpActiveUntil;
     const fusedPets = engine.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
     const maxSoul = Math.max(...Object.values(hero.equipment).map((e) => e.soulLevel));
     const faceLeft = Math.cos(hero.facing) < 0;
@@ -914,7 +946,7 @@ export class MoyuRenderer {
     }
 
     if (activeSprite) {
-      const isInvincible = performance.now() < hero.invincibleUntil;
+      const isInvincible = engine.now() < hero.invincibleUntil;
       this.drawAnchoredSprite(ctx, activeSprite, isAttacking ? 122 : 118, {
         flipX: faceLeft,
         offsetY: -strideBob - mountElevation,
@@ -973,7 +1005,7 @@ export class MoyuRenderer {
     ctx.font = '800 11.5px "Noto Serif SC", serif';
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = 'rgba(0,0,0,0.95)';
-    const bpLabel = `${nobInfo.badge} ${hero.nobilityTitle}  [战力 ${hero.battlePower}]`;
+    const bpLabel = `${engine.title ? "「" + engine.title + "」" : ""}${nobInfo.badge} ${hero.nobilityTitle}  [战力 ${hero.battlePower}]`;
     ctx.strokeText(bpLabel, 0, topY - 16);
     ctx.fillStyle = nobInfo.color;
     ctx.fillText(bpLabel, 0, topY - 16);
@@ -1311,9 +1343,9 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
-  private drawGroundLoot(ctx: CanvasRenderingContext2D, loot: GroundLoot, t: number) {
+  private drawGroundLoot(ctx: CanvasRenderingContext2D, loot: GroundLoot, t: number, clock: number) {
     const qMeta = QUALITY_META[loot.quality];
-    const elapsed = performance.now() - loot.spawnTime;
+    const elapsed = clock - loot.spawnTime;
     const bounceT = Math.min(1, elapsed / 420);
     const arcZ = Math.sin(bounceT * Math.PI) * 58;
 
@@ -1322,7 +1354,7 @@ export class MoyuRenderer {
 
     if (loot.category !== 'gold') {
       const beamH =
-        loot.quality === 'divine' ? 190 : loot.quality === 'elite' ? 150 : loot.quality === 'superior' ? 115 : 80;
+        loot.quality === 'divine' ? 225 : loot.quality === 'elite' ? 180 : loot.quality === 'superior' ? 115 : 80;
       const beamW = loot.quality === 'divine' ? 24 : loot.quality === 'elite' ? 17 : 12;
 
       ctx.save();
@@ -1622,7 +1654,7 @@ export class MoyuRenderer {
       ctx.fillRect(0, 0, w, h);
     }
 
-    const isXpActive = performance.now() < engine.hero.xpActiveUntil;
+    const isXpActive = engine.now() < engine.hero.xpActiveUntil;
     if (isXpActive || engine.hero.xpEnergy >= 100) {
       const pulse = 0.14 + Math.sin(t * 7) * 0.08;
       const edgeGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.72);
