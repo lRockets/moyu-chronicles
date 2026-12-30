@@ -2,14 +2,15 @@
   "name": "魔域 · 亚特兰蒂斯编年史",
   "short_name": "魔域编年史",
   "description": "暗黑哥特西方魔幻 2.5D 即时动作 RPG —— 多宠合体、幻化升星、六大经典关卡与世界 BOSS",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#08060a",
   "theme_color": "#08060a",
   "icons": [
     {
-      "src": "/assets/hero_warrior.jpg",
+      "src": "./assets/hero_warrior.jpg",
       "sizes": "512x512",
       "type": "image/jpeg",
       "purpose": "any maskable"

@@ -30,7 +30,7 @@ export const CharacterCreate: React.FC<Props> = ({
         position: 'relative',
         width: '100vw',
         height: '100dvh',
-        backgroundImage: `url('/assets/title_bg.jpg')`,
+        backgroundImage: `url('./assets/title_bg.jpg')`,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         display: 'flex',
