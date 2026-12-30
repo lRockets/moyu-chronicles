@@ -268,18 +268,21 @@ export class MoyuRenderer {
     const viewW = w / zoom;
     const viewH = h / zoom;
 
-    const shakeX = engine.screenShake > 0 ? (Math.random() - 0.5) * engine.screenShake : 0;
-    const shakeY = engine.screenShake > 0 ? (Math.random() - 0.5) * engine.screenShake : 0;
+    const shakeAmp = Math.min(5.5, engine.screenShake);
+    const shakeX = shakeAmp > 0.15 ? Math.sin(t * 58) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0.15 ? Math.cos(t * 47) * shakeAmp * 0.6 : 0;
+    const camX = Number.isFinite(engine.cameraX) ? engine.cameraX : 0;
+    const camY = Number.isFinite(engine.cameraY) ? engine.cameraY : 0;
 
     ctx.save();
     ctx.fillStyle = mapDef.fogColor;
     ctx.fillRect(0, 0, w, h);
 
     ctx.scale(zoom, zoom);
-    ctx.translate(-Math.round(engine.cameraX + shakeX), -Math.round(engine.cameraY + shakeY));
+    ctx.translate(-Math.round(camX + shakeX), -Math.round(camY + shakeY));
 
     // 1. Textured Gothic Ground
-    this.drawGround(ctx, mapDef, engine.cameraX, engine.cameraY, viewW, viewH, t);
+    this.drawGround(ctx, mapDef, camX, camY, viewW, viewH, t);
 
     // 2. Portals (ground layer)
     mapDef.portals.forEach((p) => this.drawPortal(ctx, p, t));

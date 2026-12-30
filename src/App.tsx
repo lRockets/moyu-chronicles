@@ -218,12 +218,16 @@ export default function App() {
     let lastTime = performance.now();
 
     const frame = (now: number) => {
+      rafId = requestAnimationFrame(frame);
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       const z = zoomRef.current;
-      engine.update(dt, width / z, height / z);
-      renderer.render(ctx, engine, width, height, z);
-      rafId = requestAnimationFrame(frame);
+      try {
+        engine.update(dt, width / z, height / z);
+        renderer.render(ctx, engine, width, height, z);
+      } catch (err) {
+        console.error('[GameLoop Error]', err);
+      }
     };
     rafId = requestAnimationFrame(frame);
 

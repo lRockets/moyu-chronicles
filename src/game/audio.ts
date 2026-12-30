@@ -164,13 +164,14 @@ class SoundManager {
 
   public toggleHaptics(): boolean {
     this.hapticsEnabled = !this.hapticsEnabled;
-    if (this.hapticsEnabled) this.vibrate(18);
+    if (this.hapticsEnabled) this.vibrate(12, 0);
     this.savePrefs();
     return this.hapticsEnabled;
   }
 
-  public vibrate(pattern: number | number[]) {
+  public vibrate(pattern: number | number[], minGapMs = 420) {
     if (!this.hapticsEnabled || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (minGapMs > 0 && !this.canPlay('haptic_global', minGapMs)) return;
     try {
       navigator.vibrate(pattern);
     } catch {

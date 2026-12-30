@@ -146,6 +146,8 @@ export class MoyuGameEngine {
   private resonanceCritPct = 0;
   private nobilityDropBonus = 0;
   private killsSinceGoblin = 0;
+  private mapEpoch = 0;
+  private snapCameraNextFrame = true;
 
   public onUiUpdate?: (snapshot: UiSnapshot) => void;
   public onNpcInteract?: (npc: MapNpc) => void;
@@ -607,11 +609,24 @@ export class MoyuGameEngine {
 
   public enterMap(mapId: MapId, spawnX?: number, spawnY?: number, silent = false) {
     const mapDef = MAPS[mapId];
+    this.mapEpoch += 1;
+    this.snapCameraNextFrame = true;
     this.mapId = mapId;
-    this.hero.x = spawnX ?? mapDef.spawnX;
-    this.hero.y = spawnY ?? mapDef.spawnY;
+    const rawX = spawnX ?? mapDef.spawnX;
+    const rawY = spawnY ?? mapDef.spawnY;
+    this.hero.x = Math.max(60, Math.min(mapDef.width - 60, Number.isFinite(rawX) ? rawX : mapDef.spawnX));
+    this.hero.y = Math.max(60, Math.min(mapDef.height - 60, Number.isFinite(rawY) ? rawY : mapDef.spawnY));
+    this.resolvePropCollisions(this.hero, 18);
     this.hero.targetX = null;
     this.hero.targetY = null;
+    this.hero.hurtFlash = 0;
+    this.hero.attackAnimTimer = 0;
+    this.hero.comboCount = 0;
+    this.hero.comboTimer = 0;
+    this.holdingAttack = false;
+    this.hitstopTimer = 0;
+    this.screenShake = 0;
+    this.screenFlashAlpha = 0;
     this.selectedTargetId = null;
     this.monsters = [];
     this.telegraphs = [];
@@ -791,10 +806,12 @@ export class MoyuGameEngine {
 
   private updateRivals(dt: number, now: number) {
     if (this.rivals.length === 0) return;
+    const epoch = this.mapEpoch;
     const mapDef = MAPS[this.mapId];
     const safe = mapDef.isSafeZone;
 
-    for (const r of this.rivals) {
+    for (const r of [...this.rivals]) {
+      if (this.mapEpoch !== epoch) return;
       if (r.respawnAt > 0) {
         if (now >= r.respawnAt) {
           r.respawnAt = 0;
@@ -871,6 +888,7 @@ export class MoyuGameEngine {
               kind: r.classId === 'vampire' ? 'claw' : 'arc',
             });
             this.applyDamageToHero(Math.round(r.atk * 0.85), r.battlePower);
+            if (this.mapEpoch !== epoch) return;
           }
         }
         continue;
@@ -966,7 +984,7 @@ export class MoyuGameEngine {
           this.addItemToBag('soul_stone', 1);
           this.grantNobilityScore(35, false);
           sound.playGemDrop(true);
-          sound.vibrate([22, 18, 42]);
+          sound.vibrate([12, 20, 16]);
           this.spawnBurstParticles(r.x, r.y, '#f43f5e', 36, 220);
           this.bossBanner = {
             text: `🏆 切磋完胜！击败宿敌【${r.name}】夺得 ${msBounty} 魔石 + 灵魂晶石×1 + 35爵位值！`,
@@ -1032,7 +1050,7 @@ export class MoyuGameEngine {
     this.monsters.push(goblin);
     this.selectedTargetId = goblin.id;
     sound.playGoblinSpawn();
-    sound.vibrate([20, 20, 40]);
+    sound.vibrate([12, 20, 16]);
     this.slashes.push({
       x: gx,
       y: gy,
@@ -1087,9 +1105,9 @@ export class MoyuGameEngine {
     const cy = target ? target.y : this.hero.y;
 
     sound.playPetSynergy();
-    sound.vibrate([25, 18, 42]);
-    this.screenShake = 14;
-    this.hitstopTimer = 0.038;
+    sound.vibrate([12, 22, 16]);
+    this.screenShake = 6.5;
+    this.hitstopTimer = 0.024;
     this.screenFlashColor = syn.color;
     this.screenFlashAlpha = 0.28;
 
@@ -1280,7 +1298,7 @@ export class MoyuGameEngine {
     }
 
     sound.playEvolutionSuccess();
-    sound.vibrate([25, 20, 45]);
+    sound.vibrate([12, 22, 18]);
     this.slashes.push({
       x: this.hero.x,
       y: this.hero.y,
@@ -1317,7 +1335,7 @@ export class MoyuGameEngine {
     const newTier = getNobilityTierByScore(this.hero.nobilityScore);
     if (newTier.rank > prevRank) {
       sound.playEvolutionSuccess();
-      sound.vibrate([25, 20, 40]);
+      sound.vibrate([12, 20, 16]);
       this.slashes.push({
         x: this.hero.x,
         y: this.hero.y,
@@ -1882,8 +1900,8 @@ export class MoyuGameEngine {
       this.hero.attackAnimTimer = 0.55;
       this.recalcHeroStats();
       sound.playXpAwaken();
-      sound.vibrate([22, 18, 35]);
-      this.screenShake = 16;
+      sound.vibrate([12, 24, 18]);
+      this.screenShake = 7.5;
       this.screenFlashColor = skill.color;
       this.screenFlashAlpha = 0.42;
       this.addFloatingText(this.hero.x, this.hero.y - 90, `★ ${skill.name} ★`, skill.color, 24, true);
@@ -1951,8 +1969,7 @@ export class MoyuGameEngine {
 
     if (skill.visual === 'thunder') {
       sound.playThunder();
-      this.screenShake = 9 + mastery * 1.5;
-      this.hitstopTimer = 0.032;
+      this.screenShake = Math.min(5.5, 3.2 + mastery * 0.45);
       const mult = skill.damageMult * (1 + mastery * 0.18);
       if (mastery > 0) {
         this.addFloatingText(tx, ty - 95, `✦${classDef.masteryTitle} Lv.${mastery}✦`, '#c084fc', 18, true);
@@ -1992,7 +2009,7 @@ export class MoyuGameEngine {
 
     if (skill.visual === 'firestorm') {
       sound.playThunder();
-      this.screenShake = 6;
+      this.screenShake = 3.2;
       this.slashes.push({
         x: tx,
         y: ty,
@@ -2011,7 +2028,7 @@ export class MoyuGameEngine {
 
     if (skill.visual === 'whirlwind' || skill.visual === 'blood_storm') {
       sound.playSlash(true);
-      this.screenShake = 5;
+      this.screenShake = 2.6;
       this.slashes.push({
         x: this.hero.x,
         y: this.hero.y,
@@ -2056,7 +2073,7 @@ export class MoyuGameEngine {
       (m) => Math.hypot(m.x - this.hero.x, m.y - this.hero.y) <= skill.aoeRadius
     );
 
-    this.hitstopTimer = 0.045;
+    this.hitstopTimer = 0.025;
     this.slashes.push({
       x: this.hero.x,
       y: this.hero.y,
@@ -2127,8 +2144,8 @@ export class MoyuGameEngine {
 
       const isFinal = step.hitIdx === step.skill.hits - 1;
       sound.playSlash(isFinal);
-      this.screenShake = Math.max(this.screenShake, isFinal ? 9 : 3.5);
-      if (isFinal) this.hitstopTimer = 0.036;
+      this.screenShake = Math.max(this.screenShake, isFinal ? 4.2 : 1.6);
+      if (isFinal) this.hitstopTimer = 0.018;
 
       this.slashes.push({
         x: target.x,
@@ -2254,10 +2271,8 @@ export class MoyuGameEngine {
       monster.kbX = Math.cos(ang) * kbForce;
       monster.kbY = Math.sin(ang) * kbForce;
     }
-    if (isCrit && !fromPet && this.hitstopTimer <= 0) {
-      this.hitstopTimer = 0.026;
+    if (isCrit && !fromPet) {
       sound.playCritSparkle();
-      sound.vibrate(14);
     }
 
     // Hero Combo Counter + Boss Ownership Tracking + Goblin Gold Spill + Affix Lifesteal!
@@ -2327,8 +2342,8 @@ export class MoyuGameEngine {
     boss.specialCd = Math.min(boss.specialCd, 1.1);
 
     sound.playBossSpawn();
-    sound.vibrate([28, 24, 48]);
-    this.screenShake = Math.max(this.screenShake, 14);
+    sound.vibrate([14, 24, 18]);
+    this.screenShake = Math.max(this.screenShake, 6.5);
     this.screenFlashColor = '#dc2626';
     this.screenFlashAlpha = Math.max(this.screenFlashAlpha, 0.28);
 
@@ -2356,7 +2371,6 @@ export class MoyuGameEngine {
   private castBossTelegraph(boss: MonsterEntity) {
     const ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
     sound.playBossWarning();
-    sound.vibrate([18, 28, 18]);
 
     const rageMult = boss.enraged ? 1.18 : 1.0;
     const durMult = boss.enraged ? 0.88 : 1.0;
@@ -2524,15 +2538,18 @@ export class MoyuGameEngine {
   }
 
   private updateTelegraphs(dt: number) {
+    const epoch = this.mapEpoch;
     for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      if (this.mapEpoch !== epoch) return;
       const tg = this.telegraphs[i];
+      if (!tg) continue;
       tg.elapsed += dt;
       if (tg.elapsed >= tg.duration) {
         this.telegraphs.splice(i, 1);
 
         // Detonate dramatic VFX!
         sound.playThunder();
-        this.screenShake = Math.max(this.screenShake, 11);
+        this.screenShake = Math.max(this.screenShake, 5.5);
         this.slashes.push({
           x: tg.kind === 'line' ? tg.x + Math.cos(tg.angle) * (tg.radius * 0.5) : tg.x,
           y: tg.kind === 'line' ? tg.y + Math.sin(tg.angle) * (tg.radius * 0.5) : tg.y,
@@ -2551,6 +2568,7 @@ export class MoyuGameEngine {
             this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 无敌闪避!', '#38bdf8', 17, true);
           } else {
             this.applyDamageToHero(tg.damage, tg.attackerBp, { isBoss: true, heavy: true });
+            if (this.mapEpoch !== epoch) return;
           }
         }
       }
@@ -2596,12 +2614,12 @@ export class MoyuGameEngine {
     );
 
     if (monster.isTreasureGoblin) {
-      this.hitstopTimer = 0.055;
-      this.screenShake = 15;
+      this.hitstopTimer = 0.024;
+      this.screenShake = 6.5;
       this.screenFlashColor = '#fde047';
-      this.screenFlashAlpha = 0.34;
+      this.screenFlashAlpha = 0.3;
       sound.playGemDrop(true);
-      sound.vibrate([25, 20, 45]);
+      sound.vibrate([12, 22, 18]);
       this.grantNobilityScore(55, false);
 
       const msJackpot = 180 + Math.floor(Math.random() * 140) + this.hero.level * 3;
@@ -2644,10 +2662,10 @@ export class MoyuGameEngine {
 
     if (this.mapId === 'tower') {
       if (monster.isBoss) {
-        this.hitstopTimer = 0.06;
-        this.screenShake = 16;
+        this.hitstopTimer = 0.026;
+        this.screenShake = 7;
         sound.playGemDrop(true);
-        sound.vibrate([25, 20, 45]);
+        sound.vibrate([12, 22, 18]);
       }
       this.spawnMonsterLoot(monster, tpl);
       if (this.monsters.length === 0 && !this.towerFloorCleared) {
@@ -2679,12 +2697,12 @@ export class MoyuGameEngine {
         );
       }
       this.grantNobilityScore(45, false);
-      this.hitstopTimer = 0.065;
-      this.screenShake = 18;
+      this.hitstopTimer = 0.03;
+      this.screenShake = 7.5;
       this.screenFlashColor = '#fbbf24';
-      this.screenFlashAlpha = 0.35;
+      this.screenFlashAlpha = 0.32;
       sound.playGemDrop(true);
-      sound.vibrate([25, 20, 45]);
+      sound.vibrate([14, 24, 20]);
 
       const bs = this.bossStates.get(monster.templateId);
       if (bs) {
@@ -2962,21 +2980,24 @@ export class MoyuGameEngine {
     }
 
     if (absorbedAny && remaining === 0 && !shatteredAny) {
-      this.screenShake = Math.max(this.screenShake, opts.isBoss ? 4.5 : 2.2);
       this.spawnBurstParticles(this.hero.x, this.hero.y - 16, '#38bdf8', 7, 110);
     }
 
     if (remaining > 0) {
       this.hero.hp = Math.max(0, this.hero.hp - remaining);
-      const isHeavyHit = !!(opts.heavy || opts.isBoss || remaining >= this.hero.maxHp * 0.16);
+      const isHeavyHit = !!(opts.heavy || opts.isBoss || remaining >= this.hero.maxHp * 0.2);
       this.addFloatingText(this.hero.x, this.hero.y - 54, `-${remaining}`, '#f87171', isHeavyHit ? 17 : 15, isHeavyHit);
-      this.screenShake = Math.max(this.screenShake, isHeavyHit ? 8.5 : 3.8);
+      if (isHeavyHit) {
+        this.screenShake = Math.max(this.screenShake, 4.8);
+      }
       this.screenFlashColor = '#dc2626';
-      this.screenFlashAlpha = Math.max(this.screenFlashAlpha, isHeavyHit ? 0.24 : 0.13);
-      this.spawnBurstParticles(this.hero.x, this.hero.y - 14, '#ef4444', isHeavyHit ? 11 : 6, 130);
+      this.screenFlashAlpha = Math.max(this.screenFlashAlpha, isHeavyHit ? 0.22 : 0.11);
+      this.spawnBurstParticles(this.hero.x, this.hero.y - 14, '#ef4444', isHeavyHit ? 10 : 5, 120);
       if (this.hero.hp > 0) {
         sound.playSoftImpact(isHeavyHit);
-        sound.vibrate(isHeavyHit ? [35, 25, 45] : 20);
+        if (isHeavyHit) {
+          sound.vibrate(16, 600);
+        }
       }
     }
 
@@ -2984,12 +3005,23 @@ export class MoyuGameEngine {
       this.pushChat('system', '你已力竭倒下，圣泉之力将你传送回卡诺萨城复活！去提升幻兽星级与装备魔魂再战吧！');
       this.hero.hp = this.hero.maxHp;
       this.hero.mp = this.hero.maxMp;
+      this.hero.invincibleUntil = performance.now() + 2200;
       this.eudemons.forEach((p) => {
         p.isDead = false;
         p.hp = p.maxHp;
       });
       this.autoBattle = false;
-      this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 60);
+      this.keysDown.clear();
+      this.joystickX = 0;
+      this.joystickY = 0;
+      this.holdingAttack = false;
+      this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 95);
+      this.bossBanner = {
+        text: '✨ 圣泉复苏！已安全护送回卡诺萨城并恢复满血满魔',
+        color: '#38bdf8',
+        until: performance.now() + 3600,
+      };
+      this.emitUiSnapshot(true);
     }
   }
 
@@ -3288,7 +3320,7 @@ export class MoyuGameEngine {
 
     this.recalcHeroStats();
     sound.playEvolutionSuccess();
-    sound.vibrate([25, 20, 45]);
+    sound.vibrate([12, 22, 18]);
 
     this.slashes.push({
       x: this.hero.x,
@@ -3478,7 +3510,7 @@ export class MoyuGameEngine {
       this.recalcHeroStats();
       if (affix.tier === 'mythic' || affix.tier === 'epic') {
         sound.playEvolutionSuccess();
-        sound.vibrate([18, 18, 32]);
+        sound.vibrate(12);
       } else {
         sound.playFuse();
       }
@@ -3617,12 +3649,18 @@ export class MoyuGameEngine {
     const mapDef = MAPS[this.mapId];
     const desiredCamX = Math.max(0, Math.min(mapDef.width - viewportW, this.hero.x - viewportW / 2));
     const desiredCamY = Math.max(0, Math.min(mapDef.height - viewportH, this.hero.y - viewportH / 2));
-    this.cameraX += (desiredCamX - this.cameraX) * Math.min(1, clampedDt * 8);
-    this.cameraY += (desiredCamY - this.cameraY) * Math.min(1, clampedDt * 8);
+    if (this.snapCameraNextFrame || !Number.isFinite(this.cameraX) || !Number.isFinite(this.cameraY)) {
+      this.cameraX = desiredCamX;
+      this.cameraY = desiredCamY;
+      this.snapCameraNextFrame = false;
+    } else {
+      this.cameraX += (desiredCamX - this.cameraX) * Math.min(1, clampedDt * 8);
+      this.cameraY += (desiredCamY - this.cameraY) * Math.min(1, clampedDt * 8);
+    }
     if (mapDef.width < viewportW) this.cameraX = -(viewportW - mapDef.width) / 2;
     if (mapDef.height < viewportH) this.cameraY = -(viewportH - mapDef.height) / 2;
 
-    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - clampedDt * 35);
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - clampedDt * 28);
     if (this.screenFlashAlpha > 0) this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - clampedDt * 1.1);
 
     if (now - this.lastUiPush > 85) {
@@ -4003,11 +4041,14 @@ export class MoyuGameEngine {
   }
 
   private updateMonsters(dt: number, _now: number) {
+    const epoch = this.mapEpoch;
     const mapDef = MAPS[this.mapId];
     if (mapDef.isSafeZone) return;
 
     for (let idx = this.monsters.length - 1; idx >= 0; idx--) {
+      if (this.mapEpoch !== epoch) return;
       const m = this.monsters[idx];
+      if (!m) continue;
       m.animPhase += dt * (m.isBoss ? 4.5 : m.isTreasureGoblin ? 11 : 6.5);
       if (m.hurtFlash > 0) m.hurtFlash = Math.max(0, m.hurtFlash - dt);
       if (m.attackCd > 0) m.attackCd = Math.max(0, m.attackCd - dt);
@@ -4102,6 +4143,7 @@ export class MoyuGameEngine {
           if (m.attackCd <= 0) {
             m.attackCd = m.isBoss ? 1.15 : 1.35;
             this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss });
+            if (this.mapEpoch !== epoch) return;
             if (m.isBoss) {
               this.slashes.push({
                 x: this.hero.x,
