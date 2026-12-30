@@ -1,0 +1,540 @@
+export type HeroClassId = 'warrior' | 'mage' | 'vampire';
+
+export type MapId = 'cronus' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss';
+
+export type EquipSlot =
+  | 'weapon'
+  | 'armor'
+  | 'helmet'
+  | 'necklace'
+  | 'bracelet'
+  | 'boots';
+
+export type ItemQuality = 'normal' | 'good' | 'superior' | 'elite' | 'divine';
+
+export type BossTier = 'good' | 'superior' | 'elite' | 'mythic';
+
+export type EudemonRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type EudemonRole = 'patk' | 'matk' | 'def' | 'hybrid';
+
+export type EudemonState = 'rest' | 'deployed' | 'fused';
+
+export interface SkillDef {
+  id: string;
+  key: string;
+  name: string;
+  shortName: string;
+  description: string;
+  mpCost: number;
+  cooldown: number; // seconds
+  range: number;
+  damageMult: number;
+  hits: number;
+  aoeRadius: number;
+  isXp: boolean;
+  color: string;
+  secondaryColor: string;
+  visual:
+    | 'slash'
+    | 'whirlwind'
+    | 'flying_slash'
+    | 'xp_warrior'
+    | 'fireball'
+    | 'thunder'
+    | 'firestorm'
+    | 'xp_mage'
+    | 'blood_dash'
+    | 'blood_storm'
+    | 'blood_cycle'
+    | 'xp_vampire';
+}
+
+export interface HeroClassDef {
+  id: HeroClassId;
+  name: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  portrait: string;
+  accentColor: string;
+  wingColor: string;
+  baseHp: number;
+  baseMp: number;
+  basePatk: number;
+  baseMatk: number;
+  basePdef: number;
+  baseMdef: number;
+  attackRange: number;
+  moveSpeed: number;
+  starterEudemonId: string;
+  masteryTitle: string;
+  skills: SkillDef[];
+}
+
+export interface EudemonSpecies {
+  id: string;
+  name: string;
+  title: string;
+  role: EudemonRole;
+  rarity: EudemonRarity;
+  portrait: string;
+  primaryColor: string;
+  auraColor: string;
+  shape: 'knight' | 'fairy' | 'guardian' | 'dragon' | 'beast' | 'shadow_dragon' | 'spirit_o';
+  isUniversalSub?: boolean;
+  isMountable?: boolean;
+  hatchSeconds: number;
+  msPrice: number;
+  baseHp: number;
+  basePatk: number;
+  baseMatk: number;
+  basePdef: number;
+  baseMdef: number;
+  baseGrowth: number;
+  skillName: string;
+  skillRange: number;
+  description: string;
+}
+
+export interface Eudemon {
+  id: string;
+  speciesId: string;
+  name: string;
+  level: number;
+  exp: number;
+  maxExp: number;
+  hp: number;
+  maxHp: number;
+  state: EudemonState;
+  isDead: boolean;
+  rebirthCount: number;
+  luck: number;
+  isThunder: boolean;
+  isSupreme: boolean;
+  mainGrowth: number;
+  initialScore: number;
+  subScore: number;
+  starScore: number;
+  stars: number;
+  patk: number;
+  matk: number;
+  pdef: number;
+  mdef: number;
+  evolutionStage: 1 | 2 | 3;
+  x: number;
+  y: number;
+  facing: number;
+  attackCd: number;
+  hurtFlash: number;
+  animPhase: number;
+}
+
+export interface HatchSlot {
+  slotIndex: number;
+  speciesId: string;
+  startedAt: number;
+  durationMs: number;
+}
+
+export interface EquipmentItem {
+  slot: EquipSlot;
+  name: string;
+  level: number;
+  quality: ItemQuality;
+  soulLevel: number;
+  gemPower: number; // +5 BP per socketed Battle Power Gem
+  sockets: number; // 0 ~ 3 gems socketed
+  baseAtk: number;
+  baseDef: number;
+  baseHp: number;
+}
+
+export interface BagItem {
+  itemId: string;
+  category: 'gem' | 'egg' | 'potion' | 'material';
+  name: string;
+  speciesId?: string;
+  count: number;
+  quality: ItemQuality;
+  description: string;
+  icon: string;
+}
+
+export interface QuestDef {
+  id: string;
+  title: string;
+  description: string;
+  actionHint: 'hatchery' | 'evolution' | 'forge' | 'map' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss';
+  rewardMs: number;
+  rewardItems?: Array<{ itemId: string; count: number }>;
+}
+
+export interface HeroState {
+  name: string;
+  classId: HeroClassId;
+  level: number;
+  exp: number;
+  maxExp: number;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  xpEnergy: number;
+  xpActiveUntil: number;
+  gold: number;
+  magicStones: number;
+  maxDeployCount: number;
+  kills: number;
+  bossKills: number;
+  slainBossIds: string[];
+  hatchedCount: number;
+  evolvedCount: number;
+  claimedQuestIds: string[];
+  mountedPetId: string | null;
+  skillMastery: number; // 0 ~ 5 from 绝版奥义技能书
+  x: number;
+  y: number;
+  targetX: number | null;
+  targetY: number | null;
+  facing: number;
+  isMoving: boolean;
+  animPhase: number;
+  attackCd: number;
+  attackAnimTimer: number;
+  dashCdUntil: number;
+  invincibleUntil: number;
+  skillCds: Record<string, number>;
+  hurtFlash: number;
+  equipment: Record<EquipSlot, EquipmentItem>;
+  totalPatk: number;
+  totalMatk: number;
+  totalPdef: number;
+  totalMdef: number;
+  battlePower: number;
+  nobilityTitle: string;
+  comboTimer: number;
+  comboTargetId: string | null;
+}
+
+export type MonsterShape =
+  | 'goblin'
+  | 'wraith'
+  | 'swamp_witch'
+  | 'wolf'
+  | 'demon_knight'
+  | 'ice_guard'
+  | 'fallen_angel'
+  | 'boss_pumpkin'
+  | 'boss_lich'
+  | 'boss_spider'
+  | 'boss_barlog'
+  | 'boss_ice_dragon'
+  | 'boss_demon_emperor';
+
+export interface MonsterTemplate {
+  id: string;
+  name: string;
+  mapId: MapId;
+  level: number;
+  battlePower: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  speed: number;
+  attackRange: number;
+  aggroRange: number;
+  expReward: number;
+  goldReward: number;
+  radius: number;
+  isBoss: boolean;
+  bossTier?: BossTier;
+  respawnSeconds: number;
+  color: string;
+  accentColor: string;
+  shape: MonsterShape;
+  lootTable: Array<{
+    itemId: string;
+    chance: number;
+    minCount?: number;
+    maxCount?: number;
+  }>;
+}
+
+export interface MonsterEntity {
+  id: string;
+  templateId: string;
+  name: string;
+  level: number;
+  battlePower: number;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  speed: number;
+  attackRange: number;
+  aggroRange: number;
+  expReward: number;
+  goldReward: number;
+  radius: number;
+  isBoss: boolean;
+  bossTier?: BossTier;
+  color: string;
+  accentColor: string;
+  shape: MonsterShape;
+  facing: number;
+  attackCd: number;
+  specialCd: number;
+  hurtFlash: number;
+  kbX: number;
+  kbY: number;
+  animPhase: number;
+  aiState: 'idle' | 'wander' | 'chase' | 'attack';
+  wanderTargetX: number;
+  wanderTargetY: number;
+  wanderTimer: number;
+}
+
+export interface BossTelegraph {
+  id: number;
+  kind: 'circle' | 'cone' | 'line';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  width?: number;
+  coneHalfAngle?: number;
+  elapsed: number;
+  duration: number;
+  damage: number;
+  attackerBp: number;
+  color: string;
+  label: string;
+}
+
+export interface SpeechBubble {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface BossRespawnState {
+  templateId: string;
+  mapId: MapId;
+  name: string;
+  bossTier: BossTier;
+  battlePower: number;
+  alive: boolean;
+  respawnAt: number;
+  spawnX: number;
+  spawnY: number;
+}
+
+export interface GroundLoot {
+  id: string;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  spawnTime: number;
+  itemId: string;
+  name: string;
+  category: 'gem' | 'egg' | 'potion' | 'material' | 'gold' | 'ms';
+  speciesId?: string;
+  count: number;
+  quality: ItemQuality;
+}
+
+export interface MapPortal {
+  id: string;
+  x: number;
+  y: number;
+  targetMap: MapId;
+  targetX: number;
+  targetY: number;
+  label: string;
+  color: string;
+}
+
+export interface MapNpc {
+  id: string;
+  name: string;
+  title: string;
+  x: number;
+  y: number;
+  action: 'hatchery' | 'evolution' | 'forge' | 'teleport' | 'heal';
+  color: string;
+}
+
+export interface MapProp {
+  x: number;
+  y: number;
+  kind:
+    | 'pillar'
+    | 'brazier'
+    | 'statue'
+    | 'tree'
+    | 'mushroom'
+    | 'rock'
+    | 'lava_altar'
+    | 'fountain'
+    | 'ice_spire'
+    | 'swamp_ruin';
+  scale: number;
+}
+
+export interface MapDef {
+  id: MapId;
+  stageNum: number;
+  name: string;
+  subtitle: string;
+  recommendedBp: number;
+  isSafeZone: boolean;
+  ambientWeather: 'none' | 'spores' | 'snow' | 'embers';
+  width: number;
+  height: number;
+  tileAsset: string;
+  ambientTint: string;
+  fogColor: string;
+  spawnX: number;
+  spawnY: number;
+  portals: MapPortal[];
+  npcs: MapNpc[];
+  props: MapProp[];
+}
+
+export interface FloatingText {
+  id: number;
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  size: number;
+  isCrit?: boolean;
+  life: number;
+  maxLife: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  glow?: boolean;
+}
+
+export interface SlashEffect {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  secondaryColor: string;
+  life: number;
+  maxLife: number;
+  kind: 'arc' | 'ring' | 'lightning' | 'pillar' | 'meteor' | 'claw' | 'beam' | 'shatter';
+  tx?: number;
+  ty?: number;
+}
+
+export interface Afterimage {
+  x: number;
+  y: number;
+  facing: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface Projectile {
+  id: number;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  targetMonsterId?: string;
+  speed: number;
+  damage: number;
+  isCrit: boolean;
+  color: string;
+  radius: number;
+  fromPet?: boolean;
+  aoeRadius?: number;
+  life: number;
+}
+
+export interface ChatMessage {
+  id: number;
+  time: string;
+  channel: 'system' | 'loot' | 'boss' | 'eudemon' | 'combat';
+  text: string;
+}
+
+export interface HatchReveal {
+  eudemon: Eudemon;
+  isNewRecord?: boolean;
+}
+
+export interface EvolutionResult {
+  success: boolean;
+  mainBeforeStars: number;
+  mainAfterStars: number;
+  scoreGain: number;
+  evolvedStageUp: boolean;
+  becameThunder: boolean;
+  message: string;
+}
+
+export interface ActiveQuestSnapshot {
+  def: QuestDef;
+  progressText: string;
+  completed: boolean;
+}
+
+export interface UiSnapshot {
+  hero: HeroState;
+  mapId: MapId;
+  eudemons: Eudemon[];
+  hatchSlots: HatchSlot[];
+  bag: BagItem[];
+  bossStates: BossRespawnState[];
+  selectedTarget: {
+    id: string;
+    name: string;
+    level: number;
+    battlePower: number;
+    hp: number;
+    maxHp: number;
+    isBoss: boolean;
+    bossTier?: BossTier;
+  } | null;
+  chatLog: ChatMessage[];
+  autoBattle: boolean;
+  soundMuted: boolean;
+  bgmMuted: boolean;
+  canMount: boolean;
+  mountedPetName: string | null;
+  activeQuest: ActiveQuestSnapshot | null;
+  bossBanner: { text: string; color: string; until: number } | null;
+  minimapMonsters: Array<{ x: number; y: number; isBoss: boolean }>;
+  minimapPets: Array<{ x: number; y: number }>;
+  minimapLootCount: number;
+}

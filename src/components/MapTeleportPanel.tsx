@@ -1,0 +1,220 @@
+import React from 'react';
+import { MAPS } from '../game/data';
+import { MapId, UiSnapshot } from '../game/types';
+
+interface Props {
+  snap: UiSnapshot;
+  onClose: () => void;
+  onTeleport: (mapId: MapId, x?: number, y?: number) => void;
+}
+
+const MAP_LIST: MapId[] = ['cronus', 'treeheart', 'swamp', 'gobi', 'icefield', 'abyss'];
+
+const BOSS_DROP_SUMMARY: Record<string, string> = {
+  boss_pumpkin: '魔魂晶石×2~3、灵魂晶石、凯隆/莎菲/双防幻兽蛋、75魔石',
+  boss_lich: '灵魂晶石×2~3、XO副宠蛋、魅影冥龙/奇迹龙蛋、三宠卷轴、140魔石',
+  boss_spider: '灵魂晶石×2~4、幸运草×2~3、三宠契约卷轴(高爆)、奇迹龙蛋、185魔石',
+  boss_barlog: '灵魂晶石×3~5、极品XO蛋×2~3、奇迹之龙蛋、烈焰年兽蛋、280魔石',
+  boss_ice_dragon: '灵魂晶石×4~6、魔魂晶石×5~7、极品XO蛋×2~4、烈焰年兽蛋(高爆)、420魔石',
+  boss_demon_emperor: '灵魂晶石×6~9、极品XO蛋×3~5、必爆奇迹龙蛋 + 烈焰年兽蛋×1~2、800魔石',
+};
+
+export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport }) => {
+  const now = performance.now();
+  const slain = new Set(snap.hero.slainBossIds || []);
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(4,2,8,0.74)',
+        zIndex: 40,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+      onClick={onClose}
+    >
+      <div
+        className="gothic-panel"
+        style={{
+          width: 'min(980px, 96vw)',
+          maxHeight: '93dvh',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="gothic-header"
+          style={{ padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 18, fontWeight: 900, color: '#fef08a', letterSpacing: '0.1em' }}>
+              🗺 亚特大陆 · 六大关卡征程 & 野外 BOSS 追踪
+            </span>
+            <span style={{ fontSize: 12, color: '#d4a44e' }}>
+              已首杀世界 BOSS：{slain.size} / {snap.bossStates.length}
+            </span>
+          </div>
+          <button className="gothic-btn" onClick={onClose}>
+            ✕ 关闭 [Esc]
+          </button>
+        </div>
+
+        <div className="gothic-scroll" style={{ padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 6-Region Stage Roadmap Grid */}
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: '#d4a44e', marginBottom: 8 }}>
+              ✦ 经典六大区域星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+              {MAP_LIST.map((mid) => {
+                const m = MAPS[mid];
+                const isHere = snap.mapId === mid;
+                const mapBosses = snap.bossStates.filter((b) => b.mapId === mid);
+                const cleared = mapBosses.length > 0 && mapBosses.every((b) => slain.has(b.templateId));
+                const bpReady = snap.hero.battlePower >= m.recommendedBp;
+
+                return (
+                  <div
+                    key={mid}
+                    className={`gothic-card ${isHere ? 'gothic-card-active' : ''}`}
+                    style={{
+                      padding: 11,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                      backgroundImage: `linear-gradient(180deg, rgba(14,10,20,0.78), rgba(10,7,14,0.95)), url('${m.tileAsset}')`,
+                      backgroundSize: 'cover',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                      <span style={{ fontSize: 14.5, fontWeight: 900, color: '#fef08a' }}>
+                        {m.stageNum > 0 ? `[第${m.stageNum}关] ` : ''}
+                        {m.name}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          padding: '1px 6px',
+                          borderRadius: 3,
+                          background: m.isSafeZone
+                            ? '#14532d'
+                            : cleared
+                            ? '#1d4ed8'
+                            : bpReady
+                            ? '#854d0e'
+                            : '#7f1d1d',
+                          color: '#fef08a',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {m.isSafeZone ? '安全区' : cleared ? '✓ 已通关' : `战力 ${m.recommendedBp}+`}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#d6c7a8', lineHeight: 1.45, flex: 1 }}>{m.subtitle}</div>
+                    <button
+                      className={`gothic-btn ${isHere ? '' : 'gothic-btn-gold'}`}
+                      onClick={() => {
+                        onTeleport(mid);
+                        onClose();
+                      }}
+                    >
+                      {isHere ? '✦ 传送回本图入口' : `⚡ 传送至 ${m.name}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Live 6-Boss Respawn Tracker */}
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: '#fb7185', marginBottom: 8 }}>
+              ☠ 六大世界 BOSS 实时刷新监控（点击「瞬移蹲点」直达 BOSS 领地！）
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {snap.bossStates.map((bs) => {
+                const remain = bs.alive ? 0 : Math.max(0, Math.ceil((bs.respawnAt - now) / 1000));
+                const isSlain = slain.has(bs.templateId);
+                const tierColor =
+                  bs.bossTier === 'mythic'
+                    ? '#fb7185'
+                    : bs.bossTier === 'elite'
+                    ? '#fbbf24'
+                    : bs.bossTier === 'superior'
+                    ? '#c084fc'
+                    : '#4ade80';
+                const tierName =
+                  bs.bossTier === 'mythic'
+                    ? '神话 BOSS'
+                    : bs.bossTier === 'elite'
+                    ? '精品 BOSS'
+                    : bs.bossTier === 'superior'
+                    ? '上品 BOSS'
+                    : '良品 BOSS';
+
+                return (
+                  <div
+                    key={bs.templateId}
+                    className="gothic-card"
+                    style={{
+                      padding: '9px 13px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      borderColor: bs.alive ? tierColor + '99' : undefined,
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 900, color: tierColor }}>[{tierName}]</span>
+                        <span style={{ fontSize: 14, fontWeight: 900, color: '#fef08a' }}>{bs.name}</span>
+                        <span style={{ fontSize: 11.5, color: '#b8a88a' }}>
+                          {MAPS[bs.mapId].name} · 战力 {bs.battlePower}
+                        </span>
+                        {isSlain && (
+                          <span style={{ fontSize: 10.5, color: '#4ade80', fontWeight: 800 }}>✓ 已首杀</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#bfb093', marginTop: 2 }}>
+                        主要爆落：{BOSS_DROP_SUMMARY[bs.templateId]}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 900,
+                          color: bs.alive ? '#4ade80' : '#fb923c',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {bs.alive ? '● 已刷新存活' : `⏳ ${remain}s`}
+                      </span>
+                      <button
+                        className={`gothic-btn ${bs.alive ? 'gothic-btn-crimson' : ''}`}
+                        onClick={() => {
+                          onTeleport(bs.mapId, Math.max(120, bs.spawnX - 240), bs.spawnY);
+                          onClose();
+                        }}
+                      >
+                        ⚔ 瞬移蹲点
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

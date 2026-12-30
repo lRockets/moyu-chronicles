@@ -1,0 +1,404 @@
+import React, { useRef, useState } from 'react';
+import { HERO_CLASSES } from '../game/data';
+import { UiSnapshot } from '../game/types';
+
+interface JoystickProps {
+  onMove: (dx: number, dy: number) => void;
+}
+
+/**
+ * Dynamic Floating Multi-Touch Virtual Joystick:
+ * Touching anywhere inside the generous bottom-left thumb zone snaps the joystick center
+ * right under the user's thumb, and returns gracefully to rest on release.
+ */
+export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
+  const zoneRef = useRef<HTMLDivElement | null>(null);
+  const pointerIdRef = useRef<number | null>(null);
+  const originRef = useRef({ x: 0, y: 0 });
+  const [active, setActive] = useState(false);
+  const [basePos, setBasePos] = useState({ x: 70, y: 102 });
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const maxRadius = 40;
+
+  const updateStick = (clientX: number, clientY: number) => {
+    const rawX = clientX - originRef.current.x;
+    const rawY = clientY - originRef.current.y;
+    const dist = Math.hypot(rawX, rawY);
+    const clamped = Math.min(maxRadius, dist);
+    const nx = dist > 0.001 ? (rawX / dist) * clamped : 0;
+    const ny = dist > 0.001 ? (rawY / dist) * clamped : 0;
+    setKnob({ x: nx, y: ny });
+    onMove(nx / maxRadius, ny / maxRadius);
+  };
+
+  const reset = () => {
+    pointerIdRef.current = null;
+    setActive(false);
+    setBasePos({ x: 70, y: 102 });
+    setKnob({ x: 0, y: 0 });
+    onMove(0, 0);
+  };
+
+  return (
+    <div
+      ref={zoneRef}
+      className="touch-zone"
+      style={{
+        position: 'relative',
+        width: 196,
+        height: 168,
+        cursor: 'pointer',
+      }}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (pointerIdRef.current !== null) return;
+        const zone = zoneRef.current;
+        if (!zone) return;
+        const rect = zone.getBoundingClientRect();
+        const localX = Math.max(58, Math.min(rect.width - 58, e.clientX - rect.left));
+        const localY = Math.max(58, Math.min(rect.height - 58, e.clientY - rect.top));
+
+        pointerIdRef.current = e.pointerId;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        originRef.current = { x: rect.left + localX, y: rect.top + localY };
+        setBasePos({ x: localX, y: localY });
+        setActive(true);
+        updateStick(e.clientX, e.clientY);
+      }}
+      onPointerMove={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        e.stopPropagation();
+        updateStick(e.clientX, e.clientY);
+      }}
+      onPointerUp={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        e.stopPropagation();
+        reset();
+      }}
+      onPointerCancel={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        reset();
+      }}
+    >
+      <div
+        className="joystick-base"
+        style={{
+          position: 'absolute',
+          left: basePos.x - 61,
+          top: basePos.y - 61,
+          opacity: active ? 1 : 0.78,
+          transition: active ? 'none' : 'left 0.14s ease, top 0.14s ease, opacity 0.15s',
+        }}
+      >
+        <span style={{ position: 'absolute', top: 6, fontSize: 9, color: 'rgba(253,230,138,0.45)', pointerEvents: 'none' }}>▲</span>
+        <span style={{ position: 'absolute', bottom: 6, fontSize: 9, color: 'rgba(253,230,138,0.45)', pointerEvents: 'none' }}>▼</span>
+        <span style={{ position: 'absolute', left: 7, fontSize: 9, color: 'rgba(253,230,138,0.45)', pointerEvents: 'none' }}>◀</span>
+        <span style={{ position: 'absolute', right: 7, fontSize: 9, color: 'rgba(253,230,138,0.45)', pointerEvents: 'none' }}>▶</span>
+        <div
+          className="joystick-knob"
+          style={{ transform: `translate3d(${knob.x}px, ${knob.y}px, 0)` }}
+        />
+      </div>
+    </div>
+  );
+};
+
+interface SkillClusterProps {
+  snap: UiSnapshot;
+  onHoldAttack: (holding: boolean) => void;
+  onCastSkill: (index: number) => void;
+  onDash: () => void;
+  onCycleTarget: () => void;
+  onToggleMount: () => void;
+  onUseItem: (itemId: string) => void;
+  onToggleAuto: () => void;
+  onPickupAll: () => void;
+}
+
+export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
+  snap,
+  onHoldAttack,
+  onCastSkill,
+  onDash,
+  onCycleTarget,
+  onToggleMount,
+  onUseItem,
+  onToggleAuto,
+  onPickupAll,
+}) => {
+  const { hero, bag } = snap;
+  const classDef = HERO_CLASSES[hero.classId];
+  const now = performance.now();
+  const isXpActive = now < hero.xpActiveUntil;
+  const xpReady = hero.xpEnergy >= 100;
+  const dashCd = Math.max(0, (hero.dashCdUntil - now) / 1000);
+
+  const hpPotCount = bag.find((b) => b.itemId === 'hp_potion')?.count || 0;
+  const mpPotCount = bag.find((b) => b.itemId === 'mp_potion')?.count || 0;
+
+  const s1 = classDef.skills[0];
+  const s2 = classDef.skills[1];
+  const s3 = classDef.skills[2];
+  const sXp = classDef.skills[3];
+
+  const renderSkillOrb = (
+    sk: typeof s1,
+    idx: number,
+    size: number,
+    style: React.CSSProperties
+  ) => {
+    const cdRemain = Math.max(0, ((hero.skillCds[sk.id] || 0) - now) / 1000);
+    const disabled = sk.isXp ? !xpReady : cdRemain > 0 || hero.mp < sk.mpCost;
+    const xpFill = isXpActive ? ((hero.xpActiveUntil - now) / 12000) * 100 : hero.xpEnergy;
+
+    return (
+      <button
+        key={sk.id}
+        type="button"
+        className={`mobile-skill-orb ${sk.isXp && xpReady ? 'xp-ready-btn' : ''}`}
+        style={{
+          position: 'absolute',
+          width: size,
+          height: size,
+          borderColor: sk.isXp ? (xpReady || isXpActive ? '#fef08a' : '#b45309') : sk.color,
+          opacity: disabled && !sk.isXp ? 0.68 : 1,
+          ...style,
+        }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onCastSkill(idx);
+        }}
+      >
+        {sk.isXp && (
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: `${Math.min(100, Math.max(0, xpFill))}%`,
+              background: isXpActive
+                ? 'linear-gradient(180deg, rgba(253,224,71,0.55), rgba(220,38,38,0.75))'
+                : 'linear-gradient(180deg, rgba(251,191,36,0.35), rgba(185,28,28,0.65))',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
+        <span
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            fontSize: sk.shortName.length >= 4 ? 9.5 : 11,
+            fontWeight: 900,
+            color: sk.isXp ? '#fef08a' : sk.color,
+            textShadow: '0 1px 3px #000',
+            lineHeight: 1.1,
+          }}
+        >
+          {sk.isXp ? (isXpActive ? '觉醒' : 'XP') : sk.shortName}
+        </span>
+        <span style={{ position: 'relative', zIndex: 2, fontSize: 8, color: '#e5d4b0', opacity: 0.9 }}>
+          {sk.isXp ? `${Math.floor(xpFill)}%` : idx === 2 && hero.skillMastery > 0 ? `奥义${hero.skillMastery}` : `${sk.mpCost}MP`}
+        </span>
+        {cdRemain > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(0,0,0,0.75)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 13,
+              fontWeight: 900,
+              color: '#fef08a',
+              zIndex: 3,
+            }}
+          >
+            {cdRemain.toFixed(1)}
+          </div>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div
+      className="touch-zone"
+      style={{
+        position: 'relative',
+        width: 286,
+        height: 204,
+        pointerEvents: 'auto',
+      }}
+    >
+      {/* Utility Outer Row: Potions, Auto, Pickup, Mount, Target Lock */}
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{ position: 'absolute', right: 238, bottom: 8, width: 38, height: 38, borderColor: '#ef4444' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onUseItem('hp_potion');
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>🧪</span>
+        <span style={{ fontSize: 8, color: '#fca5a5' }}>{hpPotCount}</span>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{ position: 'absolute', right: 234, bottom: 52, width: 38, height: 38, borderColor: '#38bdf8' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onUseItem('mp_potion');
+        }}
+      >
+        <span style={{ fontSize: 12, lineHeight: 1 }}>💧</span>
+        <span style={{ fontSize: 8, color: '#bae6fd' }}>{mpPotCount}</span>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{
+          position: 'absolute',
+          right: 214,
+          bottom: 96,
+          width: 38,
+          height: 38,
+          borderColor: snap.autoBattle ? '#fde047' : '#a17b3b',
+          background: snap.autoBattle ? 'radial-gradient(circle, #b45309, #451a03)' : undefined,
+        }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onToggleAuto();
+        }}
+      >
+        <span style={{ fontSize: 11.5, lineHeight: 1 }}>{snap.autoBattle ? '⚔' : '🤖'}</span>
+        <span style={{ fontSize: 7.5, color: '#fef08a' }}>{snap.autoBattle ? '挂机' : '自动'}</span>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{ position: 'absolute', right: 190, bottom: 8, width: 40, height: 40, borderColor: '#c084fc' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onPickupAll();
+        }}
+      >
+        <span style={{ fontSize: 13, lineHeight: 1 }}>💎</span>
+        <span style={{ fontSize: 8, color: '#e9d5ff' }}>拾取</span>
+      </button>
+
+      {/* Lock Boss / Cycle Target Orb */}
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{ position: 'absolute', right: 184, bottom: 54, width: 40, height: 40, borderColor: '#fbbf24' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onCycleTarget();
+        }}
+      >
+        <span style={{ fontSize: 12.5, lineHeight: 1 }}>🎯</span>
+        <span style={{ fontSize: 8, color: '#fde68a' }}>锁敌</span>
+      </button>
+
+      {/* Mount Steed Orb */}
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{
+          position: 'absolute',
+          right: 162,
+          bottom: 102,
+          width: 40,
+          height: 40,
+          borderColor: snap.mountedPetName ? '#fde047' : snap.canMount ? '#f59e0b' : '#57534e',
+          opacity: snap.canMount || snap.mountedPetName ? 1 : 0.52,
+          background: snap.mountedPetName ? 'radial-gradient(circle, #b45309, #451a03)' : undefined,
+        }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onToggleMount();
+        }}
+      >
+        <span style={{ fontSize: 13, lineHeight: 1 }}>🐎</span>
+        <span style={{ fontSize: 7.5, color: '#fef08a' }}>{snap.mountedPetName ? '下马' : '骑乘'}</span>
+      </button>
+
+      {/* Dash / Dodge Orb (Escape Boss Red Zones!) */}
+      <button
+        type="button"
+        className="mobile-skill-orb"
+        style={{
+          position: 'absolute',
+          right: 140,
+          bottom: 8,
+          width: 44,
+          height: 44,
+          borderColor: '#38bdf8',
+          background: 'radial-gradient(circle at 35% 30%, #0369a1, #0c1f3d)',
+        }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onDash();
+        }}
+      >
+        <span style={{ fontSize: 13, lineHeight: 1 }}>💨</span>
+        <span style={{ fontSize: 8.5, color: '#bae6fd' }}>闪避</span>
+        {dashCd > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(0,0,0,0.75)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: 900,
+              color: '#7dd3fc',
+            }}
+          >
+            {dashCd.toFixed(1)}
+          </div>
+        )}
+      </button>
+
+      {/* XP Ultimate Orb */}
+      {renderSkillOrb(sXp, 3, 50, { right: 98, bottom: 126 })}
+
+      {/* 3 Core Skills in Classic ARPG Thumb Arc around Attack */}
+      {renderSkillOrb(s1, 0, 48, { right: 86, bottom: 10 })}
+      {renderSkillOrb(s2, 1, 48, { right: 74, bottom: 68 })}
+      {renderSkillOrb(s3, 2, 52, { right: 16, bottom: 98 })}
+
+      {/* Giant Hold-to-Attack Primary Button */}
+      <button
+        type="button"
+        className="mobile-atk-btn"
+        style={{ position: 'absolute', right: 4, bottom: 8 }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onHoldAttack(true);
+        }}
+        onPointerUp={(e) => {
+          e.stopPropagation();
+          onHoldAttack(false);
+        }}
+        onPointerCancel={() => onHoldAttack(false)}
+      >
+        <span style={{ fontSize: 22, lineHeight: 1 }}>⚔</span>
+        <span style={{ fontSize: 11, color: '#fef08a', marginTop: 1 }}>攻击</span>
+      </button>
+    </div>
+  );
+};

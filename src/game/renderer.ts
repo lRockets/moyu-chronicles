@@ -1,0 +1,1446 @@
+import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, QUALITY_META } from './data';
+import { MoyuGameEngine } from './gameEngine';
+import {
+  BossTelegraph,
+  Eudemon,
+  GroundLoot,
+  MapNpc,
+  MapPortal,
+  MapProp,
+  MonsterEntity,
+  SlashEffect,
+  SpeechBubble,
+} from './types';
+
+const SPRITE_FILES: Record<string, string> = {
+  // Hero Multi-Frame Sprites (Idle / Running Stride / Combat Attack Pose)
+  hero_warrior: '/assets/sprites/hero_warrior.png',
+  hero_warrior_walk: '/assets/sprites/hero_warrior_walk.png',
+  hero_warrior_atk: '/assets/sprites/hero_warrior_atk.png',
+  hero_mage: '/assets/sprites/hero_mage.png',
+  hero_mage_walk: '/assets/sprites/hero_mage_walk.png',
+  hero_mage_atk: '/assets/sprites/hero_mage_atk.png',
+  hero_vampire: '/assets/sprites/hero_vampire.png',
+  hero_vampire_walk: '/assets/sprites/hero_vampire_walk.png',
+  hero_vampire_atk: '/assets/sprites/hero_vampire_atk.png',
+
+  // NPC & Eudemons
+  npc_royal: '/assets/sprites/npc_royal.png',
+  pet_kailong: '/assets/sprites/pet_kailong.png',
+  pet_shafei: '/assets/sprites/pet_shafei.png',
+  pet_shuangfang: '/assets/sprites/pet_shuangfang.png',
+  pet_miracle_dragon: '/assets/sprites/pet_miracle_dragon.png',
+  pet_nianshou: '/assets/sprites/pet_nianshou.png',
+  pet_shadow_dragon: '/assets/sprites/pet_shadow_dragon.png',
+
+  // Monsters & 6 World Bosses
+  mob_goblin: '/assets/sprites/mob_goblin.png',
+  mob_wraith: '/assets/sprites/mob_wraith.png',
+  mob_swamp_witch: '/assets/sprites/mob_swamp_witch.png',
+  mob_wolf: '/assets/sprites/mob_wolf.png',
+  mob_hell_knight: '/assets/sprites/mob_hell_knight.png',
+  mob_ice_guard: '/assets/sprites/mob_ice_guard.png',
+  mob_fallen_angel: '/assets/sprites/mob_fallen_angel.png',
+  boss_pumpkin: '/assets/sprites/boss_pumpkin.png',
+  boss_lich: '/assets/sprites/boss_lich.png',
+  boss_spider: '/assets/sprites/boss_spider.png',
+  boss_barlog: '/assets/sprites/boss_barlog.png',
+  boss_ice_dragon: '/assets/sprites/boss_ice_dragon.png',
+  boss_demon_emperor: '/assets/sprites/boss_demon_emperor.png',
+
+  // Realistic 2.5D Gothic Environment Props
+  prop_fountain: '/assets/props/prop_fountain.png',
+  prop_pillar: '/assets/props/prop_pillar.png',
+  prop_brazier: '/assets/props/prop_brazier.png',
+  prop_statue: '/assets/props/prop_statue.png',
+  prop_tree: '/assets/props/prop_tree.png',
+  prop_mushroom: '/assets/props/prop_mushroom.png',
+  prop_rock: '/assets/props/prop_rock.png',
+  prop_ice_spire: '/assets/props/prop_ice_spire.png',
+  prop_swamp_ruin: '/assets/props/prop_swamp_ruin.png',
+};
+
+interface WeatherMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  phase: number;
+}
+
+export class MoyuRenderer {
+  private tileImages: Map<string, HTMLImageElement> = new Map();
+  private sprites: Map<string, HTMLImageElement> = new Map();
+  private weatherMotes: WeatherMote[] = [];
+  private preloadStarted = false;
+
+  constructor() {
+    this.startPreload();
+
+    // Seed ambient weather motes (snowflakes, glowing spores, hellfire embers)
+    for (let i = 0; i < 65; i++) {
+      this.weatherMotes.push({
+        x: Math.random(),
+        y: Math.random(),
+        vx: (Math.random() - 0.5) * 0.04,
+        vy: 0.03 + Math.random() * 0.06,
+        size: 1.5 + Math.random() * 2.8,
+        alpha: 0.35 + Math.random() * 0.55,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  public startPreload(onProgress?: (loaded: number, total: number) => void): Promise<void> {
+    const mapTiles = Object.values(MAPS).map((m) => ({ kind: 'tile' as const, key: m.tileAsset, url: m.tileAsset }));
+    const spriteItems = Object.entries(SPRITE_FILES).map(([key, url]) => ({ kind: 'sprite' as const, key, url }));
+    const all = [...mapTiles, ...spriteItems];
+    const total = all.length;
+
+    if (this.preloadStarted && this.tileImages.size + this.sprites.size >= total) {
+      onProgress?.(total, total);
+      return Promise.resolve();
+    }
+    this.preloadStarted = true;
+
+    let done = 0;
+    return new Promise((resolve) => {
+      const tick = () => {
+        done++;
+        onProgress?.(done, total);
+        if (done >= total) resolve();
+      };
+      all.forEach((item) => {
+        if (item.kind === 'tile' && this.tileImages.has(item.key)) {
+          tick();
+          return;
+        }
+        if (item.kind === 'sprite' && this.sprites.has(item.key)) {
+          tick();
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          if (item.kind === 'tile') this.tileImages.set(item.key, img);
+          else this.sprites.set(item.key, img);
+          tick();
+        };
+        img.onerror = () => tick();
+        img.src = item.url;
+      });
+    });
+  }
+
+  private getPetSpriteKey(speciesId: string): string {
+    if (speciesId === 'spirit_o') return 'pet_shafei';
+    if (speciesId === 'spirit_xo') return 'pet_miracle_dragon';
+    return `pet_${speciesId}`;
+  }
+
+  private getMonsterSpriteKey(shape: MonsterEntity['shape']): string {
+    switch (shape) {
+      case 'goblin':
+        return 'mob_goblin';
+      case 'wraith':
+        return 'mob_wraith';
+      case 'swamp_witch':
+        return 'mob_swamp_witch';
+      case 'wolf':
+        return 'mob_wolf';
+      case 'demon_knight':
+        return 'mob_hell_knight';
+      case 'ice_guard':
+        return 'mob_ice_guard';
+      case 'fallen_angel':
+        return 'mob_fallen_angel';
+      case 'boss_pumpkin':
+        return 'boss_pumpkin';
+      case 'boss_lich':
+        return 'boss_lich';
+      case 'boss_spider':
+        return 'boss_spider';
+      case 'boss_barlog':
+        return 'boss_barlog';
+      case 'boss_ice_dragon':
+        return 'boss_ice_dragon';
+      case 'boss_demon_emperor':
+        return 'boss_demon_emperor';
+      default:
+        return 'mob_goblin';
+    }
+  }
+
+  private drawAnchoredSprite(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    targetHeight: number,
+    options?: {
+      flipX?: boolean;
+      offsetY?: number;
+      tilt?: number;
+      scaleX?: number;
+      scaleY?: number;
+      hurtFlash?: boolean;
+      glowColor?: string;
+      glowBlur?: number;
+      alpha?: number;
+      footSink?: number;
+    }
+  ) {
+    const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const drawH = targetHeight;
+    const drawW = targetHeight * aspect;
+
+    ctx.save();
+    if (options?.alpha !== undefined) ctx.globalAlpha *= options.alpha;
+    ctx.translate(0, options?.offsetY ?? 0);
+    if (options?.flipX) ctx.scale(-1, 1);
+    if (options?.tilt) ctx.rotate(options.tilt);
+    ctx.scale(options?.scaleX ?? 1, options?.scaleY ?? 1);
+
+    if (options?.hurtFlash) {
+      ctx.filter = 'brightness(2.6) contrast(1.1) saturate(0.3)';
+    } else if (options?.glowColor) {
+      ctx.shadowColor = options.glowColor;
+      ctx.shadowBlur = options.glowBlur ?? 16;
+    }
+
+    ctx.drawImage(img, -drawW / 2, -drawH + (options?.footSink ?? 6), drawW, drawH);
+    ctx.restore();
+  }
+
+  public render(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, w: number, h: number, zoom = 1) {
+    const t = engine.getWorldTime();
+    const mapDef = MAPS[engine.mapId];
+    const viewW = w / zoom;
+    const viewH = h / zoom;
+
+    const shakeX = engine.screenShake > 0 ? (Math.random() - 0.5) * engine.screenShake : 0;
+    const shakeY = engine.screenShake > 0 ? (Math.random() - 0.5) * engine.screenShake : 0;
+
+    ctx.save();
+    ctx.fillStyle = mapDef.fogColor;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.scale(zoom, zoom);
+    ctx.translate(-Math.round(engine.cameraX + shakeX), -Math.round(engine.cameraY + shakeY));
+
+    // 1. Textured Gothic Ground
+    this.drawGround(ctx, mapDef, engine.cameraX, engine.cameraY, viewW, viewH, t);
+
+    // 2. Portals (ground layer)
+    mapDef.portals.forEach((p) => this.drawPortal(ctx, p, t));
+
+    // 2.5 Boss Telegraphed Danger Zones (红圈 / 扇形 / 直线预警!)
+    engine.telegraphs.forEach((tg) => this.drawBossTelegraph(ctx, tg));
+
+    // 3. Ground Loot + Vertical Light Beams
+    engine.groundLoot.forEach((loot) => this.drawGroundLoot(ctx, loot, t));
+
+    // 4. True-Silhouette Action Afterimages (飞天连斩 / 血影轮回!)
+    const heroAtkSprite =
+      this.sprites.get(`hero_${engine.hero.classId}_atk`) ||
+      this.sprites.get(`hero_${engine.hero.classId}`);
+    engine.afterimages.forEach((ai) => {
+      const alpha = (ai.life / ai.maxLife) * 0.65;
+      ctx.save();
+      ctx.translate(ai.x, ai.y);
+      ctx.globalCompositeOperation = 'lighter';
+      if (heroAtkSprite) {
+        this.drawAnchoredSprite(ctx, heroAtkSprite, 118, {
+          flipX: Math.cos(ai.facing) < 0,
+          alpha,
+          glowColor: ai.color,
+          glowBlur: 24,
+        });
+      }
+      ctx.restore();
+    });
+
+    // 5. Depth Y-Sorted Renderables: Realistic Props, NPCs, Monsters, Deployed Pets, Hero
+    type DrawItem = { y: number; draw: () => void };
+    const drawList: DrawItem[] = [];
+
+    mapDef.props.forEach((prop) => {
+      drawList.push({
+        y: prop.y,
+        draw: () => this.drawProp(ctx, prop, t),
+      });
+    });
+
+    mapDef.npcs.forEach((npc) => {
+      drawList.push({
+        y: npc.y,
+        draw: () => this.drawNpc(ctx, npc, t),
+      });
+    });
+
+    engine.monsters.forEach((m) => {
+      const isSelected = engine.selectedTargetId === m.id;
+      drawList.push({
+        y: m.y,
+        draw: () => this.drawMonster(ctx, m, isSelected, t),
+      });
+    });
+
+    engine.eudemons
+      .filter((p) => p.state === 'deployed' && !p.isDead)
+      .forEach((pet) => {
+        drawList.push({
+          y: pet.y,
+          draw: () => this.drawDeployedPet(ctx, pet, t),
+        });
+      });
+
+    drawList.push({
+      y: engine.hero.y,
+      draw: () => this.drawHero(ctx, engine, t),
+    });
+
+    drawList.sort((a, b) => a.y - b.y);
+    for (const item of drawList) {
+      item.draw();
+    }
+
+    // 6. Projectiles
+    engine.projectiles.forEach((p) => {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.radius * 2.2);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.4, p.color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // 7. Skill Slash / Lightning / Meteor / Pillar VFX
+    engine.slashes.forEach((s) => this.drawSlashEffect(ctx, s));
+
+    // 8. Particles
+    engine.particles.forEach((p) => {
+      ctx.save();
+      if (p.glow) ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.max(0, p.alpha);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - p.z, p.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // 9. Loot Nameplates & NPC/Boss Speech Bubbles
+    engine.groundLoot.forEach((loot) => this.drawLootLabel(ctx, loot));
+    engine.speechBubbles.forEach((sb) => this.drawSpeechBubble(ctx, sb));
+
+    // 10. Floating Combat Damage / Crit / System Text
+    engine.floatingTexts.forEach((ft) => {
+      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
+      const scale = ft.isCrit ? 1 + Math.sin((1 - ft.life / ft.maxLife) * Math.PI) * 0.25 : 1;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(ft.x, ft.y);
+      ctx.scale(scale, scale);
+      ctx.font = `900 ${ft.size}px "Noto Serif SC", "Cinzel", serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, 0, 0);
+      ctx.restore();
+    });
+
+    ctx.restore();
+
+    // 11. Screen-space Weather Particles (Snow / Spores / Hellfire Embers) + Vignette + XP Glow
+    this.drawAmbientWeather(ctx, mapDef.ambientWeather, w, h, t);
+    this.drawScreenAtmosphere(ctx, engine, w, h, t);
+  }
+
+  private drawAmbientWeather(
+    ctx: CanvasRenderingContext2D,
+    weather: (typeof MAPS)[keyof typeof MAPS]['ambientWeather'],
+    w: number,
+    h: number,
+    t: number
+  ) {
+    if (weather === 'none') return;
+    ctx.save();
+    if (weather === 'embers' || weather === 'spores') {
+      ctx.globalCompositeOperation = 'lighter';
+    }
+
+    for (const m of this.weatherMotes) {
+      let px: number;
+      let py: number;
+      if (weather === 'snow') {
+        px = (((m.x + t * (0.025 + m.vx) + Math.sin(t * 1.5 + m.phase) * 0.015) % 1) + 1) % 1;
+        py = (((m.y + t * (m.vy * 1.35)) % 1) + 1) % 1;
+        ctx.fillStyle = `rgba(224, 242, 254, ${m.alpha * 0.78})`;
+      } else if (weather === 'embers') {
+        px = (((m.x + Math.sin(t * 1.8 + m.phase) * 0.025 + t * m.vx) % 1) + 1) % 1;
+        py = (((m.y - t * (m.vy * 1.25)) % 1) + 1) % 1;
+        ctx.fillStyle =
+          m.phase > 3.1
+            ? `rgba(251, 191, 36, ${m.alpha * 0.75})`
+            : `rgba(239, 68, 68, ${m.alpha * 0.7})`;
+      } else {
+        // glowing twilight forest / swamp spores
+        px = (((m.x + Math.sin(t * 0.8 + m.phase) * 0.03) % 1) + 1) % 1;
+        py = (((m.y - t * (m.vy * 0.45)) % 1) + 1) % 1;
+        ctx.fillStyle =
+          m.phase > 3.1
+            ? `rgba(168, 85, 247, ${m.alpha * 0.55})`
+            : `rgba(56, 189, 248, ${m.alpha * 0.55})`;
+      }
+
+      ctx.beginPath();
+      ctx.arc(px * w, py * h, m.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawGround(
+    ctx: CanvasRenderingContext2D,
+    mapDef: (typeof MAPS)[keyof typeof MAPS],
+    camX: number,
+    camY: number,
+    w: number,
+    h: number,
+    t: number
+  ) {
+    const img = this.tileImages.get(mapDef.tileAsset);
+    const startX = Math.max(0, Math.floor(camX / 360) * 360);
+    const startY = Math.max(0, Math.floor(camY / 360) * 360);
+    const endX = Math.min(mapDef.width, camX + w + 360);
+    const endY = Math.min(mapDef.height, camY + h + 360);
+
+    if (img) {
+      const tileSize = 360;
+      for (let x = startX; x < endX; x += tileSize) {
+        for (let y = startY; y < endY; y += tileSize) {
+          ctx.drawImage(img, x, y, tileSize, tileSize);
+        }
+      }
+    } else {
+      ctx.fillStyle = mapDef.fogColor;
+      ctx.fillRect(0, 0, mapDef.width, mapDef.height);
+    }
+
+    ctx.fillStyle = mapDef.ambientTint;
+    ctx.fillRect(0, 0, mapDef.width, mapDef.height);
+
+    ctx.strokeStyle = 'rgba(201, 154, 75, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(12, 12, mapDef.width - 24, mapDef.height - 24);
+
+    if (mapDef.id === 'cronus') {
+      const cx = mapDef.spawnX;
+      const cy = mapDef.spawnY - 35;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, 0.62);
+
+      ctx.strokeStyle = 'rgba(218, 165, 76, 0.34)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 290, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(218, 165, 76, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 235, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate(t * 0.12);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+      for (let i = 0; i < 6; i++) {
+        const a1 = (i * Math.PI) / 3;
+        const a2 = ((i + 2) * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a1) * 230, Math.sin(a1) * 230);
+        ctx.lineTo(Math.cos(a2) * 230, Math.sin(a2) * 230);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawPortal(ctx: CanvasRenderingContext2D, p: MapPortal, t: number) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    ctx.save();
+    ctx.scale(1, 0.58);
+    ctx.globalCompositeOperation = 'lighter';
+
+    const radGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 68);
+    radGrad.addColorStop(0, '#ffffff');
+    radGrad.addColorStop(0.35, p.color);
+    radGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = radGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 68, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(t * 1.4);
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.rotate(-t * 2.8);
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const beamGrad = ctx.createLinearGradient(0, 0, 0, -95);
+    beamGrad.addColorStop(0, p.color + '88');
+    beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(-26, -95, 52, 95);
+    ctx.restore();
+
+    ctx.font = '700 13px "Noto Serif SC", serif';
+    ctx.textAlign = 'center';
+    const textW = ctx.measureText(p.label).width + 20;
+    ctx.fillStyle = 'rgba(10, 8, 16, 0.85)';
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-textW / 2, -112, textW, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText(p.label, 0, -95);
+    ctx.restore();
+  }
+
+  private drawProp(ctx: CanvasRenderingContext2D, prop: MapProp, t: number) {
+    ctx.save();
+    ctx.translate(prop.x, prop.y);
+
+    if (prop.kind === 'lava_altar') {
+      // Glowing Demonic Magma Ritual Circle + Volcanic Monolith Base
+      ctx.save();
+      ctx.scale(prop.scale, prop.scale * 0.58);
+      ctx.globalCompositeOperation = 'lighter';
+      const pulse = 76 + Math.sin(t * 3.5) * 9;
+      const lg = ctx.createRadialGradient(0, 0, 8, 0, 0, pulse);
+      lg.addColorStop(0, 'rgba(251, 191, 36, 0.82)');
+      lg.addColorStop(0.45, 'rgba(220, 38, 38, 0.48)');
+      lg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(t * 0.5);
+      ctx.strokeStyle = '#f97316cc';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([14, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Realistic Painted 2.5D Prop Sprite Table!
+    const propSpec: Record<
+      Exclude<MapProp['kind'], 'lava_altar'>,
+      { key: string; baseH: number; shadowRx: number; shadowRy: number; footSink: number }
+    > = {
+      fountain: { key: 'prop_fountain', baseH: 180, shadowRx: 66, shadowRy: 32, footSink: 18 },
+      pillar: { key: 'prop_pillar', baseH: 168, shadowRx: 32, shadowRy: 15, footSink: 10 },
+      brazier: { key: 'prop_brazier', baseH: 102, shadowRx: 26, shadowRy: 12, footSink: 8 },
+      statue: { key: 'prop_statue', baseH: 205, shadowRx: 48, shadowRy: 22, footSink: 12 },
+      tree: { key: 'prop_tree', baseH: 210, shadowRx: 72, shadowRy: 30, footSink: 16 },
+      mushroom: { key: 'prop_mushroom', baseH: 82, shadowRx: 30, shadowRy: 14, footSink: 8 },
+      rock: { key: 'prop_rock', baseH: 145, shadowRx: 54, shadowRy: 24, footSink: 12 },
+      ice_spire: { key: 'prop_ice_spire', baseH: 190, shadowRx: 44, shadowRy: 20, footSink: 12 },
+      swamp_ruin: { key: 'prop_swamp_ruin', baseH: 175, shadowRx: 58, shadowRy: 24, footSink: 14 },
+    };
+
+    const spec = propSpec[prop.kind];
+    const h = spec.baseH * prop.scale;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, spec.shadowRx * prop.scale, spec.shadowRy * prop.scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dynamic ambient light glow UNDER glowing props
+    if (prop.kind === 'brazier') {
+      const flick = Math.sin(t * 13 + prop.x) * 6;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(0, -h * 0.62, 4, 0, -h * 0.55, 84 * prop.scale + flick);
+      glow.addColorStop(0, 'rgba(255, 200, 80, 0.52)');
+      glow.addColorStop(0.45, 'rgba(239, 68, 68, 0.24)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.55, 84 * prop.scale + flick, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (prop.kind === 'fountain') {
+      const ripple = (t * 28) % 62;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(125, 211, 252, ${0.55 * (1 - ripple / 62)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, -4, (45 + ripple) * prop.scale, (22 + ripple * 0.5) * prop.scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (prop.kind === 'mushroom' || prop.kind === 'ice_spire' || prop.kind === 'swamp_ruin') {
+      const col = prop.kind === 'swamp_ruin' ? 'rgba(168,85,247,0.34)' : 'rgba(56,189,248,0.34)';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const mg = ctx.createRadialGradient(0, -h * 0.45, 4, 0, -h * 0.45, 62 * prop.scale);
+      mg.addColorStop(0, col);
+      mg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.45, 62 * prop.scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const img = this.sprites.get(spec.key);
+    if (img) {
+      this.drawAnchoredSprite(ctx, img, h, {
+        footSink: spec.footSink * prop.scale,
+      });
+    }
+
+    ctx.restore();
+  }
+
+  private drawNpc(ctx: CanvasRenderingContext2D, npc: MapNpc, t: number) {
+    ctx.save();
+    ctx.translate(npc.x, npc.y);
+
+    ctx.save();
+    ctx.scale(1, 0.56);
+    ctx.strokeStyle = npc.color + 'cc';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 32 + Math.sin(t * 3) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.58)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 24, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const npcImg = this.sprites.get('npc_royal');
+    const breathe = Math.sin(t * 2.4 + npc.x * 0.01) * 0.018;
+    if (npcImg) {
+      this.drawAnchoredSprite(ctx, npcImg, 108, {
+        flipX: npc.x > 850,
+        scaleX: 1 - breathe * 0.5,
+        scaleY: 1 + breathe,
+        glowColor: npc.color + '66',
+        glowBlur: 10,
+      });
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = '700 11.5px "Noto Serif SC", serif';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.strokeText(`<${npc.title}>`, 0, -124);
+    ctx.fillStyle = npc.color;
+    ctx.fillText(`<${npc.title}>`, 0, -124);
+
+    ctx.font = '800 13px "Noto Serif SC", serif';
+    ctx.strokeText(npc.name, 0, -109);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(npc.name, 0, -109);
+
+    ctx.restore();
+  }
+
+  private drawHero(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, t: number) {
+    const hero = engine.hero;
+    const classDef = HERO_CLASSES[hero.classId];
+    const isXp = performance.now() < hero.xpActiveUntil;
+    const fusedPets = engine.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
+    const maxSoul = Math.max(...Object.values(hero.equipment).map((e) => e.soulLevel));
+    const faceLeft = Math.cos(hero.facing) < 0;
+
+    // 3-State Multi-Frame Animation Selection: Attack Pose / Running Stride / Idle Combat Stand!
+    const isAttacking = hero.attackAnimTimer > 0;
+    const strideFrame = hero.isMoving && Math.sin(hero.animPhase) > 0;
+
+    const standSprite = this.sprites.get(`hero_${hero.classId}`);
+    const walkSprite = this.sprites.get(`hero_${hero.classId}_walk`) || standSprite;
+    const atkSprite = this.sprites.get(`hero_${hero.classId}_atk`) || standSprite;
+    const activeSprite = isAttacking ? atkSprite : strideFrame ? walkSprite : standSprite;
+
+    const strideBob = hero.isMoving && !isAttacking ? Math.abs(Math.sin(hero.animPhase)) * 7 : 0;
+    const walkTilt = hero.isMoving && !isAttacking ? Math.sin(hero.animPhase) * 0.045 : 0;
+    const breatheY =
+      hero.isMoving || isAttacking
+        ? 1 - Math.abs(Math.sin(hero.animPhase)) * 0.02
+        : 1 + Math.sin(t * 3.1) * 0.02;
+    const breatheX =
+      hero.isMoving || isAttacking
+        ? 1 + Math.abs(Math.sin(hero.animPhase)) * 0.015
+        : 1 - Math.sin(t * 3.1) * 0.012;
+    const attackLungeX = isAttacking ? Math.cos(hero.facing) * (hero.attackAnimTimer * 28) : 0;
+    const attackLungeY = isAttacking ? Math.sin(hero.facing) * (hero.attackAnimTimer * 16) : 0;
+
+    ctx.save();
+    ctx.translate(hero.x + attackLungeX, hero.y + attackLungeY);
+
+    // 1. Foot Battle-Power / Soul-Level Spinning Magic Halo
+    ctx.save();
+    ctx.scale(1, 0.52);
+    ctx.globalCompositeOperation = 'lighter';
+
+    const auraRadius = isXp ? 66 : maxSoul >= 12 ? 56 : maxSoul >= 9 ? 48 : 42;
+    const auraColor = isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : maxSoul >= 9 ? '#c084fc' : classDef.accentColor;
+
+    const footGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, auraRadius);
+    footGrad.addColorStop(0, auraColor + '55');
+    footGrad.addColorStop(0.7, auraColor + '22');
+    footGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = footGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(t * (isXp ? 2.4 : 1.0));
+    ctx.strokeStyle = auraColor;
+    ctx.lineWidth = isXp || maxSoul >= 9 ? 2.6 : 1.8;
+    ctx.setLineDash([14, 7]);
+    ctx.beginPath();
+    ctx.arc(0, 0, auraRadius * 0.85, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (maxSoul >= 6 || hero.battlePower >= 50 || isXp) {
+      ctx.setLineDash([]);
+      ctx.rotate(-t * 1.6);
+      ctx.strokeStyle = '#fef08a88';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        const a1 = (i * Math.PI) / 3;
+        const a2 = ((i + 2) * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a1) * auraRadius * 0.76, Math.sin(a1) * auraRadius * 0.76);
+        ctx.lineTo(Math.cos(a2) * auraRadius * 0.76, Math.sin(a2) * auraRadius * 0.76);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 2. Ground Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.62)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 28, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3. Animated Translucent Glowing Wings BEHIND Hero
+    const wingTier = isXp || maxSoul >= 10 || hero.battlePower >= 140 ? 3 : maxSoul >= 5 || hero.battlePower >= 45 ? 2 : 1;
+    const flap = Math.sin(t * 5.0) * 0.14;
+    const wingColor = isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : classDef.wingColor;
+
+    ctx.save();
+    ctx.translate(0, -68 - strideBob);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.7;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side, 1);
+      ctx.rotate(flap);
+      const layers = wingTier === 3 ? 3 : wingTier === 2 ? 2 : 1;
+      for (let l = 0; l < layers; l++) {
+        const span = (48 + wingTier * 13) - l * 10;
+        const lift = -32 - l * 10;
+        const wGrad = ctx.createLinearGradient(8, 0, span, lift);
+        wGrad.addColorStop(0, '#ffffffaa');
+        wGrad.addColorStop(0.45, wingColor + 'bb');
+        wGrad.addColorStop(1, wingColor + '00');
+
+        ctx.fillStyle = wGrad;
+        ctx.beginPath();
+        ctx.moveTo(10, -4 + l * 6);
+        ctx.quadraticCurveTo(span * 0.56, lift - 18, span, lift + l * 12);
+        ctx.quadraticCurveTo(span * 0.72, 14 + l * 6, 12, 16 + l * 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 4. Multi-Frame Realistic 2.5D Hero Sprite + Optional Mounted Celestial Steed!
+    const mountedPet = hero.mountedPetId
+      ? engine.eudemons.find((p) => p.id === hero.mountedPetId) || null
+      : null;
+    const mountElevation = mountedPet ? 18 : 0;
+
+    if (mountedPet) {
+      const mountImg = this.sprites.get(this.getPetSpriteKey(mountedPet.speciesId));
+      const mountSp = EUDEMON_SPECIES[mountedPet.speciesId];
+      // Swirling golden speed mount halo
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = (mountSp?.auraColor || '#fbbf24') + 'cc';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56 + Math.sin(t * 8) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      if (mountImg) {
+        this.drawAnchoredSprite(ctx, mountImg, 96, {
+          flipX: faceLeft,
+          offsetY: -strideBob * 0.7 + 10,
+          tilt: walkTilt * 0.8,
+          glowColor: mountSp?.auraColor || '#fbbf24',
+          glowBlur: 18,
+          alpha: 0.94,
+        });
+      }
+    }
+
+    if (activeSprite) {
+      const isInvincible = performance.now() < hero.invincibleUntil;
+      this.drawAnchoredSprite(ctx, activeSprite, isAttacking ? 122 : 118, {
+        flipX: faceLeft,
+        offsetY: -strideBob - mountElevation,
+        tilt: walkTilt,
+        scaleX: breatheX,
+        scaleY: breatheY,
+        hurtFlash: hero.hurtFlash > 0,
+        glowColor: isInvincible
+          ? '#38bdf8'
+          : isXp
+          ? '#fde047'
+          : isAttacking
+          ? classDef.accentColor
+          : maxSoul >= 9
+          ? auraColor
+          : undefined,
+        glowBlur: isInvincible ? 24 : isXp ? 24 : isAttacking ? 16 : 12,
+        alpha: isInvincible ? 0.78 : 1,
+      });
+    }
+
+    // 5. Fused Eudemon Orbiting Spirit Orbs
+    if (fusedPets.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      fusedPets.forEach((fp, idx) => {
+        const sp = EUDEMON_SPECIES[fp.speciesId];
+        const col = sp?.auraColor || '#38bdf8';
+        const orbitAngle = t * (2.3 + idx * 0.7) + idx * Math.PI;
+        const ox = Math.cos(orbitAngle) * 44;
+        const oy = -48 + Math.sin(orbitAngle) * 16;
+
+        ctx.strokeStyle = col + '44';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(0, -52 - strideBob, 40 + idx * 5, 56 + idx * 5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const og = ctx.createRadialGradient(ox, oy, 1, ox, oy, 12);
+        og.addColorStop(0, '#ffffff');
+        og.addColorStop(0.45, col);
+        og.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = og;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 12, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // 6. Overhead Authentic 魔域 Nameplate
+    const topY = -128 - strideBob;
+    ctx.textAlign = 'center';
+
+    ctx.font = '700 11.5px "Noto Serif SC", serif';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+    const bpLabel = `${hero.nobilityTitle}  [战力 ${hero.battlePower}]`;
+    ctx.strokeText(bpLabel, 0, topY - 16);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(bpLabel, 0, topY - 16);
+
+    ctx.font = '800 13.5px "Noto Serif SC", serif';
+    ctx.strokeText(hero.name, 0, topY - 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(hero.name, 0, topY - 2);
+
+    const barW = 62;
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillRect(-barW / 2 - 1, topY + 3, barW + 2, 6);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-barW / 2, topY + 4, barW * Math.max(0, hero.hp / hero.maxHp), 4);
+
+    fusedPets.forEach((fp, i) => {
+      const y = topY + 10 + i * 4;
+      ctx.fillStyle = 'rgba(0,0,0,0.8)';
+      ctx.fillRect(-barW / 2 - 1, y, barW + 2, 3.5);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(-barW / 2, y + 0.5, barW * Math.max(0, fp.hp / fp.maxHp), 2.5);
+    });
+
+    ctx.restore();
+  }
+
+  private drawDeployedPet(ctx: CanvasRenderingContext2D, pet: Eudemon, t: number) {
+    const sp = EUDEMON_SPECIES[pet.speciesId] || EUDEMON_SPECIES.kailong;
+    const hover = Math.sin(pet.animPhase) * 6;
+    const targetH = pet.evolutionStage === 3 ? 112 : pet.evolutionStage === 2 ? 98 : 88;
+    const faceLeft = Math.cos(pet.facing) < 0;
+
+    ctx.save();
+    ctx.translate(pet.x, pet.y);
+
+    ctx.save();
+    ctx.scale(1, 0.52);
+    ctx.globalCompositeOperation = 'lighter';
+    const r = targetH * 0.34;
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
+    g.addColorStop(0, sp.primaryColor + '55');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = pet.evolutionStage === 3 ? '#fde047' : sp.auraColor + 'cc';
+    ctx.lineWidth = pet.evolutionStage >= 2 ? 2.2 : 1.5;
+    ctx.rotate(t * 1.8);
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 22, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const petImg = this.sprites.get(this.getPetSpriteKey(pet.speciesId));
+    const attackTilt = pet.attackCd > 0.55 ? (faceLeft ? -0.14 : 0.14) : 0;
+    if (petImg) {
+      this.drawAnchoredSprite(ctx, petImg, targetH, {
+        flipX: faceLeft,
+        offsetY: -8 + hover,
+        tilt: attackTilt,
+        scaleX: 1 + Math.sin(t * 3.5 + pet.animPhase) * 0.015,
+        scaleY: 1 - Math.sin(t * 3.5 + pet.animPhase) * 0.015,
+        hurtFlash: pet.hurtFlash > 0,
+        glowColor: pet.evolutionStage >= 2 ? sp.auraColor : undefined,
+        glowBlur: pet.evolutionStage === 3 ? 20 : 12,
+      });
+    }
+
+    if (pet.evolutionStage >= 2) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const orbCount = pet.evolutionStage === 3 ? 3 : 2;
+      for (let i = 0; i < orbCount; i++) {
+        const a = t * 3.2 + (i * Math.PI * 2) / orbCount;
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 34, -targetH * 0.55 + Math.sin(a) * 14, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    const labelY = -targetH - 14 + hover * 0.5;
+    ctx.textAlign = 'center';
+    ctx.font = '800 11.5px "Noto Serif SC", serif';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+    const starText = `${pet.stars.toFixed(1)}★${pet.isThunder ? '⚡' : ''} ${pet.name}`;
+    ctx.strokeText(starText, 0, labelY);
+    ctx.fillStyle = pet.evolutionStage === 3 ? '#fde047' : pet.evolutionStage === 2 ? '#c084fc' : '#7dd3fc';
+    ctx.fillText(starText, 0, labelY);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillRect(-24, labelY + 4, 48, 4.5);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(-23, labelY + 5, 46 * Math.max(0, pet.hp / pet.maxHp), 2.5);
+
+    ctx.restore();
+  }
+
+  private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity, selected: boolean, t: number) {
+    const faceLeft = Math.cos(m.facing) < 0;
+    const isMoving = m.aiState === 'chase' || m.aiState === 'wander';
+    const bob = isMoving ? Math.abs(Math.sin(m.animPhase)) * (m.isBoss ? 6 : 5) : Math.sin(m.animPhase * 0.6) * 2;
+    const walkTilt = isMoving ? Math.sin(m.animPhase) * 0.045 : 0;
+
+    const targetH =
+      m.shape === 'boss_demon_emperor'
+        ? 218
+        : m.shape === 'boss_ice_dragon'
+        ? 204
+        : m.shape === 'boss_barlog'
+        ? 196
+        : m.shape === 'boss_spider'
+        ? 172
+        : m.shape === 'boss_lich'
+        ? 162
+        : m.shape === 'boss_pumpkin'
+        ? 152
+        : m.shape === 'fallen_angel'
+        ? 122
+        : m.shape === 'ice_guard' || m.shape === 'demon_knight'
+        ? 114
+        : m.shape === 'swamp_witch' || m.shape === 'wraith'
+        ? 100
+        : m.shape === 'wolf'
+        ? 84
+        : 82;
+
+    ctx.save();
+    ctx.translate(m.x, m.y);
+
+    if (selected || m.isBoss) {
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.strokeStyle = selected ? '#ef4444' : m.accentColor;
+      ctx.lineWidth = selected ? 3.2 : 2.5;
+      if (m.isBoss) {
+        ctx.globalCompositeOperation = 'lighter';
+        const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, m.radius + 30);
+        aura.addColorStop(0, m.color + '55');
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius + 30, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.rotate(-t * 1.1);
+        ctx.setLineDash([18, 9]);
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius + 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.beginPath();
+    ctx.ellipse(0, 5, m.radius * 1.05, m.radius * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const mobImg = this.sprites.get(this.getMonsterSpriteKey(m.shape));
+    const attackSwing = m.attackCd > (m.isBoss ? 0.85 : 1.05) ? (faceLeft ? -0.12 : 0.12) : 0;
+    if (mobImg) {
+      this.drawAnchoredSprite(ctx, mobImg, targetH, {
+        flipX: faceLeft,
+        offsetY: -bob,
+        tilt: walkTilt + attackSwing,
+        scaleX: 1 + Math.sin(m.animPhase * 0.7) * 0.015,
+        scaleY: 1 - Math.sin(m.animPhase * 0.7) * 0.015,
+        hurtFlash: m.hurtFlash > 0,
+        glowColor: m.isBoss ? m.color : undefined,
+        glowBlur: m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
+      });
+    } else {
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.arc(0, -30, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const topY = -targetH - 12 - bob * 0.4;
+    ctx.textAlign = 'center';
+
+    if (m.isBoss) {
+      const tierStr =
+        m.bossTier === 'mythic'
+          ? '♛神话 BOSS♛'
+          : m.bossTier === 'elite'
+          ? '★精品 BOSS★'
+          : m.bossTier === 'superior'
+          ? '◆上品 BOSS◆'
+          : '◇良品 BOSS◇';
+      const tierColor =
+        m.bossTier === 'mythic'
+          ? '#fb7185'
+          : m.bossTier === 'elite'
+          ? '#fbbf24'
+          : m.bossTier === 'superior'
+          ? '#c084fc'
+          : '#4ade80';
+      ctx.font = '900 12.5px "Noto Serif SC", serif';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+      ctx.strokeText(`${tierStr}  [战力 ${m.battlePower}]`, 0, topY - 16);
+      ctx.fillStyle = tierColor;
+      ctx.fillText(`${tierStr}  [战力 ${m.battlePower}]`, 0, topY - 16);
+    }
+
+    ctx.font = m.isBoss ? '900 14.5px "Noto Serif SC", serif' : '700 11.5px "Noto Serif SC", serif';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+    const label = m.isBoss ? m.name : `${m.name} Lv.${m.level}`;
+    ctx.strokeText(label, 0, topY);
+    ctx.fillStyle = m.isBoss ? '#fef08a' : '#fca5a5';
+    ctx.fillText(label, 0, topY);
+
+    const bw = m.isBoss ? 104 : 48;
+    const bh = m.isBoss ? 7 : 4.5;
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillRect(-bw / 2 - 1, topY + 5, bw + 2, bh + 2);
+    ctx.fillStyle = m.bossTier === 'mythic' ? '#f43f5e' : m.isBoss ? '#ef4444' : '#dc2626';
+    ctx.fillRect(-bw / 2, topY + 6, bw * Math.max(0, m.hp / m.maxHp), bh);
+
+    ctx.restore();
+  }
+
+  private drawGroundLoot(ctx: CanvasRenderingContext2D, loot: GroundLoot, t: number) {
+    const qMeta = QUALITY_META[loot.quality];
+    const elapsed = performance.now() - loot.spawnTime;
+    const bounceT = Math.min(1, elapsed / 420);
+    const arcZ = Math.sin(bounceT * Math.PI) * 58;
+
+    ctx.save();
+    ctx.translate(loot.x, loot.y);
+
+    if (loot.category !== 'gold') {
+      const beamH =
+        loot.quality === 'divine' ? 190 : loot.quality === 'elite' ? 150 : loot.quality === 'superior' ? 115 : 80;
+      const beamW = loot.quality === 'divine' ? 24 : loot.quality === 'elite' ? 17 : 12;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pulse = 0.8 + Math.sin(t * 6 + loot.x) * 0.2;
+      const grad = ctx.createLinearGradient(0, 0, 0, -beamH);
+      grad.addColorStop(0, '#ffffffdd');
+      grad.addColorStop(0.15, qMeta.color + 'dd');
+      grad.addColorStop(0.6, qMeta.color + '55');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = grad;
+      ctx.fillRect(-beamW / 2, -beamH, beamW, beamH);
+
+      ctx.scale(1, 0.55);
+      const rg = ctx.createRadialGradient(0, 0, 1, 0, 0, 22);
+      rg.addColorStop(0, '#ffffff');
+      rg.addColorStop(0.4, qMeta.color);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.translate(0, -arcZ);
+    ctx.fillStyle = loot.category === 'gold' ? '#facc15' : qMeta.color;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    if (loot.category === 'egg') {
+      ctx.ellipse(0, -6, 7, 9.5, 0, 0, Math.PI * 2);
+    } else if (loot.category === 'gem' || loot.category === 'ms') {
+      ctx.moveTo(0, -14);
+      ctx.lineTo(8, -6);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(-8, -6);
+      ctx.closePath();
+    } else {
+      ctx.arc(0, -5, 6, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawLootLabel(ctx: CanvasRenderingContext2D, loot: GroundLoot) {
+    if (loot.category === 'gold') return;
+    const qMeta = QUALITY_META[loot.quality];
+    ctx.save();
+    ctx.translate(loot.x, loot.y - 22);
+    ctx.font = '700 11px "Noto Serif SC", serif';
+    ctx.textAlign = 'center';
+    const text = loot.count > 1 && loot.category !== 'ms' ? `${loot.name}×${loot.count}` : loot.name;
+    const tw = ctx.measureText(text).width + 12;
+
+    ctx.fillStyle = 'rgba(8, 6, 12, 0.84)';
+    ctx.strokeStyle = qMeta.color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -13, tw, 18, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = qMeta.color;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  private drawSlashEffect(ctx: CanvasRenderingContext2D, s: SlashEffect) {
+    const progress = 1 - s.life / s.maxLife;
+    const alpha = Math.max(0, s.life / s.maxLife);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha;
+    ctx.translate(s.x, s.y);
+
+    if (s.kind === 'arc') {
+      ctx.rotate(s.angle);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 12 * alpha;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.arc(0, -28, s.radius * (0.65 + progress * 0.4), -0.95, 0.95);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, -28, s.radius * (0.68 + progress * 0.4), -0.75, 0.75);
+      ctx.stroke();
+    } else if (s.kind === 'claw') {
+      ctx.rotate(s.angle);
+      ctx.strokeStyle = s.color;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 15;
+      for (const offset of [-14, 0, 14]) {
+        ctx.lineWidth = 5 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(-s.radius * 0.3, offset - 28);
+        ctx.quadraticCurveTo(s.radius * 0.25, offset - 38, s.radius * 0.85, offset - 22);
+        ctx.stroke();
+      }
+    } else if (s.kind === 'ring') {
+      ctx.scale(1, 0.6);
+      const r = s.radius * (0.3 + progress * 0.85);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 8 * alpha;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 22;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (s.kind === 'lightning') {
+      ctx.strokeStyle = s.color;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 26;
+      ctx.lineWidth = 9 * alpha;
+      ctx.beginPath();
+      ctx.moveTo(0, -340);
+      let cy = -340;
+      let cx = 0;
+      while (cy < 0) {
+        cy += 42;
+        cx = cy >= 0 ? 0 : (Math.random() - 0.5) * 44;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.5 * alpha;
+      ctx.stroke();
+
+      ctx.scale(1, 0.55);
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * (0.3 + progress * 0.7), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (s.kind === 'pillar' || s.kind === 'meteor') {
+      const colW = s.radius * 0.55 * (1 - progress * 0.3);
+      const colH = s.kind === 'meteor' ? 320 * (1 - progress * 0.6) : 260;
+      const grad = ctx.createLinearGradient(0, 0, 0, -colH);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.25, s.color);
+      grad.addColorStop(0.7, s.secondaryColor + '88');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-colW / 2, -colH, colW, colH);
+
+      ctx.scale(1, 0.58);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * (0.3 + progress * 0.75), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (s.kind === 'shatter') {
+      // Crystalline fused-shield shatter explosion!
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 4 * alpha;
+      for (let i = 0; i < 10; i++) {
+        const a = (i * Math.PI * 2) / 10 + progress * 0.4;
+        const d1 = s.radius * (0.25 + progress * 0.65);
+        const d2 = d1 + 18 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * d1, Math.sin(a) * d1 * 0.7 - 30);
+        ctx.lineTo(Math.cos(a) * d2, Math.sin(a) * d2 * 0.7 - 30);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawBossTelegraph(ctx: CanvasRenderingContext2D, tg: BossTelegraph) {
+    const pct = Math.min(1, tg.elapsed / Math.max(0.01, tg.duration));
+    ctx.save();
+    ctx.translate(tg.x, tg.y);
+
+    if (tg.kind === 'circle') {
+      // Outer danger ring
+      ctx.fillStyle = tg.color + '24';
+      ctx.strokeStyle = tg.color;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, tg.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner expanding detonation fill
+      ctx.fillStyle = tg.color + '55';
+      ctx.beginPath();
+      ctx.arc(0, 0, tg.radius * pct, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Warning text
+      ctx.font = '900 12px "Noto Serif SC", serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.strokeText(`⚠ ${tg.label}`, 0, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(`⚠ ${tg.label}`, 0, 4);
+    } else if (tg.kind === 'cone') {
+      const half = tg.coneHalfAngle ?? 0.6;
+      ctx.fillStyle = tg.color + '26';
+      ctx.strokeStyle = tg.color;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, tg.radius, tg.angle - half, tg.angle + half);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = tg.color + '58';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, tg.radius * pct, tg.angle - half, tg.angle + half);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Line beam telegraph
+      const halfW = (tg.width ?? 86) / 2;
+      ctx.rotate(tg.angle);
+      ctx.fillStyle = tg.color + '26';
+      ctx.strokeStyle = tg.color;
+      ctx.lineWidth = 2.6;
+      ctx.fillRect(0, -halfW, tg.radius, halfW * 2);
+      ctx.strokeRect(0, -halfW, tg.radius, halfW * 2);
+
+      ctx.fillStyle = tg.color + '58';
+      ctx.fillRect(0, -halfW, tg.radius * pct, halfW * 2);
+    }
+
+    ctx.restore();
+  }
+
+  private drawSpeechBubble(ctx: CanvasRenderingContext2D, sb: SpeechBubble) {
+    const alpha = Math.min(1, sb.life * 2, (sb.maxLife - sb.life) * 4 + 0.2);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.translate(sb.x, sb.y);
+    ctx.font = '700 11.5px "Noto Serif SC", serif';
+    ctx.textAlign = 'center';
+    const tw = Math.min(260, ctx.measureText(sb.text).width + 20);
+    const th = 26;
+
+    ctx.fillStyle = 'rgba(12, 8, 18, 0.92)';
+    ctx.strokeStyle = sb.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -th, tw, th, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointer triangle
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(5, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText(sb.text, 0, -9);
+    ctx.restore();
+  }
+
+  private drawScreenAtmosphere(
+    ctx: CanvasRenderingContext2D,
+    engine: MoyuGameEngine,
+    w: number,
+    h: number,
+    t: number
+  ) {
+    const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.34, w / 2, h / 2, Math.max(w, h) * 0.72);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(4, 2, 8, 0.62)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+
+    const isXpActive = performance.now() < engine.hero.xpActiveUntil;
+    if (isXpActive || engine.hero.xpEnergy >= 100) {
+      const pulse = 0.14 + Math.sin(t * 7) * 0.08;
+      const edgeGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.72);
+      edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      edgeGrad.addColorStop(
+        1,
+        isXpActive ? `rgba(251, 191, 36, ${pulse + 0.1})` : `rgba(220, 38, 38, ${pulse})`
+      );
+      ctx.fillStyle = edgeGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    if (engine.screenFlashAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = engine.screenFlashAlpha;
+      ctx.fillStyle = engine.screenFlashColor;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  }
+}
