@@ -109,6 +109,23 @@ export class MoyuGameEngine {
   private lastSaveTime = 0;
   private npcQuoteTimer = 4;
   private worldTime = 0;
+  private basicComboStep = 0;
+  private lastBasicAttackAt = 0;
+
+  private panForX(x: number): number {
+    return Math.max(-0.55, Math.min(0.55, (x - this.hero.x) / 420));
+  }
+
+  private nextBasicComboStep(): number {
+    const now = performance.now();
+    if (now - this.lastBasicAttackAt > 1150) {
+      this.basicComboStep = 0;
+    } else {
+      this.basicComboStep = (this.basicComboStep + 1) % 3;
+    }
+    this.lastBasicAttackAt = now;
+    return this.basicComboStep;
+  }
 
   public onUiUpdate?: (snapshot: UiSnapshot) => void;
   public onNpcInteract?: (npc: MapNpc) => void;
@@ -444,7 +461,7 @@ export class MoyuGameEngine {
     });
 
     if (!silent) {
-      sound.playFuse();
+      sound.playTeleport();
       this.pushChat('system', `已进入【${mapDef.name}】— ${mapDef.subtitle}`);
       this.saveGame();
     }
@@ -715,6 +732,7 @@ export class MoyuGameEngine {
     const nowSafe = !this.telegraphs.some((tg) => this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg));
     if (wasInDanger && nowSafe) {
       this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + 12);
+      sound.playPerfectDodge();
       this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 极限闪避! XP+12%', '#38bdf8', 17, true);
     }
 
@@ -806,7 +824,7 @@ export class MoyuGameEngine {
       if (this.hero.attackCd <= 0) {
         this.hero.attackCd = 0.42;
         this.hero.attackAnimTimer = 0.28;
-        sound.playSlash(false);
+        sound.playHeroAttack(this.hero.classId, 'light', this.nextBasicComboStep());
         this.slashes.push({
           x: this.hero.x,
           y: this.hero.y,
@@ -1035,7 +1053,7 @@ export class MoyuGameEngine {
     }
 
     if (skill.visual === 'fireball') {
-      sound.playSlash(false);
+      sound.playHeroAttack(this.hero.classId, 'fireball', 0, this.panForX(tx));
       const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target);
       this.projectiles.push({
         id: this.idCounter++,
@@ -1056,7 +1074,7 @@ export class MoyuGameEngine {
     }
 
     if (skill.visual === 'thunder') {
-      sound.playThunder();
+      sound.playThunder(mastery, this.panForX(tx));
       this.screenShake = 9 + mastery * 1.5;
       this.hitstopTimer = 0.032;
       const mult = skill.damageMult * (1 + mastery * 0.18);
@@ -1097,7 +1115,7 @@ export class MoyuGameEngine {
     }
 
     if (skill.visual === 'firestorm') {
-      sound.playThunder();
+      sound.playHeroAttack(this.hero.classId, 'firestorm', 0, this.panForX(tx));
       this.screenShake = 6;
       this.slashes.push({
         x: tx,
@@ -1116,7 +1134,7 @@ export class MoyuGameEngine {
     }
 
     if (skill.visual === 'whirlwind' || skill.visual === 'blood_storm') {
-      sound.playSlash(true);
+      sound.playHeroAttack(this.hero.classId, 'whirlwind');
       this.screenShake = 5;
       this.slashes.push({
         x: this.hero.x,
@@ -1137,7 +1155,7 @@ export class MoyuGameEngine {
       return;
     }
 
-    sound.playSlash(false);
+    sound.playHeroAttack(this.hero.classId, 'heavy', 1, this.panForX(tx));
     this.slashes.push({
       x: this.hero.x,
       y: this.hero.y,
@@ -1232,7 +1250,12 @@ export class MoyuGameEngine {
       this.hero.targetY = null;
 
       const isFinal = step.hitIdx === step.skill.hits - 1;
-      sound.playSlash(isFinal);
+      sound.playHeroAttack(
+        this.hero.classId,
+        isFinal ? 'finisher' : 'combo',
+        step.hitIdx,
+        this.panForX(target.x)
+      );
       this.screenShake = Math.max(this.screenShake, isFinal ? 9 : 3.5);
       if (isFinal) this.hitstopTimer = 0.036;
 
@@ -1315,12 +1338,32 @@ export class MoyuGameEngine {
     isCrit: boolean,
     fromXp = false,
     suppressed = false,
-    fromPet = false
+    fromPet = false,
+    isMagic?: boolean
   ) {
     if (monster.hp <= 0) return;
     monster.hp = Math.max(0, monster.hp - damage);
     monster.hurtFlash = 0.16;
     monster.aiState = 'chase';
+
+    const magicHit = isMagic ?? (this.hero.classId === 'mage' && !fromPet);
+    sound.playEnemyHit({
+      isCrit,
+      heavy: fromXp,
+      magic: magicHit,
+      suppressed,
+      fromPet,
+      pan: this.panForX(monster.x),
+    });
+
+    // Crisp impact sparks for visual + audio synchronicity
+    this.spawnBurstParticles(
+      monster.x,
+      monster.y - 12,
+      isCrit ? '#fde047' : magicHit ? '#38bdf8' : '#fb923c',
+      isCrit ? 11 : fromPet ? 3 : 5,
+      isCrit ? 155 : 95
+    );
 
     // Crisp knockback on non-boss monsters + micro hitstop on heavy crits!
     if (!monster.isBoss) {
@@ -1520,7 +1563,7 @@ export class MoyuGameEngine {
         this.telegraphs.splice(i, 1);
 
         // Detonate dramatic VFX!
-        sound.playThunder();
+        sound.playThunder(1, this.panForX(tg.x));
         this.screenShake = Math.max(this.screenShake, 11);
         this.slashes.push({
           x: tg.kind === 'line' ? tg.x + Math.cos(tg.angle) * (tg.radius * 0.5) : tg.x,
@@ -1537,9 +1580,10 @@ export class MoyuGameEngine {
 
         if (this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg)) {
           if (performance.now() < this.hero.invincibleUntil) {
+            sound.playPerfectDodge();
             this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 无敌闪避!', '#38bdf8', 17, true);
           } else {
-            this.applyDamageToHero(tg.damage, tg.attackerBp);
+            this.applyDamageToHero(tg.damage, tg.attackerBp, { isBoss: true, heavy: true });
           }
         }
       }
@@ -1551,6 +1595,7 @@ export class MoyuGameEngine {
     if (idx !== -1) this.monsters.splice(idx, 1);
     if (this.selectedTargetId === monster.id) this.selectedTargetId = null;
 
+    sound.playMonsterDeath(monster.isBoss, this.panForX(monster.x));
     const tpl = MONSTER_TEMPLATES[monster.templateId];
     this.hero.kills += 1;
 
@@ -1802,7 +1847,11 @@ export class MoyuGameEngine {
     }
   }
 
-  private applyDamageToHero(rawDamage: number, attackerBp: number) {
+  private applyDamageToHero(
+    rawDamage: number,
+    attackerBp: number,
+    opts: { isBoss?: boolean; heavy?: boolean } = {}
+  ) {
     if (performance.now() < this.hero.invincibleUntil) return;
 
     const bpDiff = this.hero.battlePower - attackerBp;
@@ -1815,6 +1864,8 @@ export class MoyuGameEngine {
 
     this.hero.hurtFlash = 0.14;
 
+    let absorbedAny = false;
+    let shatteredAny = false;
     const fusedPets = this.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
     for (let i = fusedPets.length - 1; i >= 0 && remaining > 0; i--) {
       const pet = fusedPets[i];
@@ -1822,6 +1873,7 @@ export class MoyuGameEngine {
       pet.hp -= absorbed;
       remaining -= absorbed;
       pet.hurtFlash = 0.18;
+      absorbedAny = true;
 
       this.addFloatingText(
         this.hero.x + (Math.random() - 0.5) * 26,
@@ -1835,6 +1887,7 @@ export class MoyuGameEngine {
         pet.hp = 0;
         pet.isDead = true;
         pet.state = 'rest';
+        shatteredAny = true;
         this.recalcHeroStats();
         sound.playShieldShatter();
         this.slashes.push({
@@ -1854,12 +1907,32 @@ export class MoyuGameEngine {
       }
     }
 
+    if (absorbedAny && remaining === 0 && !shatteredAny) {
+      sound.playFusedBlock(!!opts.isBoss);
+      this.screenShake = Math.max(this.screenShake, opts.isBoss ? 4.5 : 2.2);
+      this.spawnBurstParticles(this.hero.x, this.hero.y - 16, '#38bdf8', 7, 110);
+    }
+
     if (remaining > 0) {
       this.hero.hp = Math.max(0, this.hero.hp - remaining);
-      this.addFloatingText(this.hero.x, this.hero.y - 54, `-${remaining}`, '#f87171', 15);
+      const isHeavyHit = !!(opts.heavy || opts.isBoss || remaining >= this.hero.maxHp * 0.16);
+      this.addFloatingText(this.hero.x, this.hero.y - 54, `-${remaining}`, '#f87171', isHeavyHit ? 17 : 15, isHeavyHit);
+      this.screenShake = Math.max(this.screenShake, isHeavyHit ? 8.5 : 3.8);
+      this.screenFlashColor = '#dc2626';
+      this.screenFlashAlpha = Math.max(this.screenFlashAlpha, isHeavyHit ? 0.24 : 0.13);
+      this.spawnBurstParticles(this.hero.x, this.hero.y - 14, '#ef4444', isHeavyHit ? 11 : 6, 130);
+      if (this.hero.hp > 0) {
+        sound.playHeroHit({
+          heavy: isHeavyHit,
+          isBoss: opts.isBoss,
+          hpRatio: this.hero.hp / Math.max(1, this.hero.maxHp),
+          classId: this.hero.classId,
+        });
+      }
     }
 
     if (this.hero.hp <= 0) {
+      sound.playHeroDeath();
       this.pushChat('system', '你已力竭倒下，圣泉之力将你传送回卡诺萨城复活！去提升幻兽星级与装备魔魂再战吧！');
       this.hero.hp = this.hero.maxHp;
       this.hero.mp = this.hero.maxMp;
@@ -1868,7 +1941,7 @@ export class MoyuGameEngine {
         p.hp = p.maxHp;
       });
       this.autoBattle = false;
-      this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 60);
+      this.enterMap('cronus', MAPS.cronus.spawnX, MAPS.cronus.spawnY + 60, true);
     }
   }
 
@@ -2185,7 +2258,7 @@ export class MoyuGameEngine {
     if (itemId === 'hp_potion') {
       this.consumeItemFromBag(itemId, 1);
       this.healHeroAndFused(Math.round(this.hero.maxHp * 0.5));
-      sound.playPickup();
+      sound.playPotionDrink(false);
       this.emitUiSnapshot(true);
       return null;
     }
@@ -2194,7 +2267,7 @@ export class MoyuGameEngine {
       const rec = Math.round(this.hero.maxMp * 0.6);
       this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + rec);
       this.addFloatingText(this.hero.x, this.hero.y - 56, `+${rec} MP`, '#60a5fa', 14);
-      sound.playPickup();
+      sound.playPotionDrink(true);
       this.emitUiSnapshot(true);
       return null;
     }
@@ -2621,9 +2694,11 @@ export class MoyuGameEngine {
     this.hero.attackAnimTimer = 0.32;
     const classDef = HERO_CLASSES[this.hero.classId];
     const { damage, isCrit, suppressed } = this.calcHeroDamage(1.0, target);
+    const comboStep = this.nextBasicComboStep();
+    const pan = this.panForX(target.x);
 
     if (this.hero.classId === 'mage') {
-      sound.playSlash(false);
+      sound.playHeroAttack('mage', 'light', comboStep, pan);
       this.projectiles.push({
         id: this.idCounter++,
         x: this.hero.x,
@@ -2639,7 +2714,7 @@ export class MoyuGameEngine {
         life: 1.0,
       });
     } else {
-      sound.playSlash(false);
+      sound.playHeroAttack(this.hero.classId, comboStep === 2 ? 'heavy' : 'light', comboStep, pan);
       this.slashes.push({
         x: this.hero.x,
         y: this.hero.y,
@@ -2651,7 +2726,7 @@ export class MoyuGameEngine {
         maxLife: 0.2,
         kind: this.hero.classId === 'vampire' ? 'claw' : 'arc',
       });
-      this.applyDamageToMonster(target, damage, isCrit, false, suppressed);
+      this.applyDamageToMonster(target, damage, isCrit, false, suppressed, false, false);
       if (this.hero.classId === 'vampire') {
         this.healHeroAndFused(Math.round(damage * 0.08));
       }
@@ -2697,6 +2772,7 @@ export class MoyuGameEngine {
           const dmg = Math.max(12, Math.round((petAtk * 1.15 - target.def * 0.35) * (isCrit ? 1.65 : 1.0)));
 
           if (sp.skillRange > 120) {
+            sound.playPetAttack(true, this.panForX(pet.x));
             this.projectiles.push({
               id: this.idCounter++,
               x: pet.x,
@@ -2714,6 +2790,7 @@ export class MoyuGameEngine {
               life: 1.0,
             });
           } else {
+            sound.playPetAttack(false, this.panForX(pet.x));
             this.slashes.push({
               x: pet.x,
               y: pet.y,
@@ -2725,7 +2802,7 @@ export class MoyuGameEngine {
               maxLife: 0.24,
               kind: 'arc',
             });
-            this.applyDamageToMonster(target, dmg, isCrit, false, false, true);
+            this.applyDamageToMonster(target, dmg, isCrit, false, false, true, false);
           }
         }
       } else {
@@ -2787,7 +2864,7 @@ export class MoyuGameEngine {
           m.facing = Math.atan2(this.hero.y - m.y, this.hero.x - m.x);
           if (m.attackCd <= 0) {
             m.attackCd = m.isBoss ? 1.15 : 1.35;
-            this.applyDamageToHero(m.atk, m.battlePower);
+            this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss });
             if (m.isBoss) {
               this.slashes.push({
                 x: this.hero.x,
@@ -2868,11 +2945,11 @@ export class MoyuGameEngine {
           });
           [...this.monsters].forEach((m) => {
             if (Math.hypot(m.x - p.tx, m.y - p.ty) <= p.aoeRadius! + m.radius) {
-              this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet);
+              this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet, true);
             }
           });
         } else if (target) {
-          this.applyDamageToMonster(target, p.damage, p.isCrit, false, false, p.fromPet);
+          this.applyDamageToMonster(target, p.damage, p.isCrit, false, false, p.fromPet, true);
         }
         this.projectiles.splice(i, 1);
       } else {

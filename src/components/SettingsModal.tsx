@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { sound } from '../game/audio';
 import { MoyuGameEngine } from '../game/gameEngine';
 
 interface Props {
@@ -27,6 +28,8 @@ export const SettingsModal: React.FC<Props> = ({
   const [importText, setImportText] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [sfxVol, setSfxVol] = useState(() => Math.round(sound.sfxVolume * 100));
+  const [bgmVol, setBgmVol] = useState(() => Math.round(sound.bgmVolume * 100));
 
   const handleCopyExport = async () => {
     const json = onExportSave();
@@ -128,6 +131,48 @@ export const SettingsModal: React.FC<Props> = ({
               <button className="gothic-btn gothic-btn-arcane" onClick={onToggleFullscreen}>
                 ⛶ 切换全屏
               </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: '#d7c7a7' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>⚔ 战斗音效音量</span>
+                  <span style={{ color: '#fde047', fontWeight: 700 }}>{sfxVol}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={sfxVol}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setSfxVol(v);
+                    sound.setSfxVolume(v / 100);
+                  }}
+                  onPointerUp={() => {
+                    sound.playHeroAttack('warrior', 'light', 0);
+                    setTimeout(() => sound.playEnemyHit({ isCrit: true }), 45);
+                  }}
+                  style={{ accentColor: '#f59e0b', cursor: 'pointer' }}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: '#d7c7a7' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>🎵 暗黑 BGM 音量</span>
+                  <span style={{ color: '#fde047', fontWeight: 700 }}>{bgmVol}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={bgmVol}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setBgmVol(v);
+                    sound.setBgmVolume(v / 100);
+                  }}
+                  style={{ accentColor: '#f59e0b', cursor: 'pointer' }}
+                />
+              </label>
             </div>
             <div style={{ fontSize: 11, color: '#a89a82', lineHeight: 1.45 }}>
               提示：手机浏览器点击「添加到主屏幕」可获得无地址栏原生横屏全屏体验；键盘快捷键：`Shift` 闪避、`Tab` 锁BOSS、`R` 骑乘幻兽。
