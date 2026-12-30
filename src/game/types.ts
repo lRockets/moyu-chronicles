@@ -1,6 +1,18 @@
-export type HeroClassId = 'warrior' | 'mage' | 'vampire';
+export type HeroClassId = 'warrior' | 'mage' | 'vampire' | 'archer' | 'gunner';
 
-export type MapId = 'cronus' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss' | 'tower';
+export type MapId =
+  | 'cronus'
+  | 'treeheart'
+  | 'swamp'
+  | 'gobi'
+  | 'icefield'
+  | 'abyss'
+  | 'volcano'
+  | 'frostpeak'
+  | 'citadel'
+  | 'sanctum'
+  | 'throne'
+  | 'tower';
 
 export type EquipSlot =
   | 'weapon'
@@ -47,7 +59,15 @@ export interface SkillDef {
     | 'blood_dash'
     | 'blood_storm'
     | 'blood_cycle'
-    | 'xp_vampire';
+    | 'xp_vampire'
+    | 'arrow_volley'
+    | 'arrow_rain'
+    | 'arrow_snipe'
+    | 'xp_archer'
+    | 'gun_buckshot'
+    | 'gun_grenade'
+    | 'gun_cannon'
+    | 'xp_gunner';
 }
 
 export interface HeroClassDef {
@@ -265,7 +285,7 @@ export interface QuestDef {
   id: string;
   title: string;
   description: string;
-  actionHint: 'hatchery' | 'evolution' | 'forge' | 'map' | 'treeheart' | 'swamp' | 'gobi' | 'icefield' | 'abyss';
+  actionHint: 'hatchery' | 'evolution' | 'forge' | 'map' | MapId;
   rewardMs: number;
   rewardItems?: Array<{ itemId: string; count: number }>;
 }
@@ -471,6 +491,7 @@ export interface GroundLoot {
   speciesId?: string;
   count: number;
   quality: ItemQuality;
+  magnetized?: boolean;
 }
 
 export interface MapPortal {
@@ -568,7 +589,7 @@ export interface SlashEffect {
   secondaryColor: string;
   life: number;
   maxLife: number;
-  kind: 'arc' | 'ring' | 'lightning' | 'pillar' | 'meteor' | 'claw' | 'beam' | 'shatter';
+  kind: 'arc' | 'ring' | 'lightning' | 'pillar' | 'meteor' | 'claw' | 'beam' | 'bolt' | 'shatter';
   tx?: number;
   ty?: number;
 }
@@ -596,6 +617,12 @@ export interface Projectile {
   radius: number;
   fromPet?: boolean;
   aoeRadius?: number;
+  kind?: 'orb' | 'arrow' | 'bullet';
+  pierce?: boolean;
+  hitIds?: string[];
+  vx?: number;
+  vy?: number;
+  isMagic?: boolean;
   life: number;
 }
 
@@ -659,7 +686,7 @@ export interface UiSnapshot {
   eudemons: RosterPet[];
   hatchSlots: HatchSlot[];
   bag: BagItem[];
-  stages: { id: MapId; total: number; defeated: number }[];
+  stages: { id: MapId; total: number; defeated: number; cleared?: boolean }[];
   bossStates: BossState[];
   selectedTarget: {
     id: string;

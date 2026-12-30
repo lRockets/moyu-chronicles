@@ -9,7 +9,19 @@ interface Props {
   onEnterTower: (floor?: number) => void;
 }
 
-const MAP_LIST: MapId[] = ['cronus', 'treeheart', 'swamp', 'gobi', 'icefield', 'abyss'];
+const MAP_LIST: MapId[] = [
+  'cronus',
+  'treeheart',
+  'swamp',
+  'gobi',
+  'icefield',
+  'abyss',
+  'volcano',
+  'frostpeak',
+  'citadel',
+  'sanctum',
+  'throne',
+];
 
 const BOSS_DROP_SUMMARY: Record<string, string> = {
   boss_pumpkin: '魔魂晶石×2~3、灵魂晶石、凯隆/莎菲/双防幻兽蛋、75魔石',
@@ -18,6 +30,11 @@ const BOSS_DROP_SUMMARY: Record<string, string> = {
   boss_barlog: '灵魂晶石×3~5、极品XO蛋×2~3、奇迹之龙蛋、烈焰年兽蛋、280魔石',
   boss_ice_dragon: '灵魂晶石×4~6、魔魂晶石×5~7、极品XO蛋×2~4、烈焰年兽蛋(高爆)、420魔石',
   boss_demon_emperor: '灵魂晶石×6~9、极品XO蛋×3~5、必爆奇迹龙蛋 + 烈焰年兽蛋×1~2、800魔石',
+  boss_ignis: '灵魂晶石×6~10、极品XO蛋×3~5、烈焰年兽蛋×1~2、战力宝石×2~3、神装秘匣',
+  boss_frostqueen: '灵魂晶石×7~11、极品XO蛋×4~6、奇迹之龙蛋×2、战力宝石×2~4、神装秘匣×2',
+  boss_dracula: '灵魂晶石×8~12、魅影冥龙蛋×2、年兽蛋×1~2、战力宝石×3~4、神装秘匣×2~3',
+  boss_lucifer: '灵魂晶石×9~14、奇迹龙蛋×2~3、年兽蛋×2、战力宝石×3~5、绝版技能书×1~2',
+  boss_chaos: '灵魂晶石×12~18、极品XO蛋×6~9、奇迹龙/年兽蛋×2~4、战力宝石×4~6、神装秘匣×3~4',
 };
 
 export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower }) => {
@@ -57,7 +74,7 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ fontSize: 18, fontWeight: 900, color: '#fef08a', letterSpacing: '0.1em' }}>
-              🗺 亚特大陆 · 六大关卡征程 & 野外 BOSS 追踪
+              🗺 亚特大陆 · 十大关卡征程 & 野外 BOSS 追踪
             </span>
             <span style={{ fontSize: 12, color: '#d4a44e' }}>
               已首杀世界 BOSS：{slain.size} / {snap.bossStates.length}
@@ -123,14 +140,15 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
           {/* 6-Region Stage Roadmap Grid */}
           <div>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#d4a44e', marginBottom: 8 }}>
-              ✦ 经典六大区域星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
+              ✦ 十大野外关卡 & 主城星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(215px, 100%), 1fr))', gap: 10 }}>
               {MAP_LIST.map((mid) => {
                 const m = MAPS[mid];
                 const isHere = snap.mapId === mid;
                 const run = snap.stages.find(s => s.id === mid);
-                const cleared = run && run.defeated === run.total;
+                const runClearedNow = !!(run && run.defeated === run.total);
+                const cleared = !!(run && (run.cleared || runClearedNow));
                 const bpReady = snap.hero.battlePower >= m.recommendedBp;
 
                 return (
@@ -170,15 +188,22 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                         {m.isSafeZone ? '安全区' : cleared ? '✓ 已通关' : `战力 ${m.recommendedBp}+`}
                       </span>
                     </div>
-                    <div style={{ fontSize: 11, color: '#d6c7a8', lineHeight: 1.45, flex: 1 }}>{m.subtitle}{run && <div>剩余 {run.total - run.defeated}/{run.total} · 推荐战力 {m.recommendedBp}</div>}</div>
+                    <div style={{ fontSize: 11, color: '#d6c7a8', lineHeight: 1.45, flex: 1 }}>
+                      {m.subtitle}
+                      {run && (
+                        <div>
+                          {runClearedNow && !isHere ? '可随时重进再战' : `剩余 ${run.total - run.defeated}/${run.total}`} · 推荐战力 {m.recommendedBp}
+                        </div>
+                      )}
+                    </div>
                     <button
-                      className={`gothic-btn ${isHere ? '' : 'gothic-btn-gold'}`}
+                      className={`gothic-btn ${isHere && !runClearedNow ? '' : 'gothic-btn-gold'}`}
                       onClick={() => {
                         onTeleport(mid);
                         onClose();
                       }}
                     >
-                      {isHere ? '✦ 传送回本图入口' : `⚡ 传送至 ${m.name}`}
+                      {isHere ? (runClearedNow ? '↻ 重新挑战本关' : '✦ 传送回本图入口') : `⚡ 传送至 ${m.name}`}
                     </button>
                   </div>
                 );

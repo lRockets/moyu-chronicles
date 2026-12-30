@@ -185,7 +185,7 @@ export function Handbook({ e, page, close, restore, open }: Props) {
         {tab===7 && <React.Suspense fallback={<p>正在加载联机大厅…</p>}><Online engine={e} restore={restore}/></React.Suspense>}
         {tab===8 && <>
           <h3>自动战斗</h3>
-          <p>关卡清空后停止挂机。野外升级保留生命比例，吸血每秒最多恢复 1.5% 生命。红药回复 25%，冷却 6 秒。</p>
+          <p>关卡清空后停止挂机；身边有怪时会自动攻击。脱战 6 秒后每秒自动回复 2% 生命，野外升级保留生命比例，吸血每秒最多恢复 1.5% 生命。红药回复 25%，冷却 6 秒，可在商城用金币购买。</p>
           <div className="hb-grid">
             {range('hp','生命药水阈值')}{range('mp','魔力药水阈值')}{range('radius','搜敌范围',' px',50)}
             <label>技能优先级<select value={cfg.order} onChange={ev=>change({order:ev.target.value})}>

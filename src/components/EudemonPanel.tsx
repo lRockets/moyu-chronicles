@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { EUDEMON_SPECIES, ITEM_CATALOG, QUALITY_META } from '../game/data';
+import { EUDEMON_SPECIES, GOLD_SHOP_ITEMS, ITEM_CATALOG, QUALITY_META } from '../game/data';
 import { canUseAsSubEudemon, EvolutionMode } from '../game/eudemonSystem';
 import { BatchEvolutionResult, RosterPet, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
 
@@ -33,6 +33,7 @@ interface Props {
   ) => BatchEvolutionResult | string;
   onBuyEgg: (speciesId: string) => string | null;
   onBuyItem: (itemId: string, msCost: number) => string | null;
+  onBuyGoldItem: (itemId: string, count?: number) => string | null;
 }
 
 const ROLE_LABELS: Record<string, { text: string; color: string }> = {
@@ -67,6 +68,7 @@ export const EudemonPanel: React.FC<Props> = ({
   onBatchEvolve,
   onBuyEgg,
   onBuyItem,
+  onBuyGoldItem,
 }) => {
   const [selectedPetId, setSelectedPetId] = useState<string>(snap.eudemons[0]?.id || '');
   const [evoMainId, setEvoMainId] = useState<string>(snap.eudemons[0]?.id || '');
@@ -851,11 +853,48 @@ export const EudemonPanel: React.FC<Props> = ({
         {/* ==================== TAB 4: MAGIC STONE SHOP (魔石幻兽行) ==================== */}
         {tab === 'shop' && (
           <div style={{ flex: 1, padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ fontSize: 12.5, color: '#fde68a' }}>
-              ◈ 当前持有魔石：<strong style={{ fontSize: 16, color: '#fbbf24' }}>{snap.hero.magicStones}</strong>（击杀野外怪物与定时 BOSS 均可爆落大量魔石）
+            <div style={{ fontSize: 12.5, color: '#fde68a', display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center' }}>
+              <span>◈ 当前持有魔石：<strong style={{ fontSize: 16, color: '#fbbf24' }}>{snap.hero.magicStones}</strong></span>
+              <span>🪙 当前持有金币：<strong style={{ fontSize: 16, color: '#fde047' }}>{snap.hero.gold.toLocaleString()}</strong></span>
             </div>
 
-            <div style={{ fontSize: 13, fontWeight: 900, color: '#d4a44e' }}>🥚 经典幻兽蛋专柜</div>
+            <div style={{ fontSize: 13, fontWeight: 900, color: '#d4a44e' }}>🧪 冒险药水补给（金币购买）</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
+              {Object.entries(GOLD_SHOP_ITEMS).map(([itemId, unitCost]) => {
+                const meta = ITEM_CATALOG[itemId];
+                if (!meta) return null;
+                const owned = snap.bag.find((b) => b.itemId === itemId)?.count || 0;
+                return (
+                  <div key={itemId} className="gothic-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ fontSize: 13, fontWeight: 900, color: QUALITY_META[meta.quality].color }}>
+                        {meta.icon} {meta.name}
+                      </div>
+                      <span style={{ fontSize: 11, color: '#d6c7a8' }}>持有 ×{owned}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#a89a82', lineHeight: 1.4, flex: 1 }}>{meta.description}</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="gothic-btn gothic-btn-gold"
+                        style={{ flex: 1, fontSize: 11.5 }}
+                        onClick={() => handleAction(onBuyGoldItem(itemId, 1), `成功购得【${meta.name}】×1！`)}
+                      >
+                        🪙 {unitCost} 买 1 瓶
+                      </button>
+                      <button
+                        className="gothic-btn"
+                        style={{ flex: 1, fontSize: 11.5 }}
+                        onClick={() => handleAction(onBuyGoldItem(itemId, 10), `成功购得【${meta.name}】×10！`)}
+                      >
+                        🪙 {(unitCost * 10).toLocaleString()} 买 10 瓶
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 900, color: '#d4a44e', marginTop: 4 }}>🥚 经典幻兽蛋专柜</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))', gap: 10 }}>
               {Object.values(EUDEMON_SPECIES).map((sp) => (
                 <div key={sp.id} className="gothic-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>

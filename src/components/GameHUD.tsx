@@ -117,9 +117,13 @@ export const GameHUD: React.FC<Props> = ({
       ? 'radial-gradient(circle, #102a25, #071211)'
       : mapId === 'swamp'
       ? 'radial-gradient(circle, #211230, #0d0716)'
-      : mapId === 'icefield'
+      : mapId === 'icefield' || mapId === 'frostpeak'
       ? 'radial-gradient(circle, #0e2842, #06101c)'
-      : mapId === 'abyss' || mapId === 'tower'
+      : mapId === 'sanctum'
+      ? 'radial-gradient(circle, #12234a, #070e22)'
+      : mapId === 'citadel'
+      ? 'radial-gradient(circle, #380e1d, #16040b)'
+      : mapId === 'abyss' || mapId === 'throne' || mapId === 'tower'
       ? 'radial-gradient(circle, #2e0d24, #0d0414)'
       : 'radial-gradient(circle, #381814, #140808)';
 

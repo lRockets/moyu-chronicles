@@ -208,9 +208,12 @@ const { act, dayId } = await vite.ssrLoadModule('/src/game/quests/journal.ts');
 const { backups } = await vite.ssrLoadModule('/src/game/save/backups.ts');
 const { incomingDamage } = await vite.ssrLoadModule('/src/game/combat/damage.ts');
 
-test('五关数量固定，关卡进度跨地图、重载保留，只有主动重开才能再次刷怪', () => {
+test('十关数量固定，清空停留不刷怪，首次通关仅提示一次，下次再进可重新挑战且不重复弹窗', () => {
   let e=fresh();
-  for(const [map,total] of Object.entries({treeheart:18,swamp:15,gobi:17,icefield:15,abyss:15})) {
+  for(const [map,total] of Object.entries({
+    treeheart:18,swamp:15,gobi:17,icefield:15,abyss:15,
+    volcano:16,frostpeak:16,citadel:17,sanctum:17,throne:18,
+  })) {
     e.enterMap(map);
     assert.equal(e.monsters.length,total);
     e.toggleAutoBattle();
@@ -223,15 +226,28 @@ test('五关数量固定，关卡进度跨地图、重载保留，只有主动�
     }
     assert.equal(e.autoBattle,false);
     assert.equal(e.stage.left,0);
+    assert.ok(e.stageClearNotice,'首次通关应提示一次');
+    e.dismissStageClearNotice();
+    assert.equal(e.stageClearNotice,null);
+
     e=restore();
+    assert.equal(e.monsters.length,0,'同图读档仍保持已清空状态');
+    assert.equal(e.stageClearNotice,null,'读档不应重复弹窗');
+    for(let i=0;i<1800;i++) e.update(.05,844,390);
+    assert.equal(e.monsters.length,0,'停留在已清空地图不会原地无限刷怪');
+
+    // 离开后下一次重新进入，自动开启新一轮满怪
     e.enterMap('cronus');
     e.enterMap(map);
-    assert.equal(e.monsters.length,0);
-    for(let i=0;i<1800;i++) e.update(.05,844,390);
-    assert.equal(e.monsters.length,0);
-    e.restartStage();
-    assert.equal(e.monsters.length,total);
+    assert.equal(e.monsters.length,total,'已通关地图下次进入应自动刷新怪物');
     assert.ok(e.monsters.some(m=>m.isBoss));
+
+    // 第二次清空不再重复弹窗
+    while(e.monsters.length) {
+      const m=e.monsters.find(m=>m.isTreasureGoblin) ?? e.monsters[0];
+      e.applyDamageToMonster(m,m.hp,false);
+    }
+    assert.equal(e.stageClearNotice,null,'已通关过的地图再次清空不再重复弹窗');
   }
 });
 
@@ -250,8 +266,8 @@ test('入侵最多额外四只，受伤怪同图传送不重置，坏进度拒�
   assert.equal(parseSave(JSON.stringify(payload)),null);
 });
 
-test('三职业真实接触掉血，合体总计最多分担35%，野外升级不回满，红药有冷却',()=>{
-  for(const job of ['warrior','mage','vampire']) {
+test('五职业真实接触掉血，合体总计最多分担35%，野外升级不回满，红药有冷却',()=>{
+  for(const job of ['warrior','mage','vampire','archer','gunner']) {
     const e=new Game(job,'测试');
     e.enterMap('treeheart');
     const m=e.monsters[0];
@@ -328,12 +344,12 @@ test('仓库按评分换装并分解旧装备，暂停保持战斗时间',()=>{
   e.update(.05,800,400);
   assert.equal(e.now(),time);
 });
-test('固定随机种子下三职业挂机会受伤、寻敌清关并停机，跨过旧刷新周期后仍无敌人',t=>{
+test('固定随机种子下五职业挂机会受伤、寻敌清关并停机，跨过旧刷新周期后仍无敌人',t=>{
   let seed=7, now=0;
   t.mock.method(Math,'random',()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296));
   t.mock.method(performance,'now',()=>now);
   t.mock.method(Date,'now',()=>1800000000000+now);
-  for(const job of ['warrior','mage','vampire']){
+  for(const job of ['warrior','mage','vampire','archer','gunner']){
     const e=new Game(job,'勇士');
     e.enterMap('treeheart');
     e.toggleAutoBattle();
@@ -402,4 +418,264 @@ test('低品质过滤只影响自动拾取，手动拾取和金币不受限',()=
   e.groundLoot.push({id:'test',category:'material',itemId:'hp_potion',quality:'normal',x:e.hero.x,y:e.hero.y,count:1});
   e.pickupAllNearbyLoot();
   assert.equal(e.getItemCount('hp_potion'),before+1);
+});
+
+test('野外脱战 6 秒后缓慢自动回血，战斗行为会重新打断计时',t=>{
+  let time=1000;
+  t.mock.method(performance,'now',()=>time);
+  const e=fresh();
+  e.enterMap('treeheart',80,80);
+  e.monsters=[];
+  e.rivals=[];
+  e.applyDamageToHero(500,50);
+  const hurtHp=e.hero.hp;
+  const fused=e.eudemons.find(p=>p.state==='fused');
+  const hurtPetHp=fused.hp;
+  assert.ok(hurtHp<e.hero.maxHp);
+
+  time+=5900;
+  e.update(0.05,844,390);
+  assert.equal(e.hero.hp,hurtHp);
+
+  time+=100;
+  for(let i=0;i<20;i++) {
+    time+=50;
+    e.update(0.05,844,390);
+  }
+  const gained=e.hero.hp-hurtHp;
+  assert.ok(gained>0 && gained<=e.hero.maxHp*0.025,'脱战超过 6 秒后应按约 2%/秒缓慢回血');
+  assert.ok(fused.hp>hurtPetHp,'存活合体幻兽也应随脱战缓慢回血');
+
+  const afterRegen=e.hero.hp;
+  e.applyDamageToHero(120,50);
+  const hurtAgain=e.hero.hp;
+  assert.ok(hurtAgain<afterRegen);
+  time+=3000;
+  e.update(0.05,844,390);
+  assert.equal(e.hero.hp,hurtAgain,'再次受击后 6 秒内不应继续回血');
+});
+
+test('商城可用金币购买圣血魔药和星蓝魔药并持久化，金币不足或非法参数拒绝',()=>{
+  const e=fresh();
+  const goldBefore=e.hero.gold;
+  const hpBefore=e.getItemCount('hp_potion');
+  const mpBefore=e.getItemCount('mp_potion');
+  assert.equal(e.buyItemWithGold('hp_potion',1),null);
+  assert.equal(e.buyItemWithGold('hp_potion',10),null);
+  assert.equal(e.buyItemWithGold('mp_potion',2),null);
+  assert.equal(e.getItemCount('hp_potion'),hpBefore+11);
+  assert.equal(e.getItemCount('mp_potion'),mpBefore+2);
+  assert.equal(e.hero.gold,goldBefore-150*11-120*2);
+  assert.equal(restore().getItemCount('hp_potion'),hpBefore+11);
+
+  e.hero.gold=100;
+  assert.match(e.buyItemWithGold('hp_potion',1),/金币不足/);
+  assert.equal(e.hero.gold,100);
+  assert.match(e.buyItemWithGold('unknown',1),/不存在/);
+  assert.match(e.buyItemWithGold('hp_potion',0),/无效/);
+});
+
+test('未开挂机时身边有怪会自动普攻，击杀后切下一只，远离或点空地走位不被拉回',t=>{
+  let time=1000;
+  t.mock.method(performance,'now',()=>time);
+  t.mock.method(Math,'random',()=>0.9);
+  const e=fresh();
+  e.enterMap('treeheart',800,800);
+  e.rivals=[];
+  e.monsters=e.monsters.slice(0,3);
+  const [near,nextNear,far]=e.monsters;
+  near.x=860; near.y=800; near.maxHp=near.hp=5000;
+  nextNear.x=870; nextNear.y=810; nextNear.maxHp=nextNear.hp=5000;
+  far.x=1500; far.y=1500;
+  const hp0=near.hp;
+
+  assert.equal(e.autoBattle,false);
+  time+=50;
+  e.update(0.05,844,390);
+  assert.equal(e.selectedTargetId,near.id);
+  assert.ok(near.hp<hp0,'未开挂机时身边有怪应自动攻击');
+
+  e.handleWorldClick(300,300);
+  assert.equal(e.selectedTargetId,null);
+  assert.equal(e.hero.targetX,300);
+  time+=50;
+  e.update(0.05,844,390);
+  assert.equal(e.hero.targetX,300,'点空地走位时不应被身边怪物重新拉回');
+
+  e.hero.x=800; e.hero.y=800; e.hero.targetX=null; e.hero.targetY=null;
+  e.selectedTargetId=near.id;
+  e.applyDamageToMonster(near,near.hp,false);
+  assert.equal(e.selectedTargetId,null);
+  e.hero.attackCd=0;
+  const nextHp0=nextNear.hp;
+  time+=50;
+  e.update(0.05,844,390);
+  assert.equal(e.selectedTargetId,nextNear.id,'打死当前怪后应自动切换攻击身边下一只怪');
+  assert.ok(nextNear.hp<nextHp0);
+
+  e.hero.x=200; e.hero.y=200; e.hero.targetX=null; e.hero.targetY=null;
+  e.selectedTargetId=null;
+  const farHp=far.hp;
+  time+=50;
+  e.update(0.05,844,390);
+  assert.equal(e.selectedTargetId,null,'远处怪物不应触发自动攻击');
+  assert.equal(far.hp,farHp);
+});
+
+test('牺牲时记录碑铭并播放演出特效，死亡画布可无错渲染且不推进战斗时间，复活触发圣光重燃',()=>{
+  const e=fresh();
+  e.enterMap('abyss');
+  e.applyDamageToHero(999999,500,{isBoss:true,source:'混沌魔皇'});
+  assert.ok(e.death);
+  assert.equal(e.death.source,'混沌魔皇');
+  assert.equal(e.death.mapName,MAPS.abyss.name);
+  assert.ok(e.death.epitaph.length>0);
+  assert.ok(e.slashes.length>=2);
+  assert.ok(e.chatLog.some(m=>m.text.includes('陨落碑铭')));
+
+  const wt=e.getWorldTime();
+  const shake0=e.screenShake;
+  e.updateDeathVfx(0.05,844,390);
+  assert.equal(e.getWorldTime(),wt,'死亡演出不应推进战斗世界时间');
+  assert.ok(e.screenShake<shake0);
+
+  const renderer=new MoyuRenderer();
+  const ctx=new Proxy({},{get:()=>()=>({addColorStop(){},width:80})});
+  renderer.render(ctx,e,844,390,1);
+
+  assert.ok(e.revive(true));
+  assert.equal(e.death,null);
+  assert.ok(e.slashes.some(s=>s.kind==='pillar'&&s.color==='#fde047'));
+  assert.ok(e.chatLog.some(m=>m.text.includes('圣光重生')));
+});
+
+test('金币和魔石在 380px 内落地后自动磁吸拾取，普通掉落不受磁铁影响',t=>{
+  let time=1000;
+  t.mock.method(performance,'now',()=>time);
+  const e=fresh();
+  e.enterMap('treeheart',800,800);
+  e.monsters=[];
+  e.rivals=[];
+  const gold0=e.hero.gold, ms0=e.hero.magicStones;
+  e.groundLoot.push(
+    {id:'g1',x:1080,y:800,startX:1080,startY:800,targetX:1080,targetY:800,spawnTime:time,itemId:'gold',name:'250 金币',category:'gold',count:250,quality:'normal'},
+    {id:'m1',x:800,y:1120,startX:800,startY:1120,targetX:800,targetY:1120,spawnTime:time,itemId:'ms',name:'35 魔石',category:'ms',count:35,quality:'divine'},
+    {id:'gem1',x:1060,y:800,startX:1060,startY:800,targetX:1060,targetY:800,spawnTime:time,itemId:'soul_stone',name:'灵魂晶石',category:'gem',count:1,quality:'elite'}
+  );
+
+  time+=200;
+  e.update(0.05,844,390);
+  assert.equal(e.hero.gold,gold0,'爆出落地前不应提前吸走');
+
+  time+=250;
+  for(let i=0;i<24;i++) {
+    time+=50;
+    e.update(0.05,844,390);
+  }
+  assert.equal(e.hero.gold,gold0+250,'范围内金币应被自动磁吸拾取');
+  assert.equal(e.hero.magicStones,ms0+35,'范围内魔石应被自动磁吸拾取');
+  assert.equal(e.groundLoot.length,1,'普通宝石仍留在地面等待靠近或一键拾取');
+  assert.equal(e.groundLoot[0].id,'gem1');
+});
+
+test('游侠职业普攻箭矢、裂风三连箭穿透、翡翠箭雨、追星贯日与存档恢复均正常',t=>{
+  let time=1000;
+  t.mock.method(performance,'now',()=>time);
+  t.mock.method(Math,'random',()=>0.5);
+  const e=new Game('archer','苍穹箭神');
+  assert.equal(e.hero.classId,'archer');
+  assert.equal(e.hero.equipment.weapon.name,'苍穹逐风长弓');
+  e.enterMap('treeheart',600,600);
+  e.rivals=[];
+  e.monsters=e.monsters.slice(0,2);
+  const [m1,m2]=e.monsters;
+  m1.x=760; m1.y=600; m1.maxHp=m1.hp=50000;
+  m2.x=860; m2.y=600; m2.maxHp=m2.hp=50000;
+
+  // 普攻发射追踪物理箭矢
+  e.selectedTargetId=m1.id;
+  e.triggerBasicAttack();
+  assert.equal(e.projectiles.length,1);
+  assert.equal(e.projectiles[0].kind,'arrow');
+  for(let i=0;i<10;i++) { time+=50; e.update(0.05,844,390); }
+  assert.ok(m1.hp<50000,'普攻箭矢应命中目标');
+
+  // 技能 1：裂风三连箭（3 支穿透箭穿过两个排队怪物）
+  m1.x=760; m1.y=600; m2.x=860; m2.y=600;
+  const m1Before=m1.hp, m2Before=m2.hp;
+  assert.ok(e.castSkill(0,0));
+  assert.ok(e.projectiles.filter(p=>p.kind==='arrow'&&p.pierce).length===3);
+  for(let i=0;i<12;i++) { time+=50; e.update(0.05,844,390); }
+  assert.ok(m1.hp<m1Before && m2.hp<m2Before,'穿透三连箭应击中路径上多个目标');
+
+  // 技能 2：翡翠箭雨 & 技能 3：追星贯日
+  m1.x=760; m1.y=600; m2.x=860; m2.y=600;
+  const m1Rain=m1.hp;
+  assert.ok(e.castSkill(1));
+  assert.ok(m1.hp<m1Rain,'翡翠箭雨应造成范围伤害');
+
+  const m2Snipe=m2.hp;
+  assert.ok(e.castSkill(2,0));
+  assert.ok(m2.hp<m2Snipe,'追星贯日应穿透打击直线上后排目标');
+
+  // 存档导出再导入
+  const imported=Game.importGame(e.exportSaveJson(),0);
+  assert.ok(imported instanceof Game);
+  assert.equal(imported.hero.classId,'archer');
+  assert.equal(imported.hero.name,'苍穹箭神');
+});
+
+test('枪手职业高速双枪子弹、烈焰霰弹、爆裂榴弹、魔导加农炮与存档恢复均正常',t=>{
+  let time=1000;
+  t.mock.method(performance,'now',()=>time);
+  t.mock.method(Math,'random',()=>0.5);
+  const e=new Game('gunner','暗夜枪神');
+  assert.equal(e.hero.classId,'gunner');
+  assert.equal(e.hero.equipment.weapon.name,'双子魔导左轮');
+  e.enterMap('treeheart',600,600);
+  e.rivals=[];
+  e.monsters=e.monsters.slice(0,2);
+  const [m1,m2]=e.monsters;
+  m1.x=740; m1.y=600; m1.maxHp=m1.hp=50000;
+  m2.x=830; m2.y=600; m2.maxHp=m2.hp=50000;
+
+  // 普攻发射高速魔导子弹
+  e.selectedTargetId=m1.id;
+  e.triggerBasicAttack();
+  assert.equal(e.projectiles.length,1);
+  assert.equal(e.projectiles[0].kind,'bullet');
+  for(let i=0;i<8;i++) { time+=50; e.update(0.05,844,390); }
+  assert.ok(m1.hp<50000,'普攻子弹应命中目标');
+
+  // 技能 1：烈焰霰弹（5 枚穿透散弹）
+  m1.x=740; m1.y=600; m2.x=830; m2.y=600;
+  const m1Shot=m1.hp, m2Shot=m2.hp;
+  assert.ok(e.castSkill(0,0));
+  assert.equal(e.projectiles.filter(p=>p.kind==='bullet'&&p.pierce).length,5);
+  for(let i=0;i<10;i++) { time+=50; e.update(0.05,844,390); }
+  assert.ok(m1.hp<m1Shot && m2.hp<m2Shot,'烈焰霰弹应命中扇形路径上的怪物');
+
+  // 技能 2：爆裂榴弹 & 技能 3：魔导加农炮
+  m1.x=740; m1.y=600; m2.x=830; m2.y=600;
+  const m1Gren=m1.hp;
+  assert.ok(e.castSkill(1));
+  assert.ok(m1.hp<m1Gren,'爆裂榴弹应造成范围伤害');
+
+  const m2Can=m2.hp;
+  assert.ok(e.castSkill(2,0));
+  assert.ok(m2.hp<m2Can,'魔导加农炮应穿透并爆破后排目标');
+
+  const imported=Game.importGame(e.exportSaveJson(),0);
+  assert.ok(imported instanceof Game);
+  assert.equal(imported.hero.classId,'gunner');
+  assert.equal(imported.hero.name,'暗夜枪神');
+});
+
+test('新手指引点击关闭后全局持久化，新建角色也不再显示',()=>{
+  const a=fresh();
+  assert.equal(a.journal.guide,0);
+  act(a,'guide',5);
+  assert.equal(a.journal.guide,5);
+  const b=new Game('gunner','二号角色');
+  assert.equal(b.journal.guide,5,'后续新建角色也不应再次弹出新手指引');
 });

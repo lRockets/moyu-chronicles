@@ -40,6 +40,12 @@ const SPRITE_FILES: Record<string, string> = {
   hero_vampire: './assets/sprites/hero_vampire.webp',
   hero_vampire_walk: './assets/sprites/hero_vampire_walk.webp',
   hero_vampire_atk: './assets/sprites/hero_vampire_atk.webp',
+  hero_archer: './assets/sprites/hero_archer.webp',
+  hero_archer_walk: './assets/sprites/hero_archer_walk.webp',
+  hero_archer_atk: './assets/sprites/hero_archer_atk.webp',
+  hero_gunner: './assets/sprites/hero_gunner.webp',
+  hero_gunner_walk: './assets/sprites/hero_gunner_walk.webp',
+  hero_gunner_atk: './assets/sprites/hero_gunner_atk.webp',
 
   // NPC & Eudemons
   npc_royal: './assets/sprites/npc_royal.webp',
@@ -84,6 +90,11 @@ const MAP_PRIORITY_SPRITES: Record<string, string[]> = {
   gobi: ['prop_rock', 'prop_brazier', 'prop_pillar', 'mob_wolf', 'mob_hell_knight', 'boss_barlog'],
   icefield: ['prop_ice_spire', 'prop_rock', 'prop_pillar', 'mob_ice_guard', 'mob_wolf', 'boss_ice_dragon'],
   abyss: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor'],
+  volcano: ['prop_rock', 'prop_brazier', 'mob_wolf', 'mob_hell_knight', 'boss_barlog'],
+  frostpeak: ['prop_ice_spire', 'prop_pillar', 'prop_statue', 'mob_wolf', 'mob_ice_guard', 'boss_ice_dragon'],
+  citadel: ['prop_swamp_ruin', 'prop_pillar', 'prop_brazier', 'prop_statue', 'mob_swamp_witch', 'mob_hell_knight', 'boss_lich'],
+  sanctum: ['prop_pillar', 'prop_statue', 'prop_ice_spire', 'mob_fallen_angel', 'mob_wraith', 'boss_spider'],
+  throne: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor'],
   tower: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_goblin', 'mob_hell_knight', 'mob_ice_guard', 'mob_fallen_angel', 'boss_barlog', 'boss_ice_dragon', 'boss_demon_emperor'],
 };
 
@@ -268,7 +279,7 @@ export class MoyuRenderer {
     ctx.scale(options?.scaleX ?? 1, options?.scaleY ?? 1);
 
     if (options?.hurtFlash) {
-      ctx.filter = 'brightness(2.6) contrast(1.1) saturate(0.3)';
+      ctx.filter = 'brightness(1.45) contrast(1.06)';
     } else if (options?.glowColor) {
       ctx.shadowColor = options.glowColor;
       ctx.shadowBlur = options.glowBlur ?? 16;
@@ -280,13 +291,16 @@ export class MoyuRenderer {
 
   public render(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, w: number, h: number, zoom = 1) {
     const t = engine.getWorldTime();
+    const ritualT = engine.death ? Math.max(0, (Date.now() - engine.death.at) / 1000) : 0;
+    const shakePhase = engine.death ? t + ritualT : t;
     const mapDef = MAPS[engine.mapId];
     const viewW = w / zoom;
     const viewH = h / zoom;
 
-    const shakeAmp = Math.min(5.5, engine.screenShake);
-    const shakeX = shakeAmp > 0.15 ? Math.sin(t * 58) * shakeAmp : 0;
-    const shakeY = shakeAmp > 0.15 ? Math.cos(t * 47) * shakeAmp * 0.6 : 0;
+    const shakeCap = engine.death ? 5.0 : 3.0;
+    const shakeAmp = Math.min(shakeCap, engine.screenShake);
+    const shakeX = shakeAmp > 0.25 ? Math.sin(shakePhase * 32) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0.25 ? Math.cos(shakePhase * 25) * shakeAmp * 0.55 : 0;
     const camX = Number.isFinite(engine.cameraX) ? engine.cameraX : 0;
     const camY = Number.isFinite(engine.cameraY) ? engine.cameraY : 0;
     // Cull before depth sorting. Padding includes the sprite, nameplate, glow and camera shake.
@@ -414,17 +428,82 @@ export class MoyuRenderer {
 
     // 6. Projectiles
     engine.projectiles.forEach((p) => {
-      if (!visible(p, p.radius * 3 + 10)) return;
+      if (!visible(p, p.radius * 3 + 24)) return;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.radius * 2.2);
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.4, p.color);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius * 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === 'arrow') {
+        const ang =
+          p.vx !== undefined && p.vy !== undefined
+            ? Math.atan2(p.vy, p.vx)
+            : Math.atan2(p.ty - p.y, p.tx - p.x);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+
+        // Glowing wind trail
+        const trail = ctx.createLinearGradient(-34, 0, 12, 0);
+        trail.addColorStop(0, 'rgba(16, 185, 129, 0)');
+        trail.addColorStop(0.65, p.color);
+        trail.addColorStop(1, '#ffffff');
+        ctx.strokeStyle = trail;
+        ctx.lineWidth = p.isCrit ? 4.2 : 3.0;
+        ctx.beginPath();
+        ctx.moveTo(-34, 0);
+        ctx.lineTo(12, 0);
+        ctx.stroke();
+
+        // Arrowhead star tip
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(15, 0);
+        ctx.lineTo(5, -4.5);
+        ctx.lineTo(8, 0);
+        ctx.lineTo(5, 4.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fletching feathers
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-16, 0);
+        ctx.lineTo(-22, -4.5);
+        ctx.moveTo(-16, 0);
+        ctx.lineTo(-22, 4.5);
+        ctx.stroke();
+      } else if (p.kind === 'bullet') {
+        const ang =
+          p.vx !== undefined && p.vy !== undefined
+            ? Math.atan2(p.vy, p.vx)
+            : Math.atan2(p.ty - p.y, p.tx - p.x);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+
+        const streak = ctx.createLinearGradient(-26, 0, 8, 0);
+        streak.addColorStop(0, 'rgba(168, 85, 247, 0)');
+        streak.addColorStop(0.55, p.color);
+        streak.addColorStop(1, '#ffffff');
+        ctx.strokeStyle = streak;
+        ctx.lineWidth = p.isCrit ? 5.2 : 3.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-26, 0);
+        ctx.lineTo(8, 0);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(6, 0, 5.5, 2.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.radius * 2.2);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.4, p.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     });
 
@@ -810,6 +889,125 @@ export class MoyuRenderer {
 
     ctx.save();
     ctx.translate(hero.x + attackLungeX, hero.y + attackLungeY);
+
+    if (engine.death) {
+      const ritualT = Math.max(0, (Date.now() - engine.death.at) / 1000);
+      const fall = Math.min(1, ritualT / 0.65);
+      const easeFall = 1 - Math.pow(1 - fall, 3);
+      const soulRise = Math.min(1, Math.max(0, (ritualT - 0.25) / 1.3));
+      const soulHover = Math.sin(ritualT * 2.2) * 5;
+
+      // Fading crimson-ash funeral ring on the ground
+      ctx.save();
+      ctx.scale(1, 0.52);
+      const deadGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, 62);
+      deadGrad.addColorStop(0, 'rgba(185, 28, 28, 0.42)');
+      deadGrad.addColorStop(0.65, 'rgba(127, 29, 29, 0.18)');
+      deadGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = deadGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 62, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([10, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 44 + Math.sin(ritualT * 1.6) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.beginPath();
+      ctx.ellipse(faceLeft ? -8 : 8, 6, 36, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Fallen hero silhouette tilting onto the battlefield
+      if (standSprite) {
+        this.drawAnchoredSprite(ctx, standSprite, 114, {
+          flipX: faceLeft,
+          offsetY: easeFall * 22,
+          tilt: easeFall * (faceLeft ? -1.32 : 1.32),
+          alpha: 0.9 - easeFall * 0.42,
+        });
+      }
+
+      // Gothic memorial sword planted beside the fallen hero
+      if (easeFall > 0.25) {
+        const swordAlpha = Math.min(1, (easeFall - 0.25) / 0.75);
+        ctx.save();
+        ctx.globalAlpha = swordAlpha;
+        ctx.translate(faceLeft ? 20 : -20, 4);
+        ctx.rotate(faceLeft ? 0.1 : -0.1);
+
+        // Blade
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.moveTo(-3.5, -52);
+        ctx.lineTo(3.5, -52);
+        ctx.lineTo(2, 0);
+        ctx.lineTo(-2, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gold crossguard & pommel
+        ctx.fillStyle = '#d4a44e';
+        ctx.fillRect(-14, -55, 28, 4.5);
+        ctx.fillRect(-2.5, -69, 5, 14);
+        ctx.beginPath();
+        ctx.arc(0, -71, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Soft shrine glow at the hilt
+        const hiltGlow = ctx.createRadialGradient(0, -54, 1, 0, -54, 24);
+        hiltGlow.addColorStop(0, 'rgba(253, 224, 71, 0.55)');
+        hiltGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+        ctx.fillStyle = hiltGlow;
+        ctx.beginPath();
+        ctx.arc(0, -54, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Ascending ethereal soul wisp rising from the hero
+      if (soulRise > 0 && standSprite) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const beamGrad = ctx.createLinearGradient(0, 6, 0, -165);
+        beamGrad.addColorStop(0, `rgba(226, 232, 240, ${(0.28 * soulRise).toFixed(3)})`);
+        beamGrad.addColorStop(0.55, `rgba(253, 230, 138, ${(0.16 * soulRise).toFixed(3)})`);
+        beamGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(-18, -165, 36, 171);
+
+        this.drawAnchoredSprite(ctx, standSprite, 108, {
+          flipX: faceLeft,
+          offsetY: -18 - soulRise * 34 + soulHover,
+          alpha: soulRise * (0.28 + Math.sin(ritualT * 2.8) * 0.06),
+          glowColor: '#e2e8f0',
+          glowBlur: 22,
+        });
+        ctx.restore();
+      }
+
+      // Memorial nameplate
+      const topY = -108 - soulRise * 12;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+      ctx.font = '800 11.5px "Noto Serif SC", serif';
+      ctx.strokeText('† 英魂陨落于此 †', 0, topY - 14);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText('† 英魂陨落于此 †', 0, topY - 14);
+      ctx.font = '800 13.5px "Noto Serif SC", serif';
+      ctx.strokeText(hero.name, 0, topY + 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(hero.name, 0, topY + 2);
+
+      ctx.restore();
+      return;
+    }
 
     // 1. Foot Battle-Power / Soul-Level Spinning Magic Halo
     ctx.save();
@@ -1254,24 +1452,50 @@ export class MoyuRenderer {
     ctx.fill();
 
     const mobImg = this.sprites.get(this.getMonsterSpriteKey(m.shape));
-    const attackSwing = m.attackCd > (m.isBoss ? 0.85 : 1.05) ? (faceLeft ? -0.12 : 0.12) : 0;
+    const cdTotal = m.isBoss ? 1.15 : 1.35;
+    const atkElapsed = cdTotal - m.attackCd;
+    const isStriking = atkElapsed >= 0 && atkElapsed < 0.34 && m.attackCd > 0;
+    const strikePulse = isStriking ? Math.sin((atkElapsed / 0.34) * Math.PI) : 0;
+    const isWindingUp = m.aiState === 'chase' && m.attackCd > 0 && m.attackCd <= 0.28;
+    const lungeAmp = isStriking ? (m.isBoss ? 34 : 24) * strikePulse : isWindingUp ? -6 : 0;
+    const lungeX = Math.cos(m.facing) * lungeAmp;
+    const lungeY = Math.sin(m.facing) * lungeAmp * 0.65;
+    const attackSwing = isStriking
+      ? (faceLeft ? -0.28 : 0.28) * strikePulse
+      : isWindingUp
+      ? faceLeft ? 0.1 : -0.1
+      : 0;
+
+    ctx.save();
+    ctx.translate(lungeX, lungeY);
     if (mobImg) {
       this.drawAnchoredSprite(ctx, mobImg, m.isTreasureGoblin ? 92 : targetH, {
         flipX: faceLeft,
         offsetY: -bob,
         tilt: walkTilt + attackSwing,
-        scaleX: (1 + Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
-        scaleY: (1 - Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1),
+        scaleX: (1 + Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1) * (1 + strikePulse * 0.14),
+        scaleY: (1 - Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1) * (1 - strikePulse * 0.08),
         hurtFlash: m.hurtFlash > 0,
-        glowColor: m.isTreasureGoblin ? '#fde047' : m.enraged ? '#ef4444' : m.isBoss ? m.color : undefined,
-        glowBlur: m.isTreasureGoblin ? 26 : m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
+        glowColor: isStriking
+          ? '#ef4444'
+          : isWindingUp
+          ? '#f97316'
+          : m.isTreasureGoblin
+          ? '#fde047'
+          : m.enraged
+          ? '#ef4444'
+          : m.isBoss
+          ? m.color
+          : undefined,
+        glowBlur: isStriking ? 26 : isWindingUp ? 16 : m.isTreasureGoblin ? 26 : m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
       });
     } else {
-      ctx.fillStyle = m.color;
+      ctx.fillStyle = isStriking ? '#ef4444' : m.color;
       ctx.beginPath();
       ctx.arc(0, -30, m.radius, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
 
     if (m.isTreasureGoblin) {
       // Golden shimmer ring under fleeing Treasure Goblin + live escape countdown
@@ -1347,10 +1571,25 @@ export class MoyuRenderer {
     const qMeta = QUALITY_META[loot.quality];
     const elapsed = clock - loot.spawnTime;
     const bounceT = Math.min(1, elapsed / 420);
-    const arcZ = Math.sin(bounceT * Math.PI) * 58;
+    const arcZ = loot.magnetized ? 14 : Math.sin(bounceT * Math.PI) * 58;
 
     ctx.save();
     ctx.translate(loot.x, loot.y);
+
+    if (loot.magnetized) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glowColor = loot.category === 'ms' ? '#fbbf24' : '#fde047';
+      const mg = ctx.createRadialGradient(0, -arcZ - 6, 1, 0, -arcZ - 6, 18);
+      mg.addColorStop(0, '#ffffff');
+      mg.addColorStop(0.45, glowColor + 'cc');
+      mg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, -arcZ - 6, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     if (loot.category !== 'gold') {
       const beamH =
@@ -1515,6 +1754,48 @@ export class MoyuRenderer {
       ctx.beginPath();
       ctx.arc(0, 0, s.radius * (0.3 + progress * 0.75), 0, Math.PI * 2);
       ctx.stroke();
+    } else if (s.kind === 'bolt' && s.tx !== undefined && s.ty !== undefined) {
+      const dx = s.tx - s.x;
+      const dy = s.ty - s.y;
+      const headT = Math.min(1, progress * 1.65);
+      const tailT = Math.max(0, headT - 0.55);
+      const sx = dx * tailT;
+      const sy = dy * tailT - 34;
+      const ex = dx * headT;
+      const ey = dy * headT - 34;
+
+      const beamGrad = ctx.createLinearGradient(sx, sy, ex, ey);
+      beamGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      beamGrad.addColorStop(0.55, s.color);
+      beamGrad.addColorStop(1, '#ffffff');
+      ctx.strokeStyle = beamGrad;
+      ctx.lineWidth = 7 * alpha;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Bright missile core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 6 * alpha, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Impact ring at hero
+      if (headT >= 0.7) {
+        const hitProg = (headT - 0.7) / 0.3;
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.scale(1, 0.6);
+        ctx.strokeStyle = s.secondaryColor;
+        ctx.lineWidth = 4 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * (0.35 + hitProg * 0.65), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (s.kind === 'shatter') {
       // Crystalline fused-shield shatter explosion!
       ctx.strokeStyle = s.color;
@@ -1641,13 +1922,13 @@ export class MoyuRenderer {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // Low-HP Arterial Crimson Breathing Vignette (<= 35% HP)
+    // Low-HP Arterial Crimson Breathing Vignette (<= 35% HP, gentle pulse)
     const hpRatio = engine.hero.hp / Math.max(1, engine.hero.maxHp);
-    if (hpRatio <= 0.35 && !MAPS[engine.mapId].isSafeZone) {
+    if (hpRatio <= 0.35 && !MAPS[engine.mapId].isSafeZone && !engine.death) {
       const danger = (0.35 - hpRatio) / 0.35;
-      const beat = 0.5 + 0.5 * Math.sin(t * 7.5);
-      const alpha = Math.min(0.62, 0.18 + danger * 0.28 + beat * 0.16);
-      const lowGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.32, w / 2, h / 2, Math.max(w, h) * 0.72);
+      const beat = 0.5 + 0.5 * Math.sin(t * 2.8);
+      const alpha = Math.min(0.34, 0.12 + danger * 0.14 + beat * 0.08);
+      const lowGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.74);
       lowGrad.addColorStop(0, 'rgba(0,0,0,0)');
       lowGrad.addColorStop(1, `rgba(185, 28, 28, ${alpha.toFixed(3)})`);
       ctx.fillStyle = lowGrad;
@@ -1655,22 +1936,79 @@ export class MoyuRenderer {
     }
 
     const isXpActive = engine.now() < engine.hero.xpActiveUntil;
-    if (isXpActive || engine.hero.xpEnergy >= 100) {
-      const pulse = 0.14 + Math.sin(t * 7) * 0.08;
-      const edgeGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.72);
+    if ((isXpActive || engine.hero.xpEnergy >= 100) && !engine.death) {
+      const pulse = 0.07 + Math.sin(t * 2.4) * 0.035;
+      const edgeGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.48, w / 2, h / 2, Math.max(w, h) * 0.74);
       edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
       edgeGrad.addColorStop(
         1,
-        isXpActive ? `rgba(251, 191, 36, ${pulse + 0.1})` : `rgba(220, 38, 38, ${pulse})`
+        isXpActive ? `rgba(251, 191, 36, ${pulse + 0.06})` : `rgba(220, 38, 38, ${pulse})`
       );
       ctx.fillStyle = edgeGrad;
       ctx.fillRect(0, 0, w, h);
     }
 
-    if (engine.screenFlashAlpha > 0) {
+    if (engine.death) {
+      const ritualT = Math.max(0, (Date.now() - engine.death.at) / 1000);
+      const fade = Math.min(1, ritualT / 1.1);
+      const pulse = 0.5 + 0.5 * Math.sin(ritualT * 1.9);
+
+      // Somber desaturated dusk veil
+      ctx.fillStyle = `rgba(10, 8, 14, ${(0.52 * fade).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+
+      // Deep crimson ceremonial vignette
+      const deadVig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.22, w / 2, h / 2, Math.max(w, h) * 0.72);
+      deadVig.addColorStop(0, 'rgba(0,0,0,0)');
+      deadVig.addColorStop(0.65, `rgba(45, 8, 14, ${(0.36 * fade).toFixed(3)})`);
+      deadVig.addColorStop(1, `rgba(110, 14, 22, ${((0.64 + pulse * 0.12) * fade).toFixed(3)})`);
+      ctx.fillStyle = deadVig;
+      ctx.fillRect(0, 0, w, h);
+
+      // Drifting funeral ashes / soul motes
       ctx.save();
-      ctx.globalAlpha = engine.screenFlashAlpha;
-      ctx.fillStyle = engine.screenFlashColor;
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 18; i++) {
+        const seed = i * 97.3;
+        const px = ((seed * 3.1 + Math.sin(ritualT * 0.7 + i) * 28) % w + w) % w;
+        const py = ((h - ((ritualT * (18 + (i % 5) * 6) + seed * 7) % (h + 40))) + h + 40) % (h + 40) - 20;
+        const r = 1.2 + (i % 3) * 0.7;
+        ctx.fillStyle = i % 4 === 0
+          ? `rgba(253, 224, 71, ${(0.38 * fade).toFixed(3)})`
+          : `rgba(226, 232, 240, ${(0.32 * fade).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Cinematic widescreen letterbox bars closing in
+      const barH = Math.round(Math.min(46, h * 0.075) * fade);
+      if (barH > 0) {
+        ctx.fillStyle = '#040206';
+        ctx.fillRect(0, 0, w, barH);
+        ctx.fillRect(0, h - barH, w, barH);
+        ctx.fillStyle = `rgba(212, 164, 78, ${(0.35 * fade).toFixed(3)})`;
+        ctx.fillRect(0, barH - 1, w, 1);
+        ctx.fillRect(0, h - barH, w, 1);
+      }
+    }
+
+    if (engine.screenFlashAlpha > 0) {
+      // Edge-only flash vignette so the center battlefield always stays razor-sharp
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.55, engine.screenFlashAlpha);
+      const flashGrad = ctx.createRadialGradient(
+        w / 2,
+        h / 2,
+        Math.min(w, h) * 0.34,
+        w / 2,
+        h / 2,
+        Math.max(w, h) * 0.76
+      );
+      flashGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      flashGrad.addColorStop(1, engine.screenFlashColor);
+      ctx.fillStyle = flashGrad;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }

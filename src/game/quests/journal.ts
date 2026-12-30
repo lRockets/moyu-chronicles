@@ -24,7 +24,11 @@ export const medals = [
 ] as const;
 export const gifts = ['magic_soul_stone','egg_spirit_o','soul_stone','lucky_clover','bp_gem','egg_spirit_xo','egg_miracle_dragon'];
 export const branches: Record<HeroClassId, string[]> = {
-  warrior: ['狂刃', '铁壁', '疾斩'], mage: ['雷霆', '冰甲', '星流'], vampire: ['血怒', '血盾', '瞬影'],
+  warrior: ['狂刃', '铁壁', '疾斩'],
+  mage: ['雷霆', '冰甲', '星流'],
+  vampire: ['血怒', '血盾', '瞬影'],
+  archer: ['鹰眼', '灵佑', '御风'],
+  gunner: ['火控', '护甲', '装填'],
 };
 export const events = ['深渊入侵', '双倍掉落', '神秘商人'];
 export const eventId = (now = Date.now()) => Math.floor(now / 600000);
@@ -38,12 +42,20 @@ export const routes = [
 function daily(hero: HeroState) {
   return { day: dayId(), start: activities.map(([key]) => hero[key]), claimed: [] as number[], chest: false };
 }
+export const GUIDE_DISMISSED_KEY = 'moyu_guide_dismissed_v1';
+export function isGuideDismissed() {
+  try { return globalThis.localStorage?.getItem(GUIDE_DISMISSED_KEY) === '1'; } catch { return false; }
+}
+export function markGuideDismissed() {
+  try { globalThis.localStorage?.setItem(GUIDE_DISMISSED_KEY, '1'); } catch { /* ignore */ }
+}
+
 export function createJournal(hero: HeroState, pets: Eudemon[]) {
   return {
     daily: daily(hero), signDay: -1, streak: 0, titles: [] as number[], title: -1,
     known: [...new Set(pets.map(p => p.speciesId))], talents: [0, 0, 0], gear: [] as EquipmentItem[],
     mission: null as null | { pet: string; route: number; ready: number },
-    merchant: -1, invasion: -1, guide: 0, settings: { ...defaults },
+    merchant: -1, invasion: -1, guide: isGuideDismissed() ? 5 : 0, settings: { ...defaults },
   };
 }
 export type Journal = ReturnType<typeof createJournal>;
@@ -164,7 +176,10 @@ export function act(e: Engine, action: Action, i = 0, petId = ''): string {
       j.invasion = eventId();
       message = '前往树心城外，击败入侵精英';
       break;
-    case 'guide': j.guide = i; break;
+    case 'guide':
+      j.guide = i;
+      if (i >= 5) markGuideDismissed();
+      break;
     case 'home': e.autoBattle = false; e.enterMap('cronus'); return '已回城';
   }
   if (['talent', 'reset', 'best', 'equip'].includes(action)) e.recalcHeroStats();

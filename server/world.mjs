@@ -9,7 +9,7 @@ export function check(ok, msg) {
 }
 export const member = (state,id) => state.players.find(p => p.id === id);
 export function createPlayer(id, name, realm, job) {
-  check(realms.includes(realm) && ['warrior','mage','vampire'].includes(job), '请选择区服和职业');
+  check(realms.includes(realm) && ['warrior','mage','vampire','archer','gunner'].includes(job), '请选择区服和职业');
   return {id, name, realm, job, power: 50, coins: 300, inventory: [4,2,1], friends: [],
     requests: [], guild: '', wins: 0, lastChat: 0, result: ''};
 }
@@ -80,7 +80,7 @@ function hit(s,p,room,skill,now) {
   me.ready = now + 900;
   if (burst) me.ultimate = now+4500;
   const atk = 65 + Math.min(110, p.power);
-  const raw = Math.round(atk * (burst ? (p.job==='mage'?2.45:2.2) : guard ? .38 : 1));
+  const raw = Math.round(atk * (burst ? (p.job==='mage'?2.45:p.job==='gunner'?2.38:p.job==='archer'?2.35:2.2) : guard ? .38 : p.job==='gunner'?1.1:p.job==='archer'?1.08:1));
   const dmg = Math.min(opponent.hp,opponent.shield ? Math.ceil(raw * .28) : raw);
   opponent.hp -= dmg;
   if (opponent !== room) opponent.shield=false;

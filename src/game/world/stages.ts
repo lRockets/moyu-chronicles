@@ -1,6 +1,17 @@
 import type { MapId } from '../types';
 
-export const fields = ['treeheart','swamp','gobi','icefield','abyss'] as const;
+export const fields = [
+  'treeheart',
+  'swamp',
+  'gobi',
+  'icefield',
+  'abyss',
+  'volcano',
+  'frostpeak',
+  'citadel',
+  'sanctum',
+  'throne',
+] as const;
 type Field = typeof fields[number];
 type Spawn = [string, number, number];
 const group = (id: string, points: number[][]): Spawn[] =>
@@ -64,9 +75,64 @@ export const spawns: Record<Field, Spawn[]> = {
     ]),
     ['boss_demon_emperor', 1890, 800],
   ],
+  volcano: [
+    ...group('magma_wolf', [
+      [540, 520], [680, 760], [600, 1020], [880, 460], [960, 880],
+      [1120, 600], [1080, 1060], [1260, 820],
+    ]),
+    ...group('flame_warden', [
+      [1380, 500], [1520, 740], [1440, 1060], [1680, 520], [1740, 1040],
+      [2020, 600], [2060, 960],
+    ]),
+    ['boss_ignis', 1880, 780],
+  ],
+  frostpeak: [
+    ...group('frost_stalker', [
+      [540, 540], [700, 760], [620, 1040], [900, 480], [960, 920],
+      [1140, 620], [1120, 1080], [1280, 800],
+    ]),
+    ...group('glacier_sentinel', [
+      [1400, 520], [1540, 760], [1460, 1060], [1700, 520], [1740, 1060],
+      [2040, 580], [2060, 960],
+    ]),
+    ['boss_frostqueen', 1880, 790],
+  ],
+  citadel: [
+    ...group('blood_witch', [
+      [520, 520], [680, 740], [600, 1020], [880, 460], [940, 900],
+      [1120, 580], [1100, 1060], [1260, 780],
+    ]),
+    ...group('shadow_templar', [
+      [1380, 500], [1520, 740], [1420, 1040], [1660, 480], [1720, 1060],
+      [1960, 560], [2040, 860], [1980, 1120],
+    ]),
+    ['boss_dracula', 1890, 800],
+  ],
+  sanctum: [
+    ...group('celestial_fallen', [
+      [540, 520], [700, 740], [620, 1040], [900, 460], [960, 900],
+      [1140, 600], [1120, 1080], [1280, 800],
+    ]),
+    ...group('astral_arbiter', [
+      [1400, 500], [1540, 760], [1460, 1060], [1680, 500], [1740, 1060],
+      [2000, 560], [2060, 880], [1960, 1120],
+    ]),
+    ['boss_lucifer', 1900, 800],
+  ],
+  throne: [
+    ...group('divine_seraph', [
+      [520, 500], [680, 740], [580, 1040], [880, 460], [940, 900],
+      [1120, 580], [1080, 1080], [1260, 760], [1220, 440],
+    ]),
+    ...group('chaos_praetorian', [
+      [1400, 500], [1540, 760], [1460, 1060], [1680, 500], [1740, 1060],
+      [2000, 540], [2080, 820], [2000, 1100],
+    ]),
+    ['boss_chaos', 1920, 800],
+  ],
 };
 export const invasion: Spawn[] = Array.from({length:4}, (_,i) => ['green_goblin',620+i*46,720+i*42]);
-export function newStage() { return { defeated: [] as number[], bonus: false, invasion: false }; }
+export function newStage(cleared = false) { return { defeated: [] as number[], bonus: false, invasion: false, cleared }; }
 export type Stage = ReturnType<typeof newStage>;
 export type Stages = Partial<Record<Field, Stage>>;
 export function isField(id: MapId): id is Field { return Object.hasOwn(spawns,id); }
@@ -75,6 +141,7 @@ export function validStages(value: Stages) {
   return !!value && typeof value === 'object' && !Array.isArray(value) &&
     Object.entries(value).every(([id,run]) => isField(id as MapId) && run &&
       typeof run.bonus === 'boolean' && typeof run.invasion === 'boolean' &&
+      (run.cleared === undefined || typeof run.cleared === 'boolean') &&
       (!run.invasion || id === 'treeheart') && Array.isArray(run.defeated) &&
       new Set(run.defeated).size === run.defeated.length &&
       run.defeated.every(i=>Number.isInteger(i) && i>=0 && i<count(id as Field,run)));

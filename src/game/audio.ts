@@ -725,6 +725,173 @@ class SoundManager {
     });
   }
 
+  public playHeroFall() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+
+    // Deep Gothic cathedral toll (D2 + fifth + bronze overtones)
+    [
+      { freq: 73.42, gain: 0.22, dur: 2.3, type: 'triangle' as OscillatorType },
+      { freq: 110.0, gain: 0.14, dur: 1.9, type: 'sine' as OscillatorType },
+      { freq: 146.83, gain: 0.11, dur: 1.7, type: 'triangle' as OscillatorType },
+      { freq: 218.5, gain: 0.065, dur: 1.35, type: 'sine' as OscillatorType },
+      { freq: 293.66, gain: 0.045, dur: 1.05, type: 'sine' as OscillatorType },
+    ].forEach(({ freq, gain: peak, dur, type }) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.985, now + dur);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(900, now);
+      lp.frequency.exponentialRampToValueAtTime(240, now + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    });
+
+    // Descending elegy triad (A3 -> F3 -> D3)
+    [220.0, 174.61, 146.83].forEach((freq, idx) => {
+      const start = now + 0.22 + idx * 0.24;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.075, start + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.85);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.9);
+    });
+  }
+
+  public playRevive() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+
+    // Warm sanctuary bass anchor
+    const bass = ctx.createOscillator();
+    bass.type = 'triangle';
+    bass.frequency.setValueAtTime(146.83, now);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.001, now);
+    bg.gain.linearRampToValueAtTime(0.11, now + 0.08);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+    bass.connect(bg);
+    bg.connect(out);
+    bass.start(now);
+    bass.stop(now + 1.2);
+
+    // Rising sacred revival arpeggio (D major)
+    [293.66, 369.99, 440.0, 587.33, 739.99].forEach((freq, i) => {
+      const start = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.1, start + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.65);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.7);
+    });
+  }
+
+  public playArrowShot(heavy = false) {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('arrow', 50)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+
+    // Bowstring twang
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 360 : 480, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 115 : 165, now + (heavy ? 0.14 : 0.08));
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(heavy ? 0.12 : 0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.16 : 0.095));
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.17 : 0.1));
+
+    // Crisp wind whoosh
+    if (this.noiseBuf) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(heavy ? 2200 : 2800, now);
+      bp.frequency.exponentialRampToValueAtTime(900, now + 0.12);
+      bp.Q.value = 1.6;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(heavy ? 0.09 : 0.055, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      noise.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      noise.start(now);
+      noise.stop(now + 0.14);
+    }
+  }
+
+  public playGunshot(heavy = false) {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('gun', heavy ? 70 : 40)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+
+    // Punchy powder thump
+    const osc = ctx.createOscillator();
+    osc.type = heavy ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 185 : 290, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 36 : 58, now + (heavy ? 0.22 : 0.09));
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(heavy ? 0.16 : 0.1, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.25 : 0.11));
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.26 : 0.12));
+
+    // Sharp metallic crack
+    if (this.noiseBuf) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(heavy ? 1200 : 2100, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + (heavy ? 0.18 : 0.08));
+      bp.Q.value = 1.1;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(heavy ? 0.14 : 0.09, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.09));
+      noise.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      noise.start(now);
+      noise.stop(now + (heavy ? 0.21 : 0.1));
+    }
+  }
+
   public playError() {
     const ctx = this.ensureSfxCtx();
     if (!ctx) return;

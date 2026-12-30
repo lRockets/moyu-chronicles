@@ -1,5 +1,5 @@
 import { Handbook, combatText, tips } from './components/Handbook';
-import { act, hints, refreshDay } from './game/quests/journal';
+import { act, hints, isGuideDismissed, refreshDay } from './game/quests/journal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CharacterCreate } from './components/CharacterCreate';
 import { EudemonPanel, EudemonTab } from './components/EudemonPanel';
@@ -272,6 +272,7 @@ export default function App() {
       if (engineRef.current !== engine || hiddenAt !== null) return;
       rafId = requestAnimationFrame(frame);
       const cfg = engine.journal.settings;
+      const deathCinema = !!(engine.death && !exitRef.current?.open && !panelRef.current && !engine.pendingOfflineReward);
       const paused = !!(exitRef.current?.open || panelRef.current || engine.death || engine.pendingOfflineReward);
       engine.setPaused(paused);
       if (now + 1 < nextFrame) return;
@@ -286,7 +287,13 @@ export default function App() {
           quality = cfg.quality;
           handleResize();
         }
-        if (paused) {
+        if (deathCinema) {
+          engine.updateDeathVfx(dt, width / z, height / z);
+          if (now - lastTick >= 250) {
+            lastTick = now;
+            refreshDay(engine.journal, engine.hero);
+          }
+        } else if (paused) {
           if (now - lastTick < 250) return;
           lastTick = now;
           refreshDay(engine.journal, engine.hero);
@@ -543,7 +550,10 @@ export default function App() {
     return null;
   };
   const report = engine.report;
-  const guide = j.guide;
+  const showGuide = !isGuideDismissed() && j.guide < tips.length;
+  const dismissGuide = () => {
+    if (showGuide) act(engine, 'guide', tips.length);
+  };
   const stage = engine.stage;
   const { forge, ...rewards } = hints(engine);
 
@@ -556,6 +566,7 @@ export default function App() {
         style={{ display: 'block', cursor: 'crosshair' }}
         onPointerDown={(e) => {
           if (modal) return;
+          if (showGuide) dismissGuide();
           const rect = e.currentTarget.getBoundingClientRect();
           const z = zoomRef.current;
           const wx = (e.clientX - rect.left) / z + engine.cameraX;
@@ -637,6 +648,7 @@ export default function App() {
           onBatchEvolve={(mId, mode, clov) => engine.batchEvolveEudemon(mId, mode, clov)}
           onBuyEgg={(spId) => engine.buyEggFromShop(spId)}
           onBuyItem={(itemId, cost) => engine.buyItemFromShop(itemId, cost)}
+          onBuyGoldItem={(itemId, count) => engine.buyItemWithGold(itemId, count)}
         />
       )}
 
@@ -696,22 +708,36 @@ export default function App() {
         />
       )}
 
-      {!modal && !engine.death && !engine.pendingOfflineReward && stage?.left === 0 &&
+      {!modal && !engine.death && !engine.pendingOfflineReward && engine.stageClearNotice &&
         <section className="gothic-panel hb-clear">
-          <b>本关已清空 · {stage.total}/{stage.total}</b>
+          <b>首次通关 · {engine.stageClearNotice.total}/{engine.stageClearNotice.total}</b>
           <div className="hb-actions">
             {!!engine.groundLoot.length && <button className="gothic-btn" onClick={()=>{engine.pickupAllNearbyLoot(Infinity);engine.saveGame();}}>全部拾取</button>}
             <button className="gothic-btn" onClick={()=>engine.restartStage()}>重新挑战</button>
-            {stage.next && <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.enterMap(stage.next)}>下一关</button>}
+            {engine.stageClearNotice.next && <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.enterMap(engine.stageClearNotice!.next!)}>下一关</button>}
             <button className="gothic-btn" onClick={()=>act(engine,'home')}>回城</button>
+            <button className="gothic-btn" onClick={()=>engine.dismissStageClearNotice()}>关闭</button>
           </div>
         </section>}
-      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !report && !snap?.tower && guide < tips.length && (
-        <div className="gothic-panel hb-guide">
-          <b>新手指引　{guide+1}/{tips.length}</b><p>{tips[guide]}</p>
+      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !report && !snap?.tower && showGuide && (
+        <div
+          className="gothic-panel hb-guide"
+          style={{ cursor: 'pointer' }}
+          onClick={dismissGuide}
+        >
+          <b>新手指引</b>
+          <p>{tips[0]}</p>
           <div className="hb-actions">
-            <button className="gothic-btn" onClick={()=>act(engine,'guide',5)}>跳过</button>
-            <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'guide',guide+1)}>{guide===4?'完成':'下一步'}</button>
+            <button
+              type="button"
+              className="gothic-btn gothic-btn-gold"
+              onClick={(e) => {
+                e.stopPropagation();
+                dismissGuide();
+              }}
+            >
+              知道了
+            </button>
           </div>
         </div>
       )}
@@ -723,15 +749,63 @@ export default function App() {
         <button className="gothic-btn" onClick={()=>setModal({kind:'book',page:8})}>战斗设置</button>
         <button className="gothic-btn" onClick={requestExit}>退出游戏</button>
       </div></div>}
-      {engine.death && !engine.pendingOfflineReward && <div className="hb-mask" style={{zIndex:70}}><div className="gothic-panel hb-pop">
-        <h2>勇士倒下了</h2>
-        {!!engine.death.damage && <p>受到「{engine.death.source}」的攻击，最后一击造成 {engine.death.damage} 点伤害。</p>}
-        <p>复活后恢复生命与魔力，获得 3 秒保护。当前有 {engine.hero.magicStones} 魔石。</p>
-        <div className="hb-actions">
-          <button className="gothic-btn" onClick={()=>engine.revive(false)}>免费回城复活</button>
-          <button className="gothic-btn gothic-btn-gold" disabled={engine.hero.magicStones<20} onClick={()=>engine.revive(true)}>原地复活 · 20 魔石</button>
+      {engine.death && !engine.pendingOfflineReward && (
+        <div
+          key={engine.death.at}
+          className={`death-ritual-mask${Date.now() - engine.death.at > 1500 ? ' instant' : ''}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="death-ritual-title"
+        >
+          <div className="death-ritual-card">
+            <div className="death-ritual-crest" aria-hidden="true">
+              <span />
+              <i>✝</i>
+              <span />
+            </div>
+            <div className="death-ritual-sub">亚 特 战 史 · 陨 落 碑 铭</div>
+            <h2 id="death-ritual-title" className="death-ritual-title">英 魂 陨 落</h2>
+            <p className="death-ritual-epitaph">「{engine.death.epitaph}」</p>
+
+            <div className="death-ritual-plaque">
+              <div className="death-ritual-row">
+                <span>陨落勇士</span>
+                <b>{engine.hero.nobilityTitle} · {engine.hero.name}（Lv.{engine.hero.level} · 战力 {engine.hero.battlePower}）</b>
+              </div>
+              <div className="death-ritual-row">
+                <span>陨落之地</span>
+                <b>{engine.death.mapName}</b>
+              </div>
+              {!!engine.death.damage && (
+                <div className="death-ritual-row">
+                  <span>致命一击</span>
+                  <b className="death-ritual-dmg">{engine.death.source} · -{engine.death.damage.toLocaleString()}</b>
+                </div>
+              )}
+              <div className="death-ritual-row">
+                <span>重燃神佑</span>
+                <b>满血满蓝复苏 · 全幻兽归位 · 3 秒圣光无敌</b>
+              </div>
+            </div>
+
+            <div className="death-ritual-actions">
+              <button type="button" className="gothic-btn death-btn-sanctuary" onClick={() => engine.revive(false)}>
+                <span>🏰 魂归卡诺萨圣泉</span>
+                <small>免费回城复活</small>
+              </button>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-gold death-btn-reignite"
+                disabled={engine.hero.magicStones < 20}
+                onClick={() => engine.revive(true)}
+              >
+                <span>✦ 圣光原地重燃</span>
+                <small>消耗 20 魔石（当前 {engine.hero.magicStones}）</small>
+              </button>
+            </div>
+          </div>
         </div>
-      </div></div>}
+      )}
       {report && !modal && !engine.death && <details className="gothic-panel hb-report">
         <summary>战报 · {report.name}　{report.seconds.toFixed(1)} 秒 ▾</summary>
         <p>{report.won?'归属胜出':'参与击杀'}　伤害 {report.damage}　DPS {report.dps}　幻兽 {report.pets}</p>

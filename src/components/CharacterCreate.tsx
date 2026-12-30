@@ -10,11 +10,13 @@ interface Props {
   onDeleteSlot: (slotIndex: number) => void;
 }
 
-const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'vampire'];
+const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'vampire', 'archer', 'gunner'];
 const DEFAULT_NAMES: Record<HeroClassId, string> = {
   warrior: '亚特战神',
   mage: '星陨法神',
   vampire: '猩红血皇',
+  archer: '苍穹箭神',
+  gunner: '暗夜枪神',
 };
 
 export const CharacterCreate: React.FC<Props> = ({
@@ -235,18 +237,18 @@ export const CharacterCreate: React.FC<Props> = ({
           minHeight: 0,
         }}
       >
-        {/* Left: 3 Class Cards */}
+        {/* Left: 5 Class Cards */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: compactLandscape ? 4 : 10 }}>
           {!compactLandscape && (
             <div style={{ fontSize: 12.5, color: '#d4a44e', fontWeight: 700, letterSpacing: '0.08em' }}>
-              ✦ 新建角色至【槽位 {targetSlot + 1}】· 选择三大经典职业（支持 3 职业同时存档！）
+              ✦ 新建角色至【槽位 {targetSlot + 1}】· 选择五大经典职业（支持 3 槽独立存档！）
             </div>
           )}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gap: compactLandscape ? 8 : 12,
+              gridTemplateColumns: compactLandscape ? 'repeat(5, 1fr)' : 'repeat(3, 1fr)',
+              gap: compactLandscape ? 5 : 9,
               alignItems: 'start',
             }}
           >
@@ -278,7 +280,7 @@ export const CharacterCreate: React.FC<Props> = ({
                     style={{
                       position: 'relative',
                       width: '100%',
-                      aspectRatio: compactLandscape ? '1 / 0.95' : '3 / 3.85',
+                      aspectRatio: compactLandscape ? '1 / 1.1' : '4 / 3.25',
                       overflow: 'hidden',
                     }}
                   >
