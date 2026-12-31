@@ -475,9 +475,10 @@ export const GameHUD: React.FC<Props> = React.memo(({
     );
 
   // Shared combat HUD for touch, rotated and desktop layouts.
-  const renderMinimapBox = (wPx: number, hPx: number) => (
+  const renderMinimapBox = (wPx: number | string, hPx: number | string, compactDots = false) => (
       <div
         onClick={(e) => {
+          e.stopPropagation();
           const local = toStageLocal(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), rotation);
           closePanel();
           onMinimapClick(
@@ -485,29 +486,33 @@ export const GameHUD: React.FC<Props> = React.memo(({
             (local.y / Math.max(1, local.height)) * mapDef.height
           );
         }}
+        title="点击小地图任意位置自动前往"
         style={{
-          width: wPx,maxWidth:"100%",maxHeight:"100%",
+          width: wPx,
+          maxWidth: '100%',
+          maxHeight: '100%',
           height: hPx,
           background: minimapBg,
           border: '1px solid #9a7432',
-          borderRadius: 3,
+          borderRadius: 4,
           position: 'relative',
           overflow: 'hidden',
+          cursor: 'crosshair',
         }}
       >
         {snap.minimapPets.map((pet, i) => (
-          <div key={'pet'+i} style={{position:'absolute',left: (pet.x/mapDef.width)*100+'%',top:(pet.y/mapDef.height)*100+'%',width:4,height:4,background:'#4ade80',borderRadius:'50%'}}/>
+          <div key={'pet'+i} style={{position:'absolute',left: (pet.x/mapDef.width)*100+'%',top:(pet.y/mapDef.height)*100+'%',width: compactDots ? 3.5 : 4,height: compactDots ? 3.5 : 4,background:'#4ade80',borderRadius:'50%',transform:'translate(-50%, -50%)'}}/>
         ))}
         {mapDef.portals.map((p) => (
-          <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
+          <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: compactDots ? 5.5 : 6.5, height: compactDots ? 5.5 : 6.5, borderRadius: '50%', background: p.color, boxShadow: `0 0 4px ${p.color}`, transform: 'translate(-50%, -50%)' }} />
         ))}
         {snap.minimapMonsters.map((m, i) => (
-          <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
+          <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? (compactDots ? 6 : 7.5) : (compactDots ? 3 : 3.5), height: m.isBoss || m.isGoblin ? (compactDots ? 6 : 7.5) : (compactDots ? 3 : 3.5), borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', boxShadow: m.isBoss || m.isGoblin ? '0 0 5px #fbbf24' : undefined, transform: 'translate(-50%, -50%)' }} />
         ))}
         {snap.minimapRivals.map((r, i) => (
-          <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
+          <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: compactDots ? 4.5 : 5, height: compactDots ? 4.5 : 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
         ))}
-        <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
+        <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: compactDots ? 6 : 7, height: compactDots ? 6 : 7, borderRadius: '50%', background: '#fff', border: '1.5px solid #fbbf24', boxShadow: '0 0 6px #fde047', transform: 'translate(-50%, -50%)' }} />
       </div>
     );
 
@@ -560,9 +565,45 @@ export const GameHUD: React.FC<Props> = React.memo(({
         {renderTowerHud()}
         {bossBanner && <div className="boss-banner" style={{color:bossBanner.color}}>{bossBanner.text}</div>}
       </div>
-      <div className="combat-info">
-        {stats && <div className="hb-mini">{stats}</div>}
-        {renderComboMeter()}
+      <div className="combat-right-stack">
+        <section className="combat-minimap" aria-label="常驻小地图">
+          <div className="combat-minimap-head">
+            <span>
+              {snap.minimapMonsters.length > 0 ? `${snap.minimapMonsters.length} 敌` : '安全区'}
+              {boss && ` · 首领${bearing}`}
+            </span>
+            <div>
+              <button
+                type="button"
+                title="关卡 / 魔塔传送"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closePanel();
+                  onOpenModal('map');
+                }}
+              >
+                关卡
+              </button>
+              <button
+                type="button"
+                title="放大地图"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPanel('map');
+                }}
+              >
+                放大
+              </button>
+            </div>
+          </div>
+          <div className="combat-minimap-canvas">
+            {renderMinimapBox('100%', '100%', true)}
+          </div>
+        </section>
+        <div className="combat-info">
+          {stats && <div className="hb-mini">{stats}</div>}
+          {renderComboMeter()}
+        </div>
       </div>
       {panel === 'menu' && <section className="combat-drawer combat-menu gothic-panel" aria-label="游戏菜单">
         {renderStageStepper()}
