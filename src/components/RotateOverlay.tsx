@@ -61,7 +61,7 @@ export const RotateOverlay: React.FC<Props> = ({ onEnterLandscape, onPlayPortrai
         </button>
 
         <div style={{ fontSize: 11, color: '#9e8f75', lineHeight: 1.45 }}>
-          进入后随时可在右上角「更多」或「设置」中切换横/竖屏及翻转横屏方向（±90°）。
+          点左上角头像查看任务和幻兽。右上角「菜单」可以切换横竖屏、翻转方向或退出游戏。
         </div>
       </div>
     </div>

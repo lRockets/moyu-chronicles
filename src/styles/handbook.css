@@ -286,7 +286,6 @@
 .sweep-note{position:sticky;top:0;grid-column:1/-1;z-index:3;padding:10px;background:#243624;color:#d3ffd2}
 .hb-layout{margin:10px 0;position:relative;width:214px;height:196px;border-radius:12px;background:#140e17;outline:1px solid #916f42}
 .hb-layout button{position:absolute;border-radius:50%;touch-action:none;font-weight:bold;border-width:2px}
-.zoom-trigger{position:absolute;right:0;bottom:0;width:25px;height:25px;z-index:1;background:#241729dc;color:#ffdf97;font-size:17px;cursor:pointer;border:1px solid #957241;border-radius:4px}
 .map-detail{grid-template-columns:minmax(0,1fr);width:min(92%,450px);height:min(90%,330px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:12px;gap:8px;color:#f9d68d;font-size:12px;text-align:center}
 .map-detail>div:last-child{display:flex;align-items:center;justify-content:space-between}
 .stage-root.stage-soft-rotated .hb-guide,.stage-root:not(.stage-portrait) .hb-guide{width:min(360px,36%);top:50%;bottom:auto;transform:translate(-50%,-50%)}

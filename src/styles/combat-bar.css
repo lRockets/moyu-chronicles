@@ -1,0 +1,215 @@
+/* The logical stage can be rotated independently of the phone's viewport. */
+.combat-bar {
+  --top: max(6px, var(--safe-top));
+  --left: max(8px, var(--safe-left));
+  --right: max(8px, var(--safe-right));
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  container-type: inline-size;
+  font-size: 12px;
+}
+.combat-vitals,
+.combat-actions,
+.combat-target {
+  position: absolute;
+  top: var(--top);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.combat-vitals,
+.combat-actions button {
+  pointer-events: auto;
+  height: 38px;
+  padding: 0 9px;
+  color: #ffe7b0;
+  background: linear-gradient(#211a22ed, #0d0913e8);
+  border: 1px solid #b99452;
+  border-radius: 7px;
+  box-shadow:
+    0 2px 5px #0007,
+    inset 0 0 0 2px #0b07136e;
+  font: 700 12px/1.1 system-ui;
+  cursor: pointer;
+}
+.combat-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  position: relative;
+  min-width: 38px;
+}
+.combat-actions {
+  right: var(--right);
+}
+.combat-actions small {
+  display: block;
+  font-size: 10px;
+  color: #fff3d6;
+}
+.combat-actions button:active,
+.combat-bar button[aria-expanded='true'] {
+  background: #563a22;
+  border-color: #f8ce76;
+}
+.combat-bar .hb-dot {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.combat-vitals {
+  left: var(--left);
+  width: 182px;
+  padding: 3px 4px;
+  gap: 6px;
+}
+.combat-vitals[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.combat-vitals img {
+  border-radius: 50%;
+  border: 1px solid #cca462;
+  width: 30px;
+  height: 30px;
+  object-fit: cover;
+}
+.combat-meters {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.combat-meters span {
+  white-space: nowrap;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  font: 700 11px/1.1 system-ui;
+  color: #fff;
+}
+.combat-meters b {
+  color: #ffd88c;
+}
+.combat-meters i {
+  height: 6px;
+  display: block;
+  background: #49232f;
+  border-radius: 2px;
+}
+.combat-meters i i {
+  height: 100%;
+  background: linear-gradient(90deg, #af1621, #ff5a4a);
+}
+.combat-meters > i:last-child {
+  height: 4px;
+  background: #182647;
+}
+.combat-meters i:last-child i {
+  background: linear-gradient(90deg, #2359ce, #50d2ff);
+}
+.combat-info {
+  position: absolute;
+  top: calc(var(--top) + 43px);
+  right: var(--right);
+  text-align: right;
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+}
+.combat-target {
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: column;
+  width: min(380px, 100% - 450px - var(--left) - var(--right));
+}
+.combat-target .boss-banner {
+  font-weight: 800;
+  font-size: 11px;
+  text-shadow: 0 1px 3px black;
+  background: #201118d9;
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+.combat-bar .combat-drawer {
+  position: absolute;
+  top: calc(var(--top) + 43px);
+  pointer-events: auto;
+  width: min(302px, 100% - var(--left) - var(--right));
+  max-height: calc(100% - var(--top) - 52px - var(--safe-bottom));
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  z-index: 2;
+}
+.combat-drawer > * {
+  flex: none;
+}
+.combat-profile {
+  left: var(--left);
+}
+.combat-menu {
+  right: var(--right);
+}
+.combat-menu .stage-stepper {
+  align-self: center;
+}
+.combat-menu > div:last-child {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.combat-menu .gothic-btn {
+  position: relative;
+  min-height: 36px;
+  padding: 5px 2px;
+  font-size: 12px;
+}
+.combat-menu .gothic-btn:last-child {
+  color: #ffafa1;
+  border-color: #a54637;
+}
+.combat-log {
+  font-size: 11px;
+  line-height: 1.55;
+}
+@container (max-width: 760px) {
+  .combat-target {
+    top: calc(var(--top) + 42px);
+    width: min(340px, 95%);
+  }
+  .combat-info {
+    max-width: 28%;
+  }
+}
+@container (max-width: 500px) {
+  .combat-vitals {
+    width: min(166px, 100% - 154px - var(--left) - var(--right));
+    gap: 3px;
+  }
+  .combat-vitals svg,
+  .combat-actions button:first-child span {
+    display: none;
+  }
+  .combat-actions button {
+    padding: 0 7px;
+  }
+  .combat-meters span {
+    font-size: 10px;
+  }
+  .combat-info {
+    top: calc(var(--top) + 118px);
+    max-width: 70%;
+  }
+}
+@container (max-width: 350px) {
+  .combat-meters b {
+    display: none;
+  }
+}

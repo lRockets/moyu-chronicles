@@ -1,3 +1,5 @@
+import { ChevronDown, Map as MapIcon, Menu, Pause, X } from 'lucide-react';
+import '../styles/combat-bar.css';
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
@@ -76,15 +78,27 @@ export const GameHUD: React.FC<Props> = React.memo(({
   onMinimapClick,
 }) => {
   const cfg = snap.settings;
-  const quick = <>
-    <button type="button" className="hb-launch" style={{padding:isMobile?'5px 7px':'6px 8px',fontSize:isMobile?11:12,minHeight:28}}
-      onClick={()=>{setMobileMenuOpen(false);onBook(0);}} title="冒险手册 [J]">手册{hasReward && <i className="hb-dot"/>}</button>
-    <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onPause}>暂停</button>
-    <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onHome}>回城</button>
-  </>;
-  const [expanded,expand]=useState(false);
-  const simple=snap.settings.simple;
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [panel, setPanel] = useState<'profile' | 'menu' | 'map' | null>(null);
+  const expanded = panel === 'map';
+  const simple = cfg.simple;
+  const closePanel = () => setPanel(null);
+  const barRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!panel) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!barRef.current?.contains(event.target as Node)) setPanel(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.code === 'Escape') event.stopImmediatePropagation();
+      if (!['Enter', 'Space', 'Tab', 'ShiftLeft', 'ShiftRight'].includes(event.code)) setPanel(null);
+    };
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [panel]);
   const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, stageGuide, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const mapDef = MAPS[mapId];
@@ -142,7 +156,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
       ? 'radial-gradient(circle, #2e0d24, #0d0414)'
       : 'radial-gradient(circle, #381814, #140808)';
 
-  const renderStageStepper = (compact: boolean) => {
+  const renderStageStepper = () => {
     if(simple||tower)return null;
     const curStageIdx = snap.stages.findIndex((s) => s.id === mapId);
     const recStageIdx = stageGuide.recommendedStageId
@@ -155,17 +169,17 @@ export const GameHUD: React.FC<Props> = React.memo(({
 
     return (
       <div
-        className={`stage-stepper ${compact ? 'stage-stepper-compact' : ''}`}
+        className="stage-stepper stage-stepper-compact"
         role="button"
         tabIndex={0}
         onClick={() => {
-          setMobileMenuOpen(false);
+          closePanel();
           onOpenModal('map');
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            setMobileMenuOpen(false);
+            closePanel();
             onOpenModal('map');
           }
         }}
@@ -217,20 +231,18 @@ export const GameHUD: React.FC<Props> = React.memo(({
     );
   };
 
-  const renderStageGuideBar = (compact: boolean) => {
-    if (mapId === 'cronus' || bossBanner || tower) return null;
-    if (compact && selectedTarget) return null;
-    if (!compact && selectedTarget?.isBoss) return null;
+  const renderStageGuideBar = () => {
+    if (mapId === 'cronus' || tower) return null;
     const isBossMode = stageGuide.kind === 'slay_boss';
 
     return (
       <div
-        className={`stage-guide-banner ${compact ? 'stage-guide-compact' : ''} ${
+        className={`stage-guide-banner stage-guide-compact ${
           isBossMode ? 'stage-guide-boss' : stageGuide.kind === 'stage_clear' ? 'stage-guide-clear' : ''
         }`}
         style={{ borderColor: stageGuide.accentColor }}
       >
-        <span className="stage-guide-text">{compact ? stageGuide.mobileText : stageGuide.desktopText}</span>
+        <span className="stage-guide-text">{stageGuide.mobileText}</span>
         <button
           type="button"
           className="stage-guide-go"
@@ -238,7 +250,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
             borderColor: stageGuide.accentColor,
             color: isBossMode ? '#fecdd3' : '#fef08a',
           }}
-          onClick={onFollowGuide}
+          onClick={()=>{closePanel(); onFollowGuide()}}
         >
           {stageGuide.actionLabel}
         </button>
@@ -246,44 +258,45 @@ export const GameHUD: React.FC<Props> = React.memo(({
     );
   };
 
-  const renderTowerHud = (compact: boolean) =>
+  const renderTowerHud = () =>
     tower && (
       <div
         className="gothic-panel"
         style={{
-          padding: compact ? '4px 9px' : '6px 14px',
+          padding: '4px 9px',
           borderColor: tower.floorCleared ? '#fde047' : '#c084fc',
           display: 'flex',
           alignItems: 'center',
-          gap: compact ? 7 : 12,
+          gap: 5,
+          flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100%',
           pointerEvents: 'auto',
           background: 'linear-gradient(90deg, rgba(46,16,78,0.92), rgba(16,10,28,0.94))',
         }}
       >
-        <span style={{ fontSize: compact ? 10.5 : 12.5, fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 10.5, fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
           {tower.trial || '🗼 魔塔第 '+tower.floor+' 层'}
         </span>
-        <span style={{ fontSize: compact ? 9.5 : 11, color: '#e9d5ff', whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 9.5, color: '#e9d5ff', whiteSpace: 'nowrap' }}>
           {tower.floorCleared ? '✦ 本层已清空！' : `剩余敌人：${tower.remainingEnemies}`}
         </span>
         {tower.floorCleared ? (
           <button
             type="button"
             className="gothic-btn gothic-btn-gold"
-            style={{ padding: compact ? '2px 8px' : '4px 10px', fontSize: compact ? 10 : 11.5 }}
+            style={{ padding: '2px 8px', fontSize: 10 }}
             onClick={onAdvanceTower}
           >
             ⚡ 下一层 (第{tower.floor + 1}层)
           </button>
         ) : (
-          <span style={{ fontSize: compact ? 9 : 10.5, color: '#fbbf24', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 9, color: '#fbbf24', whiteSpace: 'nowrap' }}>
             {tower.trial?'':'最高 '+tower.maxFloor+' 层'}
           </span>
         )}
         <button
           type="button"
           className="gothic-btn"
-          style={{ padding: compact ? '2px 6px' : '3px 8px', fontSize: compact ? 9.5 : 10.5 }}
+          style={{ padding: '2px 6px', fontSize: 9.5 }}
           onClick={onExitTower}
         >
           回城
@@ -291,13 +304,13 @@ export const GameHUD: React.FC<Props> = React.memo(({
       </div>
     );
 
-  const renderComboMeter = (compact: boolean) =>
+  const renderComboMeter = () =>
     hero.comboCount >= 2 && (
       <div
         style={{
           pointerEvents: 'none',
           textAlign: 'right',
-          padding: compact ? '3px 8px' : '5px 12px',
+          padding: '3px 8px',
           borderRadius: 6,
           background: 'linear-gradient(90deg, rgba(10,6,18,0.18), rgba(14,8,24,0.82))',
           borderRight: `3px solid ${comboColor}`,
@@ -305,7 +318,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
       >
         <div
           style={{
-            fontSize: compact ? 17 : 26,
+            fontSize: 17,
             fontWeight: 900,
             lineHeight: 1,
             color: comboColor,
@@ -314,14 +327,14 @@ export const GameHUD: React.FC<Props> = React.memo(({
           }}
         >
           {hero.comboCount}{' '}
-          <span style={{ fontSize: compact ? 10 : 12, fontStyle: 'normal', letterSpacing: '0.08em' }}>COMBO</span>
+          <span style={{ fontSize: 10, fontStyle: 'normal', letterSpacing: '0.08em' }}>COMBO</span>
         </div>
         {snap.comboBonusPct > 0 && (
-          <div style={{ fontSize: compact ? 9 : 10.5, fontWeight: 800, color: '#fde047', marginTop: 2 }}>
+          <div style={{ fontSize: 9, fontWeight: 800, color: '#fde047', marginTop: 2 }}>
             {hero.comboCount >= 100 ? '★战神连斩 ' : ''}伤害+{snap.comboBonusPct}%
           </div>
         )}
-        <div style={{ width: compact ? 68 : 96, height: 3, background: 'rgba(255,255,255,0.18)', borderRadius: 2, marginLeft: 'auto', marginTop: 3, overflow: 'hidden' }}>
+        <div style={{ width: 68, height: 3, background: 'rgba(255,255,255,0.18)', borderRadius: 2, marginLeft: 'auto', marginTop: 3, overflow: 'hidden' }}>
           <div
             style={{
               width: `${Math.min(100, (hero.comboTimer / 4.2) * 100)}%`,
@@ -333,20 +346,14 @@ export const GameHUD: React.FC<Props> = React.memo(({
       </div>
     );
 
-  const renderTargetBar = (compact: boolean) =>
+  const renderTargetBar = () =>
     selectedTarget && (
       <div
         className="gothic-panel"
         style={{
-          width: compact
-            ? isPortraitPlay
-              ? 'min(340px, 100%)'
-              : 'min(235px, calc(var(--stage-w, 100vw) - 445px))'
-            : selectedTarget.isBoss
-            ? 'min(360px, calc(var(--stage-w, 100vw) - 520px))'
-            : 'min(275px, calc(var(--stage-w, 100vw) - 520px))',
-          minWidth: compact ? 168 : 220,
-          padding: compact ? '4px 8px' : '7px 11px',
+          width: 'min(230px, 100%)',
+          minWidth: 0,
+          padding: '4px 8px',
           borderColor: selectedTarget.isTreasureGoblin
             ? '#fde047'
             : selectedTarget.isBoss
@@ -359,7 +366,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            fontSize: compact ? 10.5 : 12.5,
+            fontSize: 10.5,
             gap: 4,
           }}
         >
@@ -392,14 +399,14 @@ export const GameHUD: React.FC<Props> = React.memo(({
           </span>
           <span
             style={{
-              fontSize: compact ? 9.5 : 11,
+              fontSize: 9.5,
               fontWeight: 800,
               color: hero.battlePower >= selectedTarget.battlePower ? '#4ade80' : '#f87171',
               whiteSpace: 'nowrap',
             }}
           >
             战{selectedTarget.battlePower}
-            {!compact &&
+            {!isMobile &&
               (hero.battlePower - selectedTarget.battlePower <= -12
                 ? ' (压制!)'
                 : hero.battlePower - selectedTarget.battlePower >= 15
@@ -409,12 +416,12 @@ export const GameHUD: React.FC<Props> = React.memo(({
         </div>
         <div
           style={{
-            height: compact ? 8 : 11,
+            height: 8,
             background: '#09050a',
             border: '1px solid rgba(212,164,78,0.45)',
             borderRadius: 3,
             overflow: 'hidden',
-            marginTop: compact ? 3 : 5,
+            marginTop: 3,
             position: 'relative',
           }}
         >
@@ -435,7 +442,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: compact ? 8 : 9.5,
+              fontSize: 8,
               fontWeight: 800,
               color: '#fff',
               textShadow: '0 1px 2px #000',
@@ -451,7 +458,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
               justifyContent: 'space-between',
               alignItems: 'center',
               marginTop: 3,
-              fontSize: compact ? 8.5 : 10,
+              fontSize: 8.5,
               fontWeight: 800,
               color: selectedTarget.leadingRace ? '#4ade80' : '#fb7185',
             }}
@@ -467,12 +474,12 @@ export const GameHUD: React.FC<Props> = React.memo(({
       </div>
     );
 
-  // ==================== MOBILE ARPG HUD (LANDSCAPE / SOFT-ROTATED / PORTRAIT) ====================
+  // Shared combat HUD for touch, rotated and desktop layouts.
   const renderMinimapBox = (wPx: number, hPx: number) => (
       <div
         onClick={(e) => {
           const local = toStageLocal(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), rotation);
-          expand(false);
+          closePanel();
           onMinimapClick(
             (local.x / Math.max(1, local.width)) * mapDef.width,
             (local.y / Math.max(1, local.height)) * mapDef.height
@@ -488,7 +495,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
           overflow: 'hidden',
         }}
       >
-        {!expanded && <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>}
+        {snap.minimapPets.map((pet, i) => (
+          <div key={'pet'+i} style={{position:'absolute',left: (pet.x/mapDef.width)*100+'%',top:(pet.y/mapDef.height)*100+'%',width:4,height:4,background:'#4ade80',borderRadius:'50%'}}/>
+        ))}
         {mapDef.portals.map((p) => (
           <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
         ))}
@@ -504,644 +513,81 @@ export const GameHUD: React.FC<Props> = React.memo(({
 
   const boss=snap.minimapMonsters.find(m=>m.isBoss);
   const bearing=boss?['东','东南','南','西南','西','西北','北','东北'][(8+Math.round(Math.atan2(boss.y-hero.y,boss.x-hero.x)*4/Math.PI))%8]:'';
-  const detail=expanded&&<div className="hb-mask" style={{pointerEvents:'auto'}} onClick={()=>expand(false)}>
+  const detail=expanded&&<div className="hb-mask" style={{pointerEvents:'auto'}} onClick={closePanel}>
     <div className="gothic-panel map-detail" onClick={ev=>ev.stopPropagation()}>
       <div>{tower?.trial||mapDef.name} · {progress || snap.minimapMonsters.length+' 名敌人'} {boss&&' · 首领在'+bearing+'方'}</div>
       {renderMinimapBox(420,225)}
-      <div>白点代表自己，点击地图前往 <button className="gothic-btn" onClick={()=>expand(false)}>缩小</button></div>
+      <div>点击地图前往 <button className="gothic-btn" onClick={()=>{closePanel(); onOpenModal('map')}}>关卡 / 魔塔</button>
+        <button className="gothic-btn" onClick={closePanel}>收起</button></div>
     </div>
   </div>;
-  if(isMobile){
-    const isSoftLandscape=rotation!==0;
-    return (
-      <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
-        {detail}
-        {/* TOP-LEFT: Compact Hero Plate + Active Pet Pills + Compact Quest Pill */}
-        <div
-          style={{
-            position: 'absolute',
-            top: 'max(6px, var(--safe-top, 0px))',
-            left: isPortraitPlay ? 'max(6px, var(--safe-left, 0px))' : 'max(8px, var(--safe-left, 0px))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            pointerEvents: 'auto',
-            width: isPortraitPlay ? 'min(192px, 50% - 10px)' : 214,
-          }}
-        >
-          <div className="gothic-panel" style={{ padding: '5px 7px', display: 'flex', gap: 7, alignItems: 'center' }}>
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <img
-                src={classDef.portrait}
-                alt={hero.name}
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: '50%',
-                  objectFit: 'cover',
-                  border: '1.5px solid #eab308',
-                }}
-              />
-              <span
-                style={{
-                  position: 'absolute',
-                  bottom: -3,
-                  right: -3,
-                  background: '#7f1d1d',
-                  border: '1px solid #fde047',
-                  borderRadius: 8,
-                  padding: '0 4px',
-                  fontSize: 9,
-                  fontWeight: 900,
-                  color: '#fef08a',
-                }}
-              >
-                {hero.level}
-              </span>
-            </div>
+  const soft = rotation !== 0 || orientationMode === 'soft_landscape';
+  const action = (label: string, run: () => void, badge = false) => (
+    <button type="button" className="gothic-btn" onClick={() => { closePanel(); run(); }}>
+      {label}{badge && <i className="hb-dot"/>}
+    </button>
+  );
 
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 3 }}>
-                <span style={{ fontSize: 11, fontWeight: 900, color: '#fffbeb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {hero.name}
-                </span>
-                <span
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 900,
-                    color: '#fde047',
-                    background: 'rgba(153,27,27,0.85)',
-                    border: '1px solid #fbbf24',
-                    borderRadius: 3,
-                    padding: '0 4px',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  战{hero.battlePower}
-                </span>
-              </div>
-
-              <div style={{ height: 9.5, background: '#09050a', border: '1px solid rgba(239,68,68,0.45)', borderRadius: 3, overflow: 'hidden', marginTop: 3, position: 'relative' }}>
-                <div style={{ width: `${hpPct}%`, height: '100%', background: 'linear-gradient(90deg, #991b1b, #ef4444)' }} />
-                <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 8, lineHeight: 1, fontWeight: 800, color: '#fff', textShadow: '0 1px 1px #000' }}>
-                  {Math.ceil(hero.hp)}/{hero.maxHp}
-                </span>
-              </div>
-
-              <div style={{ height: 5.5, background: '#09050a', border: '1px solid rgba(56,189,248,0.4)', borderRadius: 3, overflow: 'hidden', marginTop: 2 }}>
-                <div style={{ width: `${mpPct}%`, height: '100%', background: 'linear-gradient(90deg, #1d4ed8, #38bdf8)' }} />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, fontSize: 9.5, color: '#fbbf24', fontWeight: 700 }}>
-                <span>◈{hero.magicStones}魔石</span>
-                <span style={{ color: '#d4a44e' }}>EXP {expPct.toFixed(0)}%</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Active Pet Pills */}
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {Array.from({ length: hero.maxDeployCount }).map((_, idx) => {
-              const pet = activePets[idx];
-              if (!pet) {
-                return (
-                  <button
-                    key={`m_empty_${idx}`}
-                    type="button"
-                    className="gothic-card"
-                    onClick={() => onOpenModal('eudemon')}
-                    style={{ padding: '2px 6px', fontSize: 9.5, color: '#bfb093', cursor: 'pointer' }}
-                  >
-                    +宠{idx + 1}
-                  </button>
-                );
-              }
-              const sp = EUDEMON_SPECIES[pet.speciesId];
-              const isFused = pet.state === 'fused';
-              const petHpPct = Math.max(0, Math.min(100, (pet.hp / Math.max(1, pet.maxHp)) * 100));
-              return (
-                <button
-                  key={pet.id}
-                  type="button"
-                  className="gothic-card"
-                  onClick={() => (isFused ? onDeployPet(pet.id) : onFusePet(pet.id))}
-                  style={{
-                    padding: '2px 5px 2px 3px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    cursor: 'pointer',
-                    borderColor: isFused ? '#38bdf8' : '#d4a44e',
-                  }}
-                >
-                  <img src={sp?.portrait} alt={pet.name} style={{ width: 22, height: 22, borderRadius: 4, objectFit: 'cover' }} />
-                  <div style={{ textAlign: 'left', minWidth: 48 }}>
-                    <div style={{ fontSize: 9, fontWeight: 800, color: isFused ? '#7dd3fc' : '#fef08a', lineHeight: 1.1 }}>
-                      {isFused ? '合' : '战'} {pet.stars.toFixed(1)}★
-                    </div>
-                    <div style={{ height: 3.5, background: '#08050b', borderRadius: 2, overflow: 'hidden', marginTop: 2 }}>
-                      <div style={{ width: `${petHpPct}%`, height: '100%', background: isFused ? '#38bdf8' : '#4ade80' }} />
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Compact Clickable Quest Pill */}
-          {!simple && activeQuest && (
-            <button
-              type="button"
-              onClick={onQuestClick}
-              className={`gothic-card ${activeQuest.completed ? 'gothic-card-active' : ''}`}
-              style={{
-                padding: '4px 7px',
-                textAlign: 'left',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-                background: activeQuest.completed ? 'rgba(120,53,15,0.72)' : 'rgba(14,10,20,0.82)',
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 9.5, fontWeight: 900, color: activeQuest.completed ? '#fde047' : '#f5e6c4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  📜 {activeQuest.def.title} ({activeQuest.progressText})
-                </div>
-                <div style={{ fontSize: 8.5, color: '#bfb093', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {activeQuest.completed ? `点击领取 +${activeQuest.def.rewardMs}魔石!` : activeQuest.def.description}
-                </div>
-              </div>
-              <span style={{ fontSize: 9.5, fontWeight: 900, color: activeQuest.completed ? '#4ade80' : '#fbbf24', flexShrink: 0 }}>
-                {activeQuest.completed ? '领奖' : '前往▸'}
-              </span>
-            </button>
-          )}
-        </div>
-
-        {/* TOP-CENTER: Stage Stepper + Contextual Guide Strip + Target HP Bar + Tower HUD + Banner */}
-        <div
-          style={{
-            position: 'absolute',
-            top: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-top, 0px)) + 180px)'
-              : 'max(6px, var(--safe-top, 0px))',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 4,
-            width: isPortraitPlay ? 'calc(100% - 16px)' : undefined,
-            maxWidth: isPortraitPlay
-              ? 374
-              : 'min(360px, calc(var(--stage-w, 100vw) - 448px))',
-            zIndex: 15,
-          }}
-        >
-          {renderStageStepper(true)}
-          {renderTargetBar(true)}
-          {renderTowerHud(true)}
-          {renderStageGuideBar(true)}
-          {bossBanner && (
-            <div
-              className="gothic-panel boss-banner"
-              style={{
-                padding: '3px 10px',
-                borderColor: bossBanner.color,
-                color: '#fef08a',
-                fontWeight: 900,
-                fontSize: 10.5,
-                lineHeight: 1.3,
-                background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
-                maxWidth: '100%',
-                textAlign: 'center',
-              }}
-            >
-              {bossBanner.text}
-            </div>
-          )}
-        </div>
-
-        {/* TOP-RIGHT: Quick Actions + Minimap + Collapsible Feature Drawer */}
-        <div
-          style={{
-            position: 'absolute',
-            top: 'max(6px, var(--safe-top, 0px))',
-            right: isPortraitPlay ? 'max(6px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: isPortraitPlay ? 4 : 5,
-            pointerEvents: 'auto',
-            zIndex: 20,
-          }}
-        >
-          {isPortraitPlay ? (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width:'min(164px, 50vw - 10px)' }}>
-              <div style={{ display: 'flex', gap: 4, width: '100%' }}>
-                <button
-                  type="button"
-                  className="gothic-btn gothic-btn-gold"
-                  style={{ flex: 1, padding: '4px 6px', fontSize: 10.5, position: 'relative' }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenModal('eudemon');
-                  }}
-                >
-                  🐉 幻兽
-                  {readyEggsCount > 0 && (
-                    <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 8.5, borderRadius: 7, padding: '0 4px' }}>
-                      {readyEggsCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
-                  style={{ flex: 1, padding: '4px 6px', fontSize: 10.5 }}
-                  onClick={() => setMobileMenuOpen((v) => !v)}
-                >
-                  {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
-                </button>
-              </div>
-              <div className="gothic-panel" style={{ padding: 4, width: '100%' }}>
-                <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tower?.trial || progress || mapDef.name.split(' ')[0]}</span>
-                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        onOpenModal('map');
-                      }}
-                      style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 11, fontWeight: 900, cursor: 'pointer', padding: 0,minWidth:36,height:30 }}
-                    >
-                      关卡▾
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        onOpenModal('settings');
-                      }}
-                      style={{ background: 'none', border: 'none', color: '#e5d4b0', fontSize: 18, cursor: 'pointer', padding: 0,minWidth:32,height:32 }}
-                      title="设置与存档"
-                    >
-                      ⚙
-                    </button>
-                  </div>
-                </div>
-                {renderMinimapBox(152, 42)}
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <button
-                  type="button"
-                  className="gothic-btn gothic-btn-gold"
-                  style={{ padding: '6px 10px', fontSize: 11, position: 'relative' }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenModal('eudemon');
-                  }}
-                >
-                  🐉 幻兽
-                  {readyEggsCount > 0 && (
-                    <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 9, borderRadius: 7, padding: '0 4px' }}>
-                      {readyEggsCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
-                  style={{ padding: '6px 10px', fontSize: 11 }}
-                  onClick={() => setMobileMenuOpen((v) => !v)}
-                >
-                  {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
-                </button>
-                <button
-                  type="button"
-                  className="gothic-btn gothic-btn-crimson"
-                  style={{ padding: '6px 8px', fontSize: 11 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onExitGame();
-                  }}
-                >
-                  退出游戏
-                </button>
-              </div>
-
-              <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
-                <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tower?.trial || progress || mapDef.name.split(' ')[0]}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenModal('map');
-                    }}
-                    style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
-                  >
-                    关卡▾
-                  </button>
-                </div>
-                {renderMinimapBox(102, 52)}
-                <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
-                  <button
-                    type="button"
-                    className="gothic-btn"
-                    style={{ flex: 1, padding: '3px 5px', fontSize: 9.5 }}
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenModal('map');
-                    }}
-                  >
-                    🗺 关卡/魔塔
-                  </button>
-                  <button
-                    type="button"
-                    className="gothic-btn"
-                    style={{ padding: '3px 6px', fontSize: 10 }}
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenModal('settings');
-                    }}
-                    title="设置与存档"
-                  >
-                    ⚙
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="hb-actions">{quick}</div>
-          {stats && <div className="hb-mini" style={{position:'absolute',right:0,top:'100%',whiteSpace:'nowrap'}}>{stats}</div>}
-          {mobileMenuOpen && (
-            <div
-              className="gothic-panel"
-              style={{
-                padding: 8,
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, 1fr)',
-                gap: 6,
-                width: 204,
-                maxHeight: 'calc(var(--stage-h, 100dvh) - 168px)',
-                overflowY: 'auto',
-                background: 'rgba(12, 8, 20, 0.96)',
-              }}
-            >
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-crimson"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('evolution');
-                }}
-              >
-                ✦ 幻化升星
-              </button>
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-arcane"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('hatchery');
-                }}
-              >
-                🥚 孵化所
-              </button>
-              <button
-                type="button"
-                className="gothic-btn"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('forge');
-                }}
-              >
-                ⚒ 锻造/背包
-              </button>
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-gold"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('nobility');
-                }}
-              >
-                👑 爵位殿堂
-              </button>
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-arcane"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('map');
-                }}
-              >
-                🗼 无限魔塔
-              </button>
-              <button
-                type="button"
-                className="gothic-btn"
-                style={{ padding: '7px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onToggleFullscreen();
-                }}
-              >
-                ⛶ 切换全屏
-              </button>
-              {onChangeOrientation && (
-                <button
-                  type="button"
-                  className="gothic-btn gothic-btn-gold"
-                  style={{ padding: '7px 8px', fontSize: 11 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onChangeOrientation(
-                      isSoftLandscape || orientationMode === 'soft_landscape' ? 'portrait' : 'soft_landscape'
-                    );
-                  }}
-                >
-                  {isSoftLandscape ? '📱 切回竖屏' : '🔄 强制横屏'}
-                </button>
-              )}
-              {isSoftLandscape && onFlipSoftRotation && (
-                <button
-                  type="button"
-                  className="gothic-btn"
-                  style={{ padding: '7px 8px', fontSize: 11 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onFlipSoftRotation();
-                  }}
-                >
-                  ↻ 翻转横屏
-                </button>
-              )}
-              {isPortraitPlay && (
-                <button
-                  type="button"
-                  className="gothic-btn gothic-btn-crimson"
-                  style={{ padding: '7px 8px', fontSize: 11 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onExitGame();
-                  }}
-                >
-                  🚪 退出游戏
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Non-Blocking 2-Line Floating Drop/System Ticker above Floating Joystick */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 236px)'
-              : 'calc(max(8px, var(--safe-bottom, 0px)) + 150px)',
-            left: 'max(10px, var(--safe-left, 0px))',
-            width: isPortraitPlay ? 'min(260px, calc(100% - 20px))' : 215,
-            background: 'rgba(8, 6, 12, 0.56)',
-            border: '1px solid rgba(158, 121, 58, 0.25)',
-            borderRadius: 4,
-            padding: '3px 6px',
-            pointerEvents: 'none',
-            display: simple?'none':'flex',
-            flexDirection: 'column',
-            gap: 1,
-          }}
-        >
-          {chatLog.slice(-2).map((msg) => (
-            <div
-              key={msg.id}
-              style={{
-                fontSize: 9.5,
-                lineHeight: 1.3,
-                color: channelColor[msg.channel] || '#e8d9b8',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {msg.text}
-            </div>
-          ))}
-        </div>
-
-        {/* BOTTOM-LEFT: Dynamic Floating 360° Virtual Joystick */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 'max(4px, var(--safe-bottom, 0px))',
-            left: isPortraitPlay ? 'max(2px, var(--safe-left, 0px))' : 'max(4px, var(--safe-left, 0px))',
-            opacity: cfg.opacity / 100,
-            transform: isPortraitPlay
-              ? `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.84)`
-              : `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
-            transformOrigin: 'left bottom',
-            pointerEvents: 'auto',
-          }}
-        >
-          <VirtualJoystick onMove={onJoystickMove} rotation={rotation} />
-        </div>
-
-        {/* Mobile Combo Counter */}
-        <div
-          style={{
-            position: 'absolute',
-            top: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-top, 0px)) + 204px)'
-              : 'calc(max(6px, var(--safe-top, 0px)) + 98px)',
-            right: 'max(10px, var(--safe-right, 0px))',
-          }}
-        >
-          {renderComboMeter(true)}
-        </div>
-
-        {/* BOTTOM-CENTER: Separated Utility Dock (Potions / Auto / Pickup / Lock / Mount) */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 182px)'
-              : 'max(8px, var(--safe-bottom, 0px))',
-            left: isPortraitPlay
-              ? '50%'
-              : 'calc((100% + max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px)) - 76px) / 2)',
-            transform: 'translateX(-50%)',
-            pointerEvents: 'auto',
-          }}
-        >
-          <MobileUtilityDock
-            snap={snap}
-            onUseItem={onUseItem}
-            onToggleAuto={onToggleAuto}
-            onPickupAll={onPickupAll}
-            onCycleTarget={onCycleTarget}
-            onToggleMount={onToggleMount}
-          />
-        </div>
-
-        {/* BOTTOM-RIGHT: Clean Spacious 7-Orb Combat Skill Wheel */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 'max(4px, var(--safe-bottom, 0px))',
-            right: isPortraitPlay ? 'max(4px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
-            opacity: cfg.opacity / 100,
-            transform: isPortraitPlay
-              ? `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.86})`
-              : `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale / 100})`,
-            transformOrigin: 'right bottom',
-            pointerEvents: 'none',
-          }}
-        >
-          <MobileSkillCluster
-            snap={snap}
-            rotation={rotation}
-            onHoldAttack={onHoldAttack}
-            onCastSkill={onCastSkill}
-            onAim={onAim}
-            onCastPetSynergy={onCastPetSynergy}
-            onDash={onDash}
-          />
-        </div>
+  const combatBar = (
+    <div ref={barRef} className="combat-bar">
+      {detail}
+      <button type="button" className="combat-vitals" aria-expanded={panel === 'profile'}
+        aria-label={`角色、幻兽和任务，生命 ${Math.ceil(hero.hp)}/${hero.maxHp}，魔力 ${Math.ceil(hero.mp)}/${hero.maxMp}`}
+        onClick={()=>setPanel(panel === 'profile' ? null : 'profile')}>
+        <img src={classDef.portrait} alt="" />
+        <span className="combat-meters">
+          <span><b>Lv.{hero.level}</b> {Math.ceil(hero.hp)}/{hero.maxHp}</span>
+          <i><i style={{width: `${hpPct}%`}} /></i>
+          <i><i style={{width: `${mpPct}%`}} /></i>
+        </span>
+        <ChevronDown size={13}/>
+        {activeQuest?.completed && <i className="hb-dot"/>}
+      </button>
+      <div className="combat-actions">
+        <button type="button" aria-label="打开小地图" title="小地图与自动寻路" onClick={()=>setPanel('map')}>
+          <MapIcon size={16}/><span>{tower?.trial || mapDef.name}{progress && <small>{progress}</small>}</span>
+        </button>
+        <button type="button" aria-label="暂停" title="暂停" onClick={()=>{closePanel();onPause()}}>
+          <Pause size={16} fill="currentColor"/>
+        </button>
+        <button type="button" aria-expanded={panel === 'menu'} onClick={()=>setPanel(panel === 'menu' ? null : 'menu')}>
+          {panel === 'menu' ? <X size={17}/> : <Menu size={17}/>}菜单
+          {(hasReward || readyEggsCount>0) && <i className="hb-dot"/>}
+        </button>
       </div>
-    );
-  }
-
-  // ==================== DESKTOP CLASSIC DUAL-ORB 魔域 HUD ====================
-  return (
-    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
-        {detail}
-      {/* TOP-LEFT: HERO + ACTIVE EUDEMONS + MAIN QUEST TRACKER */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 12,
-          left: 12,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 7,
-          pointerEvents: 'auto',
-          width: 292,
-        }}
-      >
+      <div className="combat-target">
+        {renderTargetBar()}
+        {renderTowerHud()}
+        {bossBanner && <div className="boss-banner" style={{color:bossBanner.color}}>{bossBanner.text}</div>}
+      </div>
+      <div className="combat-info">
+        {stats && <div className="hb-mini">{stats}</div>}
+        {renderComboMeter()}
+      </div>
+      {panel === 'menu' && <section className="combat-drawer combat-menu gothic-panel" aria-label="游戏菜单">
+        {renderStageStepper()}
+        {renderStageGuideBar()}
+        <div>
+          {action('关卡 / 魔塔',()=>onOpenModal('map'))}
+          {action('幻兽',()=>onOpenModal('eudemon'),readyEggsCount>0)}
+          {action('冒险手册',()=>onBook(0),hasReward)}
+          {action('锻造 / 背包',()=>onOpenModal('forge'))}
+          {action('孵化所',()=>onOpenModal('hatchery'))}
+          {action('幻化升星',()=>onOpenModal('evolution'))}
+          {action('爵位',()=>onOpenModal('nobility'))}
+          {action('联机',()=>onBook(7))}
+          {action('回城',onHome)}
+          {action('设置与存档',()=>onOpenModal('settings'))}
+          {action('战斗设置',()=>onBook(8))}
+          {action('全屏',onToggleFullscreen)}
+          {action(snap.bgmMuted?'开启音乐':'关闭音乐',onToggleBgm)}
+          {action(snap.soundMuted?'开启音效':'关闭音效',onToggleMute)}
+          {isMobile && onChangeOrientation && action(soft?'切回竖屏':'强制横屏',()=>onChangeOrientation(soft?'portrait':'soft_landscape'))}
+          {rotation!==0 && onFlipSoftRotation && action('翻转横屏',onFlipSoftRotation)}
+          {action('退出游戏',onExitGame)}
+        </div>
+      </section>}
+      {panel === 'profile' && <section className="combat-drawer combat-profile gothic-panel" aria-label="角色详情">
         <div className="gothic-panel" style={{ padding: '9px 11px', display: 'flex', gap: 10, alignItems: 'center' }}>
           <div style={{ position: 'relative', flexShrink: 0 }}>
             <img
@@ -1196,7 +642,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
             </div>
             <button
               type="button"
-              onClick={() => onOpenModal('nobility')}
+              onClick={() => {closePanel(); onOpenModal('nobility')}}
               title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
               style={{
                 background: 'rgba(120,53,15,0.28)',
@@ -1212,6 +658,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
             >
               {nobTier.badge} {hero.nobilityTitle} ▸
             </button>
+            <div style={{fontSize: 11,marginTop: 4}}>魔力 {Math.ceil(hero.mp)}/{hero.maxMp} · 经验 {expPct.toFixed(0)}%</div>
             <div style={{ display: 'flex', gap: 10, marginTop: 5, fontSize: 11, fontWeight: 700 }}>
               <span style={{ color: '#fbbf24' }}>◈ {hero.magicStones} 魔石</span>
               <span style={{ color: '#e5d4a1' }}>🪙 {hero.gold.toLocaleString()}</span>
@@ -1227,7 +674,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
               return (
                 <button
                   key={`empty_${idx}`}
-                  onClick={() => onOpenModal('eudemon')}
+                  onClick={() => {closePanel(); onOpenModal('eudemon')}}
                   className="gothic-card"
                   style={{
                     padding: '6px 10px',
@@ -1336,10 +783,10 @@ export const GameHUD: React.FC<Props> = React.memo(({
         </div>
 
         {/* Main Quest Tracker Card */}
-        {!simple && activeQuest && (
+        {activeQuest && (
           <button
             type="button"
-            onClick={onQuestClick}
+            onClick={()=>{closePanel();onQuestClick()}}
             className={`gothic-card ${activeQuest.completed ? 'gothic-card-active' : ''}`}
             style={{
               padding: '8px 10px',
@@ -1366,196 +813,96 @@ export const GameHUD: React.FC<Props> = React.memo(({
             </div>
           </button>
         )}
-      </div>
 
-      {/* TOP-CENTER: TARGET / BOSS HP BAR + MAGIC TOWER BAR + STAGE GUIDE + BANNER */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 10,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 6,
-          maxWidth: 'min(580px, calc(var(--stage-w, 100vw) - 560px))',
-          zIndex: 15,
-        }}
-      >
-        {renderTargetBar(false)}
-        {renderTowerHud(false)}
-        {renderStageGuideBar(false)}
-        {bossBanner && (
-          <div
-            className="gothic-panel boss-banner"
-            style={{
-              padding: '6px 18px',
-              borderColor: bossBanner.color,
-              color: '#fef08a',
-              fontWeight: 900,
-              fontSize: 13,
-              lineHeight: 1.35,
-              letterSpacing: '0.04em',
-              background: 'linear-gradient(90deg, rgba(60,8,12,0.94), rgba(118,22,18,0.96), rgba(60,8,12,0.94))',
-              boxShadow: `0 0 24px ${bossBanner.color}88`,
-              maxWidth: '100%',
-              textAlign: 'center',
-            }}
-          >
-            {bossBanner.text}
-          </div>
-        )}
-      </div>
-
-      {/* TOP-RIGHT: STAGE STEPPER + GOTHIC MINIMAP + FEATURE BUTTONS */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 12,
-          right: 12,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'flex-end',
-          gap: 7,
-          pointerEvents: 'auto',
-        }}
-      >
-        {renderStageStepper(false)}
-        <div className="gothic-panel" style={{ padding: 8, width: 210 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-            <span style={{ fontSize: 12, fontWeight: 900, color: '#fef08a' }}>{tower?.trial||mapDef.name}</span>
-            <span style={{ fontSize: 10.5, color: '#b8a88a' }}>
-              {progress || '('+ Math.round(hero.x/10)+', '+Math.round(hero.y/10)+')'}
-            </span>
-          </div>
-
-          <div
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              onMinimapClick(
-                ((e.clientX - rect.left) / rect.width) * mapDef.width,
-                ((e.clientY - rect.top) / rect.height) * mapDef.height
-              );
-            }}
-            title="点击小地图快速跑图"
-            style={{
-              width: 190,
-              height: 112,
-              background: minimapBg,
-              border: '1px solid #9a7432',
-              borderRadius: 4,
-              position: 'relative',
-              cursor: 'crosshair',
-              overflow: 'hidden',
-            }}
-          >
-            {!expanded && <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>}
-        {mapDef.portals.map((p) => (
-              <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 8, height: 8, borderRadius: '50%', background: p.color, boxShadow: `0 0 6px ${p.color}`, transform: 'translate(-50%, -50%)' }} />
-            ))}
-            {mapDef.npcs.map((n) => (
-              <div key={n.id} style={{ position: 'absolute', left: `${(n.x / mapDef.width) * 100}%`, top: `${(n.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#38bdf8', transform: 'translate(-50%, -50%)' }} />
-            ))}
-            {snap.minimapMonsters.map((m, i) => (
-              <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 9 : 4, height: m.isBoss || m.isGoblin ? 9 : 4, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', boxShadow: m.isBoss || m.isGoblin ? '0 0 8px #fde047' : undefined, border: m.isBoss ? '1px solid #dc2626' : undefined, transform: 'translate(-50%, -50%)' }} />
-            ))}
-            {snap.minimapRivals.map((r, i) => (
-              <div key={`dr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', boxShadow: r.hostile ? '0 0 6px #f43f5e' : undefined, transform: 'translate(-50%, -50%)' }} />
-            ))}
-            {snap.minimapPets.map((p, i) => (
-              <div key={i} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: '#4ade80', transform: 'translate(-50%, -50%)' }} />
-            ))}
-            <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>
-            <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 7, height: 7, borderRadius: '50%', background: '#ffffff', border: '1.5px solid #fbbf24', boxShadow: '0 0 6px #fff', transform: 'translate(-50%, -50%)' }} />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, gap: 4 }}>
-            <button className="gothic-btn" style={{ flex: 1, padding: '4px 5px', fontSize: 10.5 }} onClick={() => onOpenModal('map')}>
-              🗺 关卡/BOSS
-            </button>
-            <button className="gothic-btn" style={{ padding: '4px 6px', fontSize: 11 }} onClick={onToggleBgm} title="暗黑BGM开关">
-              {snap.bgmMuted ? '🔕' : '🎵'}
-            </button>
-            <button className="gothic-btn" style={{ padding: '4px 6px', fontSize: 11 }} onClick={onToggleMute} title="战斗音效开关">
-              {snap.soundMuted ? '🔇' : '🔊'}
-            </button>
-            <button className="gothic-btn" style={{ padding: '4px 6px', fontSize: 11 }} onClick={() => onOpenModal('settings')} title="设置与存档">
-              ⚙
-            </button>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, width: 210 }}>
-          <button
-            className="gothic-btn gothic-btn-gold"
-            onClick={() => onOpenModal('eudemon')}
-            title="幻兽军团 / 孵化所 [H] / 幻化升星 [U]"
-            style={{ position: 'relative', padding: '7px 6px' }}
-          >
-            🐉 幻兽 [P]
-            {readyEggsCount > 0 && (
-              <span style={{ position: 'absolute', top: -5, right: -5, background: '#ef4444', color: '#fff', fontSize: 10, borderRadius: 9, padding: '0 5px', border: '1px solid #fde047' }}>
-                {readyEggsCount}
-              </span>
-            )}
-          </button>
-          <button className="gothic-btn" onClick={() => onOpenModal('forge')} style={{ padding: '7px 6px' }}>
-            ⚒ 锻造 [B]
-          </button>
-          <button className="gothic-btn gothic-btn-crimson" onClick={() => onOpenModal('nobility')} style={{ padding: '7px 6px' }}>
-            👑 爵位 [N]
-          </button>
-          <button className="gothic-btn gothic-btn-arcane" onClick={() => onOpenModal('map')} style={{ padding: '7px 6px' }}>
-            🗼 魔塔 [M]
-          </button>
-          <button
-            type="button"
-            className="gothic-btn"
-            style={{ gridColumn: '1 / -1', padding: '7px 6px' }}
-            onClick={onExitGame}
-            title="保存进度并返回选角页"
-          >
-            退出游戏 [Esc]
-          </button>
-        </div>
-
-        <div className="hb-actions" style={{width:210,justifyContent:'space-between'}}>{quick}
-          <button className="gothic-btn" onClick={()=>onBook(7)}>联机</button>
-        </div>
-        {stats && <div className="hb-mini">{stats}</div>}
-        {/* Desktop Combo Counter */}
-        <div style={{ marginTop: 6 }}>{renderComboMeter(false)}</div>
-      </div>
-
-      {/* BOTTOM-LEFT: CLASSIC WORLD LOG */}
-      <div
-        className="gothic-scroll"
-        style={{
-          position: 'absolute',
-          bottom: 118,
-          left: 12,
-          width: 288,
-          maxHeight: 128,
-          background: 'rgba(8, 6, 14, 0.84)',
-          border: '1px solid rgba(158, 121, 58, 0.38)',
-          borderRadius: 5,
-          padding: '7px 9px',
-          pointerEvents: 'auto',
-          overflowY: 'auto',
-          display: simple?'none':'flex',
-          flexDirection: 'column',
-          gap: 3,
-        }}
-      >
+        {!simple && <div className="combat-log">
         {chatLog.slice(-10).map((msg) => (
           <div key={msg.id} style={{ fontSize: 11, lineHeight: 1.4, color: channelColor[msg.channel] || '#e8d9b8' }}>
             <span style={{ color: '#786c5a', marginRight: 5 }}>[{msg.time}]</span>
             {msg.text}
           </div>
         ))}
-      </div>
 
+        </div>}
+      </section>}
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
+        {combatBar}
+        {/* BOTTOM-LEFT: Dynamic Floating 360° Virtual Joystick */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 'max(4px, var(--safe-bottom, 0px))',
+            left: isPortraitPlay ? 'max(2px, var(--safe-left, 0px))' : 'max(4px, var(--safe-left, 0px))',
+            opacity: cfg.opacity / 100,
+            transform: isPortraitPlay
+              ? `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.84)`
+              : `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
+            transformOrigin: 'left bottom',
+            pointerEvents: 'auto',
+          }}
+        >
+          <VirtualJoystick onMove={onJoystickMove} rotation={rotation} />
+        </div>
+
+        {/* BOTTOM-CENTER: Separated Utility Dock (Potions / Auto / Pickup / Lock / Mount) */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: isPortraitPlay
+              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 182px)'
+              : 'max(8px, var(--safe-bottom, 0px))',
+            left: isPortraitPlay
+              ? '50%'
+              : 'calc((100% + max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px)) - 76px) / 2)',
+            transform: 'translateX(-50%)',
+            pointerEvents: 'auto',
+          }}
+        >
+          <MobileUtilityDock
+            snap={snap}
+            onUseItem={onUseItem}
+            onToggleAuto={onToggleAuto}
+            onPickupAll={onPickupAll}
+            onCycleTarget={onCycleTarget}
+            onToggleMount={onToggleMount}
+          />
+        </div>
+
+        {/* BOTTOM-RIGHT: Clean Spacious 7-Orb Combat Skill Wheel */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 'max(4px, var(--safe-bottom, 0px))',
+            right: isPortraitPlay ? 'max(4px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
+            opacity: cfg.opacity / 100,
+            transform: isPortraitPlay
+              ? `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.86})`
+              : `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale / 100})`,
+            transformOrigin: 'right bottom',
+            pointerEvents: 'none',
+          }}
+        >
+          <MobileSkillCluster
+            snap={snap}
+            rotation={rotation}
+            onHoldAttack={onHoldAttack}
+            onCastSkill={onCastSkill}
+            onAim={onAim}
+            onCastPetSynergy={onCastPetSynergy}
+            onDash={onDash}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
+      {combatBar}
       {/* BOTTOM-CENTER: CLASSIC DUAL-ORB 魔域 HUD */}
       <div
         style={{
