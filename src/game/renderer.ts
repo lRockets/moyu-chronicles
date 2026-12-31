@@ -507,6 +507,42 @@ export class MoyuRenderer {
         ctx.beginPath();
         ctx.ellipse(6, 0, 5.5, 2.8, 0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'bat') {
+        // Animated Flapping Crimson Shadow Bat Projectile!
+        const ang = Math.atan2(p.ty - p.y, p.tx - p.x);
+        const flap = Math.sin(t * 28 + p.id) * 11;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+
+        const trail = ctx.createLinearGradient(-34, 0, 8, 0);
+        trail.addColorStop(0, 'rgba(225, 29, 72, 0)');
+        trail.addColorStop(0.55, p.color + 'cc');
+        trail.addColorStop(1, '#fda4af');
+        ctx.strokeStyle = trail;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-34, 0);
+        ctx.lineTo(4, 0);
+        ctx.stroke();
+
+        // Twin flapping gothic bat wings
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = '#f43f5e';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.quadraticCurveTo(2, -16 + flap, -10, -18 + flap * 0.8);
+        ctx.quadraticCurveTo(-5, -6, -9, 0);
+        ctx.quadraticCurveTo(-5, 6, -10, 18 - flap * 0.8);
+        ctx.quadraticCurveTo(2, 16 - flap, 9, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#fff1f2';
+        ctx.beginPath();
+        ctx.arc(4, 0, 2.8, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.radius * 2.2);
         grad.addColorStop(0, '#ffffff');
@@ -2344,8 +2380,8 @@ export class MoyuRenderer {
   }
 
   private drawSlashEffect(ctx: CanvasRenderingContext2D, s: SlashEffect) {
-    const progress = 1 - s.life / s.maxLife;
-    const alpha = Math.max(0, s.life / s.maxLife);
+    const progress = Math.max(0, Math.min(1, 1 - s.life / Math.max(0.001, s.maxLife)));
+    const alpha = Math.max(0, s.life / Math.max(0.001, s.maxLife));
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -2354,31 +2390,592 @@ export class MoyuRenderer {
 
     if (s.kind === 'arc') {
       ctx.rotate(s.angle);
+      const r = s.radius * (0.62 + progress * 0.48);
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = 12 * alpha;
+      ctx.lineWidth = 16 * alpha;
+      ctx.lineCap = 'round';
       ctx.shadowColor = s.secondaryColor;
-      ctx.shadowBlur = 18;
+      ctx.shadowBlur = 22;
       ctx.beginPath();
-      ctx.arc(0, -28, s.radius * (0.65 + progress * 0.4), -0.95, 0.95);
+      ctx.arc(0, -28, r, -1.05, 1.05);
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4 * alpha;
+      ctx.lineWidth = 5 * alpha;
       ctx.beginPath();
-      ctx.arc(0, -28, s.radius * (0.68 + progress * 0.4), -0.75, 0.75);
+      ctx.arc(0, -28, r * 1.03, -0.82, 0.82);
       ctx.stroke();
     } else if (s.kind === 'claw') {
       ctx.rotate(s.angle);
       ctx.strokeStyle = s.color;
       ctx.shadowColor = s.secondaryColor;
-      ctx.shadowBlur = 15;
+      ctx.shadowBlur = 16;
       for (const offset of [-14, 0, 14]) {
-        ctx.lineWidth = 5 * alpha;
+        ctx.lineWidth = 5.5 * alpha;
         ctx.beginPath();
-        ctx.moveTo(-s.radius * 0.3, offset - 28);
-        ctx.quadraticCurveTo(s.radius * 0.25, offset - 38, s.radius * 0.85, offset - 22);
+        ctx.moveTo(-s.radius * 0.32, offset - 28);
+        ctx.quadraticCurveTo(s.radius * 0.25, offset - 40, s.radius * 0.9, offset - 20);
         ctx.stroke();
       }
+    } else if (s.kind === 'cross_slash') {
+      // Colossal glowing X-slash burst!
+      const r = s.radius * (0.55 + progress * 0.55);
+      ctx.translate(0, -34);
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 22;
+      for (const ang of [s.angle + 0.72, s.angle - 0.72]) {
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.moveTo(-r, 0);
+        ctx.quadraticCurveTo(0, -14 * alpha, r, 0);
+        ctx.quadraticCurveTo(0, 14 * alpha, -r, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.82, 0);
+        ctx.quadraticCurveTo(0, -5 * alpha, r * 0.82, 0);
+        ctx.quadraticCurveTo(0, 5 * alpha, -r * 0.82, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      const core = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.42);
+      core.addColorStop(0, '#ffffff');
+      core.addColorStop(0.5, s.color + 'cc');
+      core.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (s.kind === 'vortex') {
+      // Warrior: 360-degree molten blade hurricane vortex!
+      ctx.scale(1, 0.58);
+      const rot = progress * Math.PI * 6;
+      const r = s.radius * (0.52 + progress * 0.55);
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 24;
+      for (let i = 0; i < 3; i++) {
+        ctx.save();
+        ctx.rotate(rot + (i * Math.PI * 2) / 3);
+        ctx.strokeStyle = i === 0 ? '#fef08a' : s.color;
+        ctx.lineWidth = (14 - i * 3) * alpha;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (1 - i * 0.16), 0, Math.PI * 1.15);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (1 - i * 0.16), 0.15, Math.PI * 0.85);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (s.kind === 'sword_fall') {
+      // Warrior XP: Colossal Celestial Golden Greatsword plunging from heaven!
+      const drop = Math.min(1, progress * 2.4);
+      const easeDrop = 1 - Math.pow(1 - drop, 3);
+      const yPos = -320 * (1 - easeDrop);
+      const scale = 0.85 + easeDrop * 0.25;
+
+      // Sky-light trail behind descending blade
+      const skyTrail = ctx.createLinearGradient(0, yPos - 210, 0, yPos + 10);
+      skyTrail.addColorStop(0, 'rgba(253,224,71,0)');
+      skyTrail.addColorStop(0.7, s.color + '88');
+      skyTrail.addColorStop(1, '#ffffffcc');
+      ctx.fillStyle = skyTrail;
+      ctx.fillRect(-16, yPos - 210, 32, 220);
+
+      // Giant radiant holy greatsword
+      ctx.save();
+      ctx.translate(0, yPos);
+      ctx.scale(scale, scale);
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = '#fffbeb';
+      ctx.beginPath();
+      ctx.moveTo(0, 8);
+      ctx.lineTo(-11, -24);
+      ctx.lineTo(-8, -138);
+      ctx.lineTo(8, -138);
+      ctx.lineTo(11, -24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Golden crossguard & winged pommel
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-30, -142, 60, 8);
+      ctx.fillRect(-4, -172, 8, 30);
+      ctx.beginPath();
+      ctx.arc(0, -176, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Ground golden shatter shockwave upon sword impact!
+      if (drop >= 0.8) {
+        const hitU = Math.min(1, (progress - 0.32) / 0.68);
+        ctx.save();
+        ctx.scale(1, 0.56);
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 6 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * (0.28 + hitU * 0.82), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * (0.16 + hitU * 0.55), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (s.kind === 'frost_ring') {
+      // Mage [1]: Geometric 6-point Ice Crystal Snowflake Nova!
+      ctx.save();
+      ctx.scale(1, 0.62);
+      const r = s.radius * (0.25 + progress * 0.85);
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 20;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 6 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate(progress * 0.8);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const x1 = Math.cos(a) * r;
+        const y1 = Math.sin(a) * r;
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 3.2 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        // Ice crystal branch barbs
+        const bx = Math.cos(a) * (r * 0.62);
+        const by = Math.sin(a) * (r * 0.62);
+        ctx.lineWidth = 2 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a + 0.65) * 18, by + Math.sin(a + 0.65) * 18);
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.65) * 18, by + Math.sin(a - 0.65) * 18);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (s.kind === 'tornado') {
+      // Mage [2]: Towering Helical Spiraling Fire Tornado!
+      const h = 270;
+      const tiers = 9;
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 22;
+
+      const core = ctx.createLinearGradient(0, 0, 0, -h);
+      core.addColorStop(0, '#fffbebcc');
+      core.addColorStop(0.3, s.color + 'bb');
+      core.addColorStop(0.8, '#dc262666');
+      core.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(-s.radius * 0.56, -h);
+      ctx.lineTo(s.radius * 0.56, -h);
+      ctx.lineTo(22, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      for (let i = 0; i < tiers; i++) {
+        const frac = i / (tiers - 1);
+        const ty = -frac * h;
+        const rx = 26 + frac * (s.radius * 0.54);
+        const ry = rx * 0.36;
+        const spin = progress * 14 + i * 0.9;
+        const swayX = Math.sin(spin) * (6 + frac * 14);
+        ctx.strokeStyle = i % 2 === 0 ? '#fde047' : s.color;
+        ctx.lineWidth = (5.5 - frac * 2) * alpha;
+        ctx.beginPath();
+        ctx.ellipse(swayX, ty, rx, ry, 0, spin % (Math.PI * 2), (spin % (Math.PI * 2)) + Math.PI * 1.45);
+        ctx.stroke();
+      }
+    } else if (s.kind === 'chain_lightning' && s.tx !== undefined && s.ty !== undefined) {
+      // Mage [3] & Gunner [2]: Jagged Multi-Segment Electric Arc jumping target-to-target!
+      const dx = s.tx - s.x;
+      const dy = s.ty - s.y;
+      const segs = 7;
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = 22;
+
+      const pts: Array<[number, number]> = [[0, -34]];
+      for (let i = 1; i < segs; i++) {
+        const frac = i / segs;
+        const jitter = Math.sin(progress * 28 + i * 5.7) * 24;
+        const perpLen = Math.max(1, Math.hypot(dx, dy));
+        pts.push([
+          dx * frac + (-dy / perpLen) * jitter,
+          dy * frac - 34 + (dx / perpLen) * jitter,
+        ]);
+      }
+      pts.push([dx, dy - 34]);
+
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 8.5 * alpha;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3 * alpha;
+      ctx.stroke();
+
+      // Static discharge burst at target endpoint
+      const spark = ctx.createRadialGradient(dx, dy - 34, 2, dx, dy - 34, s.radius * 0.85);
+      spark.addColorStop(0, '#ffffff');
+      spark.addColorStop(0.5, s.color + 'cc');
+      spark.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = spark;
+      ctx.beginPath();
+      ctx.arc(dx, dy - 34, s.radius * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (s.kind === 'comet') {
+      // Mage XP: Diagonal Blazing Comet streaking from sky into explosive magma impact!
+      const fly = Math.min(1, progress * 2.1);
+      const ease = fly * fly;
+      const sx = 210 * (1 - ease);
+      const sy = -330 * (1 - ease);
+
+      // Fiery meteor tail
+      const tail = ctx.createLinearGradient(sx + 120, sy - 190, sx, sy);
+      tail.addColorStop(0, 'rgba(0,0,0,0)');
+      tail.addColorStop(0.5, s.secondaryColor + '99');
+      tail.addColorStop(1, '#ffffff');
+      ctx.strokeStyle = tail;
+      ctx.lineWidth = 20 * alpha;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx + 120, sy - 190);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+
+      // Glowing meteor head
+      const head = ctx.createRadialGradient(sx, sy, 2, sx, sy, 28 * alpha + 6);
+      head.addColorStop(0, '#ffffff');
+      head.addColorStop(0.45, s.color);
+      head.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = head;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 28 * alpha + 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ground impact nova once landed
+      if (fly >= 0.85) {
+        const hitU = Math.min(1, (progress - 0.38) / 0.62);
+        ctx.save();
+        ctx.scale(1, 0.56);
+        const blast = ctx.createRadialGradient(0, 0, 4, 0, 0, s.radius * (0.4 + hitU * 0.7));
+        blast.addColorStop(0, '#ffffffcc');
+        blast.addColorStop(0.45, s.color + 'aa');
+        blast.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = blast;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * (0.4 + hitU * 0.7), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = s.secondaryColor;
+        ctx.lineWidth = 5 * alpha;
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (s.kind === 'rune_circle') {
+      // Ornate Rotating Hexagram Magic Circle on the ground!
+      ctx.save();
+      ctx.scale(1, 0.56);
+      const r = s.radius * (0.72 + progress * 0.32);
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 3.5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 2 * alpha;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.rotate(progress * 1.4);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2.4 * alpha;
+      for (let i = 0; i < 6; i++) {
+        const a1 = (i * Math.PI) / 3;
+        const a2 = ((i + 2) * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a1) * r * 0.8, Math.sin(a1) * r * 0.8);
+        ctx.lineTo(Math.cos(a2) * r * 0.8, Math.sin(a2) * r * 0.8);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (s.kind === 'blood_cross') {
+      // Vampire [3]: Towering Gothic Crimson Cross + Blood Eruption Pillar!
+      const h = 235 * (0.65 + progress * 0.45);
+      const armW = s.radius * 0.92 * (0.55 + progress * 0.5);
+      const beamW = 24 * alpha + 6;
+      ctx.shadowColor = '#f43f5e';
+      ctx.shadowBlur = 28;
+
+      // Vertical crimson cross shaft
+      const vGrad = ctx.createLinearGradient(0, 8, 0, -h);
+      vGrad.addColorStop(0, '#fff1f2');
+      vGrad.addColorStop(0.35, s.color);
+      vGrad.addColorStop(1, 'rgba(159, 18, 57, 0)');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(-beamW / 2, -h, beamW, h + 8);
+
+      // Horizontal gothic cross bar
+      const crossY = -h * 0.56;
+      const hGrad = ctx.createLinearGradient(-armW, crossY, armW, crossY);
+      hGrad.addColorStop(0, 'rgba(225, 29, 72, 0)');
+      hGrad.addColorStop(0.5, '#fff1f2');
+      hGrad.addColorStop(1, 'rgba(225, 29, 72, 0)');
+      ctx.fillStyle = hGrad;
+      ctx.fillRect(-armW, crossY - beamW * 0.36, armW * 2, beamW * 0.72);
+
+      // Bright white cross core
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-beamW * 0.18, -h * 0.88, beamW * 0.36, h * 0.88);
+      ctx.fillRect(-armW * 0.65, crossY - beamW * 0.14, armW * 1.3, beamW * 0.28);
+    } else if (s.kind === 'blood_moon') {
+      // Vampire XP: Giant Crimson Blood Moon Eclipse floating above + crimson blood domain!
+      const rise = Math.sin(Math.min(1, progress * 1.4) * Math.PI * 0.5);
+      const moonY = -175 - rise * 45;
+      const moonR = 54 + Math.sin(progress * Math.PI) * 14;
+
+      // Outer crimson halo
+      const halo = ctx.createRadialGradient(0, moonY, moonR * 0.6, 0, moonY, moonR * 2.4);
+      halo.addColorStop(0, '#f43f5ecc');
+      halo.addColorStop(0.45, '#9f123988');
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, moonY, moonR * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Luminous blood-moon ring
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, moonY, moonR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Ground crimson domain perimeter
+      ctx.save();
+      ctx.scale(1, 0.56);
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 6 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * (0.4 + progress * 0.65), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (s.kind === 'drain_beam' && s.tx !== undefined && s.ty !== undefined) {
+      // Vampire: Pulsing Crimson Blood-Siphon Energy Ribbon flowing from victim to hero!
+      const dx = s.tx - s.x;
+      const dy = s.ty - s.y;
+      const mx = dx * 0.5;
+      const my = dy * 0.5 - 52;
+      ctx.strokeStyle = s.color;
+      ctx.shadowColor = s.secondaryColor;
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = 6.5 * alpha;
+      ctx.beginPath();
+      ctx.moveTo(0, -30);
+      ctx.quadraticCurveTo(mx, my, dx, dy - 38);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff1f2';
+      ctx.lineWidth = 2.4 * alpha;
+      ctx.stroke();
+
+      // Flowing blood essence orb traveling along curve toward hero
+      const u = Math.min(1, progress * 1.4);
+      const bx = (1 - u) * (1 - u) * 0 + 2 * (1 - u) * u * mx + u * u * dx;
+      const by = (1 - u) * (1 - u) * -30 + 2 * (1 - u) * u * my + u * u * (dy - 38);
+      ctx.fillStyle = '#fda4af';
+      ctx.beginPath();
+      ctx.arc(bx, by, 7 * alpha + 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (s.kind === 'arrow_barrage') {
+      // Archer [2] & XP: Cluster of 9 steep diagonal glowing emerald spirit arrows plunging into ground!
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = 14;
+      for (let i = 0; i < 9; i++) {
+        const delay = (i % 3) * 0.14;
+        const u = Math.max(0, Math.min(1, (progress - delay) / 0.72));
+        if (u <= 0) continue;
+        const ang = (i * Math.PI * 2) / 9 + 0.3;
+        const dist = (i === 0 ? 0 : 0.32 + (i % 3) * 0.25) * s.radius * 0.78;
+        const gx = Math.cos(ang) * dist;
+        const gy = Math.sin(ang) * dist * 0.6;
+        const fall = 1 - Math.min(1, u * 1.6);
+        const ax = gx - 95 * fall;
+        const ay = gy - 255 * fall;
+
+        // Glowing diagonal spirit arrow shaft
+        const grad = ctx.createLinearGradient(ax - 36, ay - 96, ax, ay);
+        grad.addColorStop(0, 'rgba(16, 185, 129, 0)');
+        grad.addColorStop(0.55, i % 2 === 0 ? s.color : '#fde047');
+        grad.addColorStop(1, '#ffffff');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 4.2 * alpha;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ax - 36, ay - 96);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+
+        // Impact splash spark when arrow sticks into ground
+        if (fall <= 0.05) {
+          ctx.save();
+          ctx.translate(gx, gy);
+          ctx.scale(1, 0.56);
+          ctx.strokeStyle = s.secondaryColor;
+          ctx.lineWidth = 2.5 * alpha;
+          ctx.beginPath();
+          ctx.arc(0, 0, 14 + u * 20, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    } else if (s.kind === 'laser_beam' && s.tx !== undefined && s.ty !== undefined) {
+      // Archer [3] Starlight Rail / Gunner [3] Plasma Cannon / Vampire Dash Beam!
+      const dx = s.tx - s.x;
+      const dy = s.ty - s.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const ang = Math.atan2(dy, dx);
+      const beamW = Math.max(12, s.radius * 0.42) * alpha;
+
+      ctx.save();
+      ctx.translate(0, -34);
+      ctx.rotate(ang);
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = 26;
+
+      // Wide outer energy sheath
+      const outer = ctx.createLinearGradient(0, -beamW, 0, beamW);
+      outer.addColorStop(0, 'rgba(0,0,0,0)');
+      outer.addColorStop(0.5, s.color);
+      outer.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = outer;
+      ctx.fillRect(0, -beamW, len, beamW * 2);
+
+      // Blinding white plasma core
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, -beamW * 0.28, len, beamW * 0.56);
+
+      // Spiraling helix energy ribbon along the beam!
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 3.2 * alpha;
+      ctx.beginPath();
+      const steps = 22;
+      for (let i = 0; i <= steps; i++) {
+        const px = (len * i) / steps;
+        const py = Math.sin(i * 0.9 - progress * 16) * (beamW * 0.72);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Concentric sonic shock rings pulsing along the beam!
+      for (let rIdx = 1; rIdx <= 3; rIdx++) {
+        const rx = len * (rIdx * 0.26) + progress * 35;
+        if (rx > len) continue;
+        ctx.strokeStyle = '#ffffffcc';
+        ctx.lineWidth = 2.4 * alpha;
+        ctx.beginPath();
+        ctx.ellipse(rx, 0, 6 + progress * 8, beamW * (0.95 + progress * 0.45), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (s.kind === 'plasma_mine') {
+      // Gunner [2] & [3]: Crackle-Charged Violet-Orange Electromagnetic Dome Blast!
+      const r = s.radius * (0.35 + progress * 0.75);
+      ctx.save();
+      ctx.scale(1, 0.62);
+      const dome = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
+      dome.addColorStop(0, '#ffffffdd');
+      dome.addColorStop(0.38, s.secondaryColor + 'bb');
+      dome.addColorStop(0.75, s.color + '88');
+      dome.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = dome;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Crackle EMP spikes
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2 * alpha;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + progress * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35);
+        ctx.lineTo(Math.cos(a + 0.14) * r * 0.68, Math.sin(a + 0.14) * r * 0.68);
+        ctx.lineTo(Math.cos(a) * r * 1.05, Math.sin(a) * r * 1.05);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (s.kind === 'orbital_laser') {
+      // Gunner XP: Tactical Crosshair Reticle + Colossal Blinding Sky-to-Earth Orbital Laser!
+      ctx.save();
+      ctx.scale(1, 0.56);
+      const retR = s.radius * 0.72;
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 2.6 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, retR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-retR * 1.2, 0);
+      ctx.lineTo(retR * 1.2, 0);
+      ctx.moveTo(0, -retR * 1.2);
+      ctx.lineTo(0, retR * 1.2);
+      ctx.stroke();
+      ctx.restore();
+
+      const beamW = s.radius * 0.62 * (1 - progress * 0.35);
+      const colGrad = ctx.createLinearGradient(-beamW / 2, 0, beamW / 2, 0);
+      colGrad.addColorStop(0, 'rgba(168,85,247,0)');
+      colGrad.addColorStop(0.25, s.color + 'dd');
+      colGrad.addColorStop(0.5, '#ffffff');
+      colGrad.addColorStop(0.75, s.color + 'dd');
+      colGrad.addColorStop(1, 'rgba(168,85,247,0)');
+      ctx.fillStyle = colGrad;
+      ctx.fillRect(-beamW / 2, -380, beamW, 386);
+
+      ctx.save();
+      ctx.scale(1, 0.56);
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 6 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * (0.28 + progress * 0.85), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     } else if (s.kind === 'ring') {
       ctx.scale(1, 0.6);
       const r = s.radius * (0.3 + progress * 0.85);
@@ -2393,10 +2990,10 @@ export class MoyuRenderer {
       ctx.strokeStyle = s.color;
       ctx.shadowColor = s.secondaryColor;
       ctx.shadowBlur = 26;
-      ctx.lineWidth = 9 * alpha;
+      ctx.lineWidth = 10 * alpha;
       ctx.beginPath();
-      ctx.moveTo(0, -340);
-      let cy = -340;
+      ctx.moveTo(0, -350);
+      let cy = -350;
       let cx = 0;
       while (cy < 0) {
         cy += 42;
@@ -2406,14 +3003,14 @@ export class MoyuRenderer {
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3.5 * alpha;
+      ctx.lineWidth = 3.8 * alpha;
       ctx.stroke();
 
       ctx.scale(1, 0.55);
       ctx.strokeStyle = s.secondaryColor;
-      ctx.lineWidth = 5 * alpha;
+      ctx.lineWidth = 5.5 * alpha;
       ctx.beginPath();
-      ctx.arc(0, 0, s.radius * (0.3 + progress * 0.7), 0, Math.PI * 2);
+      ctx.arc(0, 0, s.radius * (0.3 + progress * 0.72), 0, Math.PI * 2);
       ctx.stroke();
     } else if (s.kind === 'pillar' || s.kind === 'meteor') {
       const colW = s.radius * 0.55 * (1 - progress * 0.3);

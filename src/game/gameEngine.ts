@@ -2157,11 +2157,14 @@ export class MoyuGameEngine {
     if (skill.isXp) return { kind: 'xp', duration: 0.68 };
     switch (skill.visual) {
       case 'whirlwind':
-      case 'blood_storm':
         return { kind: 'spin', duration: 0.56 };
       case 'flying_slash':
-      case 'blood_cycle':
         return { kind: 'combo', duration: 0.34 };
+      case 'blood_dash':
+        return { kind: 'slash', duration: 0.38 };
+      case 'blood_storm':
+      case 'blood_cycle':
+        return { kind: 'cast', duration: 0.46 };
       case 'arrow_snipe':
       case 'gun_cannon':
         return { kind: 'heavy_shot', duration: 0.48 };
@@ -2221,7 +2224,7 @@ export class MoyuGameEngine {
       }).sort((a,b) => Math.hypot(a.x-this.hero.x,a.y-this.hero.y) - Math.hypot(b.x-this.hero.x,b.y-this.hero.y))[0] ?? null;
       this.selectedTargetId = target?.id ?? null;
     }
-    if (!target && (skill.visual === 'flying_slash' || skill.visual === 'blood_cycle')) {
+    if (!target && skill.visual === 'flying_slash') {
       this.addFloatingText(this.hero.x, this.hero.y - 64, '方向内没有可连击的目标', '#fde047');
       return false;
     }
@@ -2262,14 +2265,15 @@ export class MoyuGameEngine {
   }
 
   private executeRegularSkill(skill: SkillDef, target: MonsterEntity | null, aimed: boolean) {
-    const reach = aimed ? skill.range : 110;
+    const reach = aimed ? skill.range : 125;
     const tx = target ? target.x : this.hero.x + Math.cos(this.hero.facing) * reach;
     const ty = target ? target.y : this.hero.y + Math.sin(this.hero.facing) * reach;
     this.hero.facing = Math.atan2(ty - this.hero.y, tx - this.hero.x);
     const mastery = this.hero.skillMastery || 0;
     const classDef = HERO_CLASSES[this.hero.classId];
 
-    if (skill.visual === 'flying_slash' || skill.visual === 'blood_cycle') {
+    // ==================== WARRIOR: 飞天连斩 (6~9段残影浮空瞬移连斩) ====================
+    if (skill.visual === 'flying_slash') {
       const anchor = target || this.findNearestMonster(this.hero.x, this.hero.y, skill.range + 80);
       if (!anchor) {
         this.addFloatingText(this.hero.x, this.hero.y - 60, '附近没有目标', '#94a3b8', 13);
@@ -2290,24 +2294,233 @@ export class MoyuGameEngine {
       return;
     }
 
+    // ==================== VAMPIRE [1]: 猩红瞬步穿刺 (穿怪位移突进 + 血径撕裂吸血) ====================
+    if (skill.visual === 'blood_dash') {
+      sound.playDash();
+      sound.playSlash(true);
+      const ang = this.hero.facing;
+      const startX = this.hero.x;
+      const startY = this.hero.y;
+      const dashLen = 165;
+      const dirX = Math.cos(ang);
+      const dirY = Math.sin(ang);
+
+      for (let i = 0; i < 4; i++) {
+        this.afterimages.push({
+          x: startX + dirX * (dashLen * (i / 4)),
+          y: startY + dirY * (dashLen * (i / 4)),
+          facing: ang,
+          color: '#f43f5e',
+          life: 0.42 - i * 0.04,
+          maxLife: 0.42,
+        });
+      }
+
+      this.hero.x = startX + dirX * dashLen;
+      this.hero.y = startY + dirY * dashLen;
+      this.resolvePropCollisions(this.hero, 18);
+      this.hero.dashAnimTimer = 0.22;
+      this.hero.invincibleUntil = Math.max(this.hero.invincibleUntil, this.now() + 260);
+      this.hero.targetX = null;
+      this.hero.targetY = null;
+
+      this.slashes.push(
+        {
+          x: startX,
+          y: startY,
+          tx: this.hero.x,
+          ty: this.hero.y,
+          angle: ang,
+          radius: 56,
+          color: '#f43f5e',
+          secondaryColor: '#fda4af',
+          life: 0.36,
+          maxLife: 0.36,
+          kind: 'laser_beam',
+        },
+        {
+          x: this.hero.x,
+          y: this.hero.y,
+          angle: ang,
+          radius: 88,
+          color: '#f43f5e',
+          secondaryColor: '#fff1f2',
+          life: 0.34,
+          maxLife: 0.34,
+          kind: 'cross_slash',
+        }
+      );
+      this.spawnBurstParticles(this.hero.x, this.hero.y, '#f43f5e', 24, 185);
+
+      let totalDealt = 0;
+      const lineHalfW = 58;
+      for (const m of [...this.monsters]) {
+        const mx = m.x - startX;
+        const my = m.y - startY;
+        const proj = mx * dirX + my * dirY;
+        const perp = Math.abs(mx * -dirY + my * dirX);
+        if (proj >= -24 && proj <= dashLen + 36 + m.radius && perp <= lineHalfW + m.radius) {
+          const { damage, isCrit, suppressed } = this.calcHeroDamage(skill.damageMult, m, 0.16);
+          totalDealt += Math.min(m.hp, damage);
+          this.applyDamageToMonster(m, damage, isCrit, false, suppressed, false, false);
+        }
+      }
+      const rivalHit = this.calcHeroDamage(skill.damageMult, null, 0.16);
+      this.damageHostileRivals(this.hero.x, this.hero.y, 110, rivalHit.damage, rivalHit.isCrit);
+      if (totalDealt > 0) this.lifeSteal(Math.round(totalDealt * 0.16));
+      return;
+    }
+
+    // ==================== VAMPIRE [2]: 暗夜魔蝠群 (6 只追踪吸血魔蝠散射猎杀) ====================
+    if (skill.visual === 'blood_storm') {
+      sound.playSlash(true);
+      const candidates = [...this.monsters]
+        .filter((m) => Math.hypot(m.x - this.hero.x, m.y - this.hero.y) <= 440)
+        .sort((a, b) => Math.hypot(a.x - this.hero.x, a.y - this.hero.y) - Math.hypot(b.x - this.hero.x, b.y - this.hero.y));
+
+      const batCount = this.now() < this.hero.xpActiveUntil ? 8 : 6;
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: 105,
+        color: '#e11d48',
+        secondaryColor: '#c084fc',
+        life: 0.44,
+        maxLife: 0.44,
+        kind: 'rune_circle',
+      });
+      this.spawnBurstParticles(this.hero.x, this.hero.y - 20, '#f43f5e', 24, 170);
+
+      for (let i = 0; i < batCount; i++) {
+        const mob = candidates.length > 0 ? candidates[i % candidates.length] : null;
+        const spreadAng = this.hero.facing + ((i - (batCount - 1) / 2) * Math.PI * 2) / batCount;
+        const sx = this.hero.x + Math.cos(spreadAng) * 28;
+        const sy = this.hero.y - 22 + Math.sin(spreadAng) * 18;
+        const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, mob, 0.14);
+        this.projectiles.push({
+          id: this.idCounter++,
+          x: sx,
+          y: sy,
+          tx: mob ? mob.x : this.hero.x + Math.cos(spreadAng) * 260,
+          ty: mob ? mob.y : this.hero.y + Math.sin(spreadAng) * 260,
+          targetMonsterId: mob?.id,
+          speed: 520 + (i % 3) * 55,
+          damage,
+          isCrit,
+          color: i % 2 === 0 ? '#f43f5e' : '#c084fc',
+          radius: 11,
+          kind: 'bat',
+          isMagic: false,
+          lifestealPct: 0.2,
+          life: 1.5,
+        });
+      }
+      return;
+    }
+
+    // ==================== VAMPIRE [3]: 猩红十字裁决 (血月聚怪封印 + 巨型绯红圣十字爆破) ====================
+    if (skill.visual === 'blood_cycle') {
+      sound.playThunder();
+      sound.playSlash(true);
+      this.screenShake = Math.max(this.screenShake, Math.min(2.6, 1.8 + mastery * 0.2));
+      const mult = skill.damageMult * (1 + mastery * 0.16);
+      if (mastery > 0) {
+        this.addFloatingText(tx, ty - 95, `✦${classDef.masteryTitle} Lv.${mastery}✦`, '#fb7185', 18, true);
+      }
+
+      // Pull nearby enemies cleanly into the Crimson Cross seal center!
+      const pullRadius = skill.aoeRadius + mastery * 16;
+      for (const m of this.monsters) {
+        const d = Math.hypot(m.x - tx, m.y - ty);
+        if (d > 24 && d <= pullRadius + 40) {
+          const pull = Math.min(d - 20, m.isBoss ? 24 : 78);
+          m.x += ((tx - m.x) / d) * pull;
+          m.y += ((ty - m.y) / d) * pull;
+        }
+      }
+
+      this.slashes.push(
+        {
+          x: tx,
+          y: ty,
+          angle: 0,
+          radius: pullRadius,
+          color: '#e11d48',
+          secondaryColor: '#fda4af',
+          life: 0.68,
+          maxLife: 0.68,
+          kind: 'rune_circle',
+        },
+        {
+          x: tx,
+          y: ty,
+          angle: 0,
+          radius: pullRadius * 0.92,
+          color: '#f43f5e',
+          secondaryColor: '#fff1f2',
+          life: 0.62,
+          maxLife: 0.62,
+          kind: 'blood_cross',
+        },
+        {
+          x: tx,
+          y: ty,
+          tx: this.hero.x,
+          ty: this.hero.y,
+          angle: 0,
+          radius: 42,
+          color: '#f43f5e',
+          secondaryColor: '#fda4af',
+          life: 0.5,
+          maxLife: 0.5,
+          kind: 'drain_beam',
+        }
+      );
+      this.spawnBurstParticles(tx, ty, '#f43f5e', 42, 230);
+      const totalDealt = this.damageMonstersInRadius(tx, ty, pullRadius, mult, 0.28);
+      if (totalDealt > 0) {
+        this.lifeSteal(Math.round(totalDealt * (0.22 + mastery * 0.02)));
+      }
+      return;
+    }
+
+    // ==================== GUNNER [1]: 烈焰震荡霰弹 (近距5~7发强击退散弹 + 战术滑步) ====================
     if (skill.visual === 'gun_buckshot') {
       sound.playGunshot(true);
       const isXp = this.now() < this.hero.xpActiveUntil;
       const pellets = isXp ? 7 : 5;
-      const spread = isXp ? 0.12 : 0.15;
+      const spread = isXp ? 0.12 : 0.16;
       const baseAngle = Math.atan2(ty - this.hero.y, tx - this.hero.x);
-      const speed = 940;
+      const speed = 960;
       const half = (pellets - 1) / 2;
+
+      // Tactical shotgun recoil step backward
+      this.hero.x -= Math.cos(baseAngle) * 20;
+      this.hero.y -= Math.sin(baseAngle) * 14;
+      this.resolvePropCollisions(this.hero, 18);
+
+      this.slashes.push({
+        x: this.hero.x + Math.cos(baseAngle) * 24,
+        y: this.hero.y + Math.sin(baseAngle) * 16,
+        angle: baseAngle,
+        radius: 95,
+        color: '#fb923c',
+        secondaryColor: '#fde047',
+        life: 0.24,
+        maxLife: 0.24,
+        kind: 'arc',
+      });
       this.spawnBurstParticles(
         this.hero.x + Math.cos(baseAngle) * 24,
         this.hero.y - 16 + Math.sin(baseAngle) * 14,
         '#fb923c',
-        12,
-        150
+        16,
+        175
       );
       for (let i = 0; i < pellets; i++) {
         const ang = baseAngle + (i - half) * spread;
-        const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target, 0.1);
+        const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target, 0.12);
         this.projectiles.push({
           id: this.idCounter++,
           x: this.hero.x + Math.cos(ang) * 20,
@@ -2324,6 +2537,7 @@ export class MoyuGameEngine {
           kind: 'bullet',
           pierce: true,
           hitIds: [],
+          knockback: 260,
           isMagic: false,
           life: (skill.range + 50) / speed,
         });
@@ -2331,63 +2545,89 @@ export class MoyuGameEngine {
       return;
     }
 
+    // ==================== GUNNER [2]: 磁暴三联雷阵 (三角三雷同步引爆 + 紫电电磁网) ====================
     if (skill.visual === 'gun_grenade') {
       sound.playGunshot(true);
-      this.screenShake = Math.max(this.screenShake, 1.5);
-      this.slashes.push(
-        {
-          x: this.hero.x,
-          y: this.hero.y,
-          tx,
-          ty,
-          angle: this.hero.facing,
-          radius: 56,
-          color: '#fb923c',
-          secondaryColor: '#a855f7',
-          life: 0.28,
-          maxLife: 0.28,
-          kind: 'bolt',
-        },
-        {
-          x: tx,
-          y: ty,
-          angle: 0,
-          radius: skill.aoeRadius,
-          color: '#fb923c',
-          secondaryColor: '#fde047',
-          life: 0.56,
-          maxLife: 0.56,
-          kind: 'ring',
-        },
-        {
-          x: tx,
-          y: ty,
-          angle: 0,
-          radius: skill.aoeRadius * 0.72,
-          color: '#a855f7',
-          secondaryColor: '#fb923c',
-          life: 0.52,
-          maxLife: 0.52,
-          kind: 'pillar',
-        }
-      );
-      this.spawnBurstParticles(tx, ty, '#fb923c', 36, 220);
-      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.2);
+      sound.playThunder();
+      this.screenShake = Math.max(this.screenShake, 1.8);
+      const triDist = 66;
+      const mines = [0, 1, 2].map((idx) => {
+        const a = this.hero.facing + (idx * Math.PI * 2) / 3;
+        return { x: tx + Math.cos(a) * triDist, y: ty + Math.sin(a) * triDist * 0.72 };
+      });
+      mines.forEach((pt, idx) => {
+        const nextPt = mines[(idx + 1) % 3];
+        this.slashes.push(
+          {
+            x: this.hero.x,
+            y: this.hero.y,
+            tx: pt.x,
+            ty: pt.y,
+            angle: this.hero.facing,
+            radius: 36,
+            color: '#fb923c',
+            secondaryColor: '#fde047',
+            life: 0.24,
+            maxLife: 0.24,
+            kind: 'bolt',
+          },
+          {
+            x: pt.x,
+            y: pt.y,
+            angle: 0,
+            radius: 92,
+            color: '#a855f7',
+            secondaryColor: '#fb923c',
+            life: 0.62,
+            maxLife: 0.62,
+            kind: 'plasma_mine',
+          },
+          {
+            x: pt.x,
+            y: pt.y,
+            tx: nextPt.x,
+            ty: nextPt.y,
+            angle: 0,
+            radius: 26,
+            color: '#c084fc',
+            secondaryColor: '#38bdf8',
+            life: 0.56,
+            maxLife: 0.56,
+            kind: 'chain_lightning',
+          }
+        );
+      });
+      this.spawnBurstParticles(tx, ty, '#a855f7', 40, 230);
+      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.22);
       return;
     }
 
+    // ==================== GUNNER [3]: 星核磁轨加农 (重型紫金等离子轨炮 + 终点核爆坍缩) ====================
     if (skill.visual === 'gun_cannon') {
       sound.playGunshot(true);
       sound.playThunder();
-      this.screenShake = Math.max(this.screenShake, Math.min(2.6, 1.6 + mastery * 0.2));
+      this.screenShake = Math.max(this.screenShake, Math.min(2.8, 1.8 + mastery * 0.2));
       const baseAngle = Math.atan2(ty - this.hero.y, tx - this.hero.x);
-      const beamLen = skill.range + mastery * 20;
+      const beamLen = skill.range + mastery * 22;
       const endX = this.hero.x + Math.cos(baseAngle) * beamLen;
       const endY = this.hero.y + Math.sin(baseAngle) * beamLen;
       const mult = skill.damageMult * (1 + mastery * 0.18);
 
       if (mastery > 0) {
         this.addFloatingText(this.hero.x, this.hero.y - 92, `✦${classDef.masteryTitle} Lv.${mastery}✦`, '#c084fc', 18, true);
+      }
+
+      const blastX = target ? target.x : endX;
+      const blastY = target ? target.y : endY;
+
+      // Fusion core implosion pulls nearby mobs inward at detonation!
+      for (const m of this.monsters) {
+        const d = Math.hypot(m.x - blastX, m.y - blastY);
+        if (d > 20 && d <= skill.aoeRadius + 50) {
+          const pull = Math.min(d - 18, m.isBoss ? 20 : 62);
+          m.x += ((blastX - m.x) / d) * pull;
+          m.y += ((blastY - m.y) / d) * pull;
+        }
       }
 
       this.slashes.push(
@@ -2397,32 +2637,41 @@ export class MoyuGameEngine {
           tx: endX,
           ty: endY,
           angle: baseAngle,
-          radius: 105 + mastery * 12,
-          color: '#c084fc',
+          radius: 74 + mastery * 8,
+          color: '#a855f7',
           secondaryColor: '#fde047',
-          life: 0.46,
-          maxLife: 0.46,
-          kind: 'bolt',
+          life: 0.54,
+          maxLife: 0.54,
+          kind: 'laser_beam',
         },
         {
-          x: endX,
-          y: endY,
+          x: blastX,
+          y: blastY,
           angle: 0,
-          radius: skill.aoeRadius + mastery * 12,
+          radius: skill.aoeRadius + mastery * 14,
           color: '#fb923c',
           secondaryColor: '#a855f7',
-          life: 0.52,
-          maxLife: 0.52,
+          life: 0.62,
+          maxLife: 0.62,
+          kind: 'plasma_mine',
+        },
+        {
+          x: blastX,
+          y: blastY,
+          angle: 0,
+          radius: skill.aoeRadius * 1.15,
+          color: '#fde047',
+          secondaryColor: '#c084fc',
+          life: 0.55,
+          maxLife: 0.55,
           kind: 'ring',
         }
       );
-      this.spawnBurstParticles(endX, endY, '#fb923c', 28, 210);
+      this.spawnBurstParticles(blastX, blastY, '#c084fc', 36, 240);
 
       const dirX = Math.cos(baseAngle);
       const dirY = Math.sin(baseAngle);
-      const lineHalfW = 54 + mastery * 4;
-      const blastX = target ? target.x : endX;
-      const blastY = target ? target.y : endY;
+      const lineHalfW = 58 + mastery * 4;
       for (const m of [...this.monsters]) {
         const mx = m.x - this.hero.x;
         const my = m.y - this.hero.y;
@@ -2436,39 +2685,38 @@ export class MoyuGameEngine {
         }
       }
       const rivalHit = this.calcHeroDamage(mult, null, 0.28);
-      this.damageHostileRivals(blastX, blastY, 130, rivalHit.damage, rivalHit.isCrit);
-
-      if (mastery >= 1) {
-        for (let b = 1; b <= Math.min(2, mastery); b++) {
-          const bx = this.hero.x + dirX * (beamLen * (b * 0.36));
-          const by = this.hero.y + dirY * (beamLen * (b * 0.36));
-          this.slashes.push({
-            x: bx,
-            y: by,
-            angle: 0,
-            radius: 82,
-            color: '#a855f7',
-            secondaryColor: '#fde047',
-            life: 0.42,
-            maxLife: 0.42,
-            kind: 'pillar',
-          });
-        }
-      }
+      this.damageHostileRivals(blastX, blastY, 135, rivalHit.damage, rivalHit.isCrit);
       return;
     }
 
+    // ==================== ARCHER [1]: 裂风三连箭 (穿透风箭 + 遇敌轻盈后撤风步) ====================
     if (skill.visual === 'arrow_volley') {
       sound.playArrowShot(false);
       const isXp = this.now() < this.hero.xpActiveUntil;
       const countArrows = isXp ? 5 : 3;
       const spread = isXp ? 0.16 : 0.19;
       const baseAngle = Math.atan2(ty - this.hero.y, tx - this.hero.x);
-      const speed = 860;
+      const speed = 880;
       const half = (countArrows - 1) / 2;
+
+      // Nimble Ranger Wind-Step kite back if an enemy is dangerously close!
+      if (target && Math.hypot(target.x - this.hero.x, target.y - this.hero.y) < 125) {
+        this.afterimages.push({
+          x: this.hero.x,
+          y: this.hero.y,
+          facing: baseAngle,
+          color: '#34d399',
+          life: 0.28,
+          maxLife: 0.28,
+        });
+        this.hero.x -= Math.cos(baseAngle) * 32;
+        this.hero.y -= Math.sin(baseAngle) * 22;
+        this.resolvePropCollisions(this.hero, 18);
+      }
+
       for (let i = 0; i < countArrows; i++) {
         const ang = baseAngle + (i - half) * spread;
-        const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target, 0.12);
+        const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target, 0.14);
         this.projectiles.push({
           id: this.idCounter++,
           x: this.hero.x + Math.cos(ang) * 18,
@@ -2492,45 +2740,45 @@ export class MoyuGameEngine {
       return;
     }
 
+    // ==================== ARCHER [2]: 翡翠圣羽箭雨 (斜落光羽箭幕 + 翡翠疾风阵) ====================
     if (skill.visual === 'arrow_rain') {
       sound.playArrowShot(true);
       this.screenShake = Math.max(this.screenShake, 1.2);
-      this.slashes.push({
-        x: tx,
-        y: ty,
-        angle: 0,
-        radius: skill.aoeRadius,
-        color: skill.color,
-        secondaryColor: skill.secondaryColor,
-        life: 0.65,
-        maxLife: 0.65,
-        kind: 'ring',
-      });
-      for (let i = 0; i < 7; i++) {
-        const a = (Math.PI * 2 * i) / 7;
-        const d = i === 0 ? 0 : 48 + Math.random() * (skill.aoeRadius * 0.62);
-        this.slashes.push({
-          x: tx + Math.cos(a) * d,
-          y: ty + Math.sin(a) * d,
+      this.slashes.push(
+        {
+          x: tx,
+          y: ty,
           angle: 0,
-          radius: 56,
-          color: i % 2 === 0 ? '#34d399' : '#fde047',
+          radius: skill.aoeRadius,
+          color: '#34d399',
+          secondaryColor: '#fde047',
+          life: 0.72,
+          maxLife: 0.72,
+          kind: 'rune_circle',
+        },
+        {
+          x: tx,
+          y: ty,
+          angle: 0,
+          radius: skill.aoeRadius,
+          color: '#34d399',
           secondaryColor: '#a7f3d0',
-          life: 0.52 + (i % 3) * 0.08,
-          maxLife: 0.68,
-          kind: 'meteor',
-        });
-      }
-      this.spawnBurstParticles(tx, ty, '#34d399', 30, 185);
-      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.22);
+          life: 0.72,
+          maxLife: 0.72,
+          kind: 'arrow_barrage',
+        }
+      );
+      this.spawnBurstParticles(tx, ty, '#34d399', 34, 195);
+      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.24);
       return;
     }
 
+    // ==================== ARCHER [3]: 追星贯日 (螺旋翡翠星芒贯穿极光矢) ====================
     if (skill.visual === 'arrow_snipe') {
       sound.playArrowShot(true);
-      this.screenShake = Math.max(this.screenShake, Math.min(2.4, 1.4 + mastery * 0.2));
+      this.screenShake = Math.max(this.screenShake, Math.min(2.4, 1.5 + mastery * 0.2));
       const baseAngle = Math.atan2(ty - this.hero.y, tx - this.hero.x);
-      const beamLen = skill.range + mastery * 22;
+      const beamLen = skill.range + mastery * 26;
       const endX = this.hero.x + Math.cos(baseAngle) * beamLen;
       const endY = this.hero.y + Math.sin(baseAngle) * beamLen;
       const mult = skill.damageMult * (1 + mastery * 0.18);
@@ -2545,29 +2793,29 @@ export class MoyuGameEngine {
         tx: endX,
         ty: endY,
         angle: baseAngle,
-        radius: 86 + mastery * 10,
-        color: '#34d399',
+        radius: 48 + mastery * 6,
+        color: '#10b981',
         secondaryColor: '#fde047',
-        life: 0.42,
-        maxLife: 0.42,
-        kind: 'bolt',
+        life: 0.5,
+        maxLife: 0.5,
+        kind: 'laser_beam',
       });
-      this.spawnBurstParticles(this.hero.x + Math.cos(baseAngle) * 24, this.hero.y - 16, '#a7f3d0', 18, 175);
+      this.spawnBurstParticles(this.hero.x + Math.cos(baseAngle) * 24, this.hero.y - 16, '#a7f3d0', 22, 185);
 
       const dirX = Math.cos(baseAngle);
       const dirY = Math.sin(baseAngle);
-      const lineHalfW = 46 + mastery * 4;
+      const lineHalfW = 48 + mastery * 4;
       for (const m of [...this.monsters]) {
         const mx = m.x - this.hero.x;
         const my = m.y - this.hero.y;
         const proj = mx * dirX + my * dirY;
         const perp = Math.abs(mx * -dirY + my * dirX);
         if (proj >= -16 && proj <= beamLen + m.radius && perp <= lineHalfW + m.radius) {
-          const { damage, isCrit, suppressed } = this.calcHeroDamage(mult, m, 0.32);
+          const { damage, isCrit, suppressed } = this.calcHeroDamage(mult, m, 0.34);
           this.applyDamageToMonster(m, damage, isCrit, false, suppressed, false, false);
         }
       }
-      const rivalHit = this.calcHeroDamage(mult, null, 0.32);
+      const rivalHit = this.calcHeroDamage(mult, null, 0.34);
       this.damageHostileRivals(endX, endY, 120, rivalHit.damage, rivalHit.isCrit);
 
       if (mastery >= 1) {
@@ -2600,6 +2848,7 @@ export class MoyuGameEngine {
       return;
     }
 
+    // ==================== MAGE [1]: 极寒冰星爆 (冰晶星核 + 冰霜六棱新星) ====================
     if (skill.visual === 'fireball') {
       sound.playSlash(false);
       const { damage, isCrit } = this.calcHeroDamage(skill.damageMult, target);
@@ -2610,116 +2859,216 @@ export class MoyuGameEngine {
         tx,
         ty,
         targetMonsterId: target?.id,
-        speed: 620,
+        speed: 640,
         damage,
         isCrit,
-        color: skill.color,
-        radius: 12,
+        color: '#38bdf8',
+        radius: 13,
         aoeRadius: skill.aoeRadius,
+        frostNova: true,
         life: 1.2,
       });
       return;
     }
 
+    // ==================== MAGE [3]: 九霄连锁神雷 (天雷轰顶 + 5 目标弹跳连锁电弧!) ====================
     if (skill.visual === 'thunder') {
       sound.playThunder();
-      this.screenShake = Math.min(2.4, 1.4 + mastery * 0.2);
+      this.screenShake = Math.min(2.6, 1.5 + mastery * 0.2);
       const mult = skill.damageMult * (1 + mastery * 0.18);
       if (mastery > 0) {
         this.addFloatingText(tx, ty - 95, `✦${classDef.masteryTitle} Lv.${mastery}✦`, '#c084fc', 18, true);
       }
+
+      // Primary sky lightning bolt
       this.slashes.push({
         x: tx,
         y: ty,
         angle: 0,
-        radius: 115 + mastery * 14,
+        radius: 118 + mastery * 14,
         color: skill.color,
         secondaryColor: skill.secondaryColor,
-        life: 0.45,
-        maxLife: 0.45,
+        life: 0.52,
+        maxLife: 0.52,
         kind: 'lightning',
       });
-      if (mastery >= 1) {
-        // Extra secondary thunderbolts!
-        for (let b = 0; b < Math.min(3, mastery); b++) {
-          const a = (b * Math.PI * 2) / Math.min(3, mastery);
+      this.spawnBurstParticles(tx, ty, skill.color, 30, 210);
+
+      // Build chain-lightning bounce list (primary target + up to 4+mastery nearby jumps!)
+      const maxJumps = 4 + Math.min(3, mastery);
+      const hitSet = new Set<string>();
+      const primary =
+        target ||
+        [...this.monsters].sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))[0] ||
+        null;
+
+      if (primary && Math.hypot(primary.x - tx, primary.y - ty) <= 180) {
+        hitSet.add(primary.id);
+        const { damage, isCrit, suppressed } = this.calcHeroDamage(mult, primary, 0.28);
+        this.applyDamageToMonster(primary, damage, isCrit, false, suppressed, false, true);
+
+        let curX = primary.x;
+        let curY = primary.y;
+        for (let jump = 0; jump < maxJumps; jump++) {
+          let nextMob: MonsterEntity | null = null;
+          let bestDist = 210;
+          for (const cand of this.monsters) {
+            if (hitSet.has(cand.id) || cand.hp <= 0) continue;
+            const d = Math.hypot(cand.x - curX, cand.y - curY);
+            if (d < bestDist) {
+              bestDist = d;
+              nextMob = cand;
+            }
+          }
+          if (!nextMob) break;
+          hitSet.add(nextMob.id);
           this.slashes.push({
-            x: tx + Math.cos(a) * 65,
-            y: ty + Math.sin(a) * 45,
+            x: curX,
+            y: curY,
+            tx: nextMob.x,
+            ty: nextMob.y,
             angle: 0,
-            radius: 75,
-            color: '#38bdf8',
-            secondaryColor: '#c084fc',
-            life: 0.38,
-            maxLife: 0.38,
-            kind: 'lightning',
+            radius: 34,
+            color: jump % 2 === 0 ? '#38bdf8' : '#c084fc',
+            secondaryColor: '#ffffff',
+            life: 0.44,
+            maxLife: 0.44,
+            kind: 'chain_lightning',
           });
+          this.spawnBurstParticles(nextMob.x, nextMob.y - 20, '#38bdf8', 12, 140);
+          const falloff = Math.max(0.22, 0.44 - jump * 0.06);
+          const bounceHit = this.calcHeroDamage(mult * falloff, nextMob, 0.18);
+          this.applyDamageToMonster(nextMob, bounceHit.damage, bounceHit.isCrit, false, bounceHit.suppressed, false, true);
+          curX = nextMob.x;
+          curY = nextMob.y;
         }
+      } else {
+        this.damageMonstersInRadius(tx, ty, skill.aoeRadius, mult, 0.26);
       }
-      this.spawnBurstParticles(tx, ty, skill.color, 26, 195);
-      this.damageMonstersInRadius(tx, ty, skill.aoeRadius + mastery * 16, mult, 0.28);
+      const rivalHit = this.calcHeroDamage(mult, null, 0.28);
+      this.damageHostileRivals(tx, ty, 130, rivalHit.damage, rivalHit.isCrit);
       return;
     }
 
+    // ==================== MAGE [2]: 炼狱火龙卷 (旋转烈焰龙卷风 + 聚怪吸扯) ====================
     if (skill.visual === 'firestorm') {
       sound.playThunder();
-      this.screenShake = Math.max(this.screenShake, 1.2);
-      this.slashes.push({
-        x: tx,
-        y: ty,
-        angle: 0,
-        radius: skill.aoeRadius,
-        color: skill.color,
-        secondaryColor: skill.secondaryColor,
-        life: 0.65,
-        maxLife: 0.65,
-        kind: 'pillar',
-      });
-      this.spawnBurstParticles(tx, ty, '#fb923c', 28, 170);
-      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.12);
+      this.screenShake = Math.max(this.screenShake, 1.4);
+      // Draw nearby monsters gently into the fire tornado core!
+      for (const m of this.monsters) {
+        const d = Math.hypot(m.x - tx, m.y - ty);
+        if (d > 24 && d <= skill.aoeRadius + 30) {
+          const pull = Math.min(d - 20, m.isBoss ? 14 : 36);
+          m.x += ((tx - m.x) / d) * pull;
+          m.y += ((ty - m.y) / d) * pull;
+        }
+      }
+      this.slashes.push(
+        {
+          x: tx,
+          y: ty,
+          angle: 0,
+          radius: skill.aoeRadius,
+          color: '#f97316',
+          secondaryColor: '#fde047',
+          life: 0.78,
+          maxLife: 0.78,
+          kind: 'tornado',
+        },
+        {
+          x: tx,
+          y: ty,
+          angle: 0,
+          radius: skill.aoeRadius * 0.92,
+          color: '#ef4444',
+          secondaryColor: '#fbbf24',
+          life: 0.72,
+          maxLife: 0.72,
+          kind: 'rune_circle',
+        }
+      );
+      this.spawnBurstParticles(tx, ty, '#fb923c', 36, 195);
+      this.damageMonstersInRadius(tx, ty, skill.aoeRadius, skill.damageMult, 0.14);
       return;
     }
 
-    if (skill.visual === 'whirlwind' || skill.visual === 'blood_storm') {
+    // ==================== WARRIOR [2]: 烈焰旋风斩 (360° 熔金剑刃飓风 + 聚怪卷入) ====================
+    if (skill.visual === 'whirlwind') {
       sound.playSlash(true);
-      this.screenShake = Math.max(this.screenShake, 1.0);
-      this.slashes.push({
+      this.screenShake = Math.max(this.screenShake, 1.3);
+      for (const m of this.monsters) {
+        const d = Math.hypot(m.x - this.hero.x, m.y - this.hero.y);
+        if (d > 38 && d <= skill.aoeRadius + 40) {
+          const pull = Math.min(d - 34, m.isBoss ? 16 : 58);
+          m.x += ((this.hero.x - m.x) / d) * pull;
+          m.y += ((this.hero.y - m.y) / d) * pull;
+        }
+      }
+      this.slashes.push(
+        {
+          x: this.hero.x,
+          y: this.hero.y,
+          angle: this.hero.facing,
+          radius: skill.aoeRadius,
+          color: skill.color,
+          secondaryColor: skill.secondaryColor,
+          life: 0.56,
+          maxLife: 0.56,
+          kind: 'vortex',
+        },
+        {
+          x: this.hero.x,
+          y: this.hero.y,
+          angle: 0,
+          radius: skill.aoeRadius * 0.95,
+          color: '#fde047',
+          secondaryColor: '#ef4444',
+          life: 0.45,
+          maxLife: 0.45,
+          kind: 'ring',
+        }
+      );
+      this.spawnBurstParticles(this.hero.x, this.hero.y, skill.color, 30, 210);
+      this.damageMonstersInRadius(this.hero.x, this.hero.y, skill.aoeRadius, skill.damageMult, 0.14);
+      return;
+    }
+
+    // ==================== WARRIOR [1]: 裂地斩魂波 (炽金重剑双弧 + 裂地击退震波) ====================
+    sound.playSlash(false);
+    const hitX = this.hero.x + Math.cos(this.hero.facing) * 62;
+    const hitY = this.hero.y + Math.sin(this.hero.facing) * 62;
+    this.slashes.push(
+      {
         x: this.hero.x,
         y: this.hero.y,
         angle: this.hero.facing,
-        radius: skill.aoeRadius,
+        radius: skill.aoeRadius + 24,
         color: skill.color,
         secondaryColor: skill.secondaryColor,
-        life: 0.45,
-        maxLife: 0.45,
-        kind: 'ring',
-      });
-      this.spawnBurstParticles(this.hero.x, this.hero.y, skill.color, 24, 190);
-      const totalDealt = this.damageMonstersInRadius(this.hero.x, this.hero.y, skill.aoeRadius, skill.damageMult, 0.1);
-      if (this.hero.classId === 'vampire' && totalDealt > 0) {
-        this.lifeSteal(Math.round(totalDealt * 0.14));
+        life: 0.34,
+        maxLife: 0.34,
+        kind: 'arc',
+      },
+      {
+        x: hitX,
+        y: hitY,
+        angle: this.hero.facing,
+        radius: skill.aoeRadius * 0.82,
+        color: '#fde047',
+        secondaryColor: '#dc2626',
+        life: 0.32,
+        maxLife: 0.32,
+        kind: 'cross_slash',
       }
-      return;
+    );
+    this.spawnBurstParticles(hitX, hitY, '#fbbf24', 18, 160);
+    for (const m of this.monsters) {
+      if (Math.hypot(m.x - hitX, m.y - hitY) <= skill.aoeRadius + m.radius && !m.isBoss) {
+        m.kbX += Math.cos(this.hero.facing) * 210;
+        m.kbY += Math.sin(this.hero.facing) * 210;
+      }
     }
-
-    sound.playSlash(false);
-    this.slashes.push({
-      x: this.hero.x,
-      y: this.hero.y,
-      angle: this.hero.facing,
-      radius: skill.aoeRadius + 15,
-      color: skill.color,
-      secondaryColor: skill.secondaryColor,
-      life: 0.28,
-      maxLife: 0.28,
-      kind: skill.visual === 'blood_dash' ? 'claw' : 'arc',
-    });
-    const hitX = this.hero.x + Math.cos(this.hero.facing) * 52;
-    const hitY = this.hero.y + Math.sin(this.hero.facing) * 52;
-    const dealt = this.damageMonstersInRadius(hitX, hitY, skill.aoeRadius, skill.damageMult, 0.1);
-    if (this.hero.classId === 'vampire' && dealt > 0) {
-      this.lifeSteal(Math.round(dealt * 0.12));
-    }
+    this.damageMonstersInRadius(hitX, hitY, skill.aoeRadius, skill.damageMult, 0.12);
   }
 
   private executeXpUltimate(skill: SkillDef) {
@@ -2728,37 +3077,167 @@ export class MoyuGameEngine {
     );
 
     this.hitstopTimer = 0.025;
-    this.slashes.push({
-      x: this.hero.x,
-      y: this.hero.y,
-      angle: 0,
-      radius: skill.aoeRadius * 0.85,
-      color: skill.color,
-      secondaryColor: skill.secondaryColor,
-      life: 0.85,
-      maxLife: 0.85,
-      kind: 'ring',
-    });
-    this.spawnBurstParticles(this.hero.x, this.hero.y, skill.color, 55, 320);
+    this.spawnBurstParticles(this.hero.x, this.hero.y, skill.color, 60, 340);
 
-    const fxCount = skill.visual === 'xp_archer' || skill.visual === 'xp_gunner' ? 12 : 8;
-    for (let i = 0; i < fxCount; i++) {
-      const ang = (Math.PI * 2 * i) / fxCount;
-      const dist = 95 + Math.random() * 240;
+    // 5 COMPLETELY UNIQUE CLASS XP ULTIMATE SPECTACLES!
+    if (skill.visual === 'xp_warrior') {
+      // WARRIOR XP: Golden War-God Rune Circle + 10 Colossal Celestial Swords plunging from the sky!
       this.slashes.push({
-        x: this.hero.x + Math.cos(ang) * dist,
-        y: this.hero.y + Math.sin(ang) * dist,
-        angle: ang,
-        radius: skill.visual === 'xp_archer' || skill.visual === 'xp_gunner' ? 78 : 90,
-        color: skill.visual === 'xp_gunner' && i % 2 === 1 ? '#fb923c' : skill.color,
-        secondaryColor: skill.secondaryColor,
-        life: 0.72,
-        maxLife: 0.72,
-        kind:
-          skill.visual === 'xp_mage' || skill.visual === 'xp_archer' || (skill.visual === 'xp_gunner' && i % 2 === 0)
-            ? 'meteor'
-            : 'pillar',
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.88,
+        color: '#fde047',
+        secondaryColor: '#dc2626',
+        life: 0.95,
+        maxLife: 0.95,
+        kind: 'rune_circle',
       });
+      for (let i = 0; i < 10; i++) {
+        const mob = victims[i];
+        const ang = (Math.PI * 2 * i) / 10;
+        const dist = 105 + (i % 3) * 85;
+        this.slashes.push({
+          x: mob ? mob.x : this.hero.x + Math.cos(ang) * dist,
+          y: mob ? mob.y : this.hero.y + Math.sin(ang) * dist * 0.78,
+          angle: 0,
+          radius: 95,
+          color: '#fde047',
+          secondaryColor: '#ef4444',
+          life: 0.85 + (i % 3) * 0.08,
+          maxLife: 1.0,
+          kind: 'sword_fall',
+        });
+      }
+    } else if (skill.visual === 'xp_mage') {
+      // MAGE XP: Giant Rotating Arcane Hexagram + 12 Diagonal Blazing Comets!
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.9,
+        color: '#38bdf8',
+        secondaryColor: '#c084fc',
+        life: 1.05,
+        maxLife: 1.05,
+        kind: 'rune_circle',
+      });
+      for (let i = 0; i < 12; i++) {
+        const mob = victims[i];
+        const ang = (Math.PI * 2 * i) / 12 + 0.25;
+        const dist = 100 + Math.random() * 240;
+        this.slashes.push({
+          x: mob ? mob.x : this.hero.x + Math.cos(ang) * dist,
+          y: mob ? mob.y : this.hero.y + Math.sin(ang) * dist * 0.78,
+          angle: ang,
+          radius: 96,
+          color: i % 2 === 0 ? '#38bdf8' : '#f97316',
+          secondaryColor: '#c084fc',
+          life: 0.82 + (i % 4) * 0.07,
+          maxLife: 1.0,
+          kind: 'comet',
+        });
+      }
+    } else if (skill.visual === 'xp_vampire') {
+      // VAMPIRE XP: Giant Blood Moon Eclipse + Crimson Life-Drain Beams to EVERY enemy in domain!
+      this.slashes.push(
+        {
+          x: this.hero.x,
+          y: this.hero.y,
+          angle: 0,
+          radius: skill.aoeRadius * 0.88,
+          color: '#f43f5e',
+          secondaryColor: '#fda4af',
+          life: 1.1,
+          maxLife: 1.1,
+          kind: 'blood_moon',
+        },
+        {
+          x: this.hero.x,
+          y: this.hero.y,
+          angle: 0,
+          radius: 170,
+          color: '#e11d48',
+          secondaryColor: '#fff1f2',
+          life: 0.85,
+          maxLife: 0.85,
+          kind: 'blood_cross',
+        }
+      );
+      const tetherTargets = victims.slice(0, 12);
+      tetherTargets.forEach((m) => {
+        this.slashes.push({
+          x: m.x,
+          y: m.y,
+          tx: this.hero.x,
+          ty: this.hero.y,
+          angle: 0,
+          radius: 48,
+          color: '#f43f5e',
+          secondaryColor: '#fda4af',
+          life: 0.88,
+          maxLife: 0.88,
+          kind: 'drain_beam',
+        });
+      });
+    } else if (skill.visual === 'xp_archer') {
+      // ARCHER XP: Emerald Astral Halo + 6 Cascading Angled Spirit Arrow Barrages across battlefield!
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.85,
+        color: '#34d399',
+        secondaryColor: '#fde047',
+        life: 0.95,
+        maxLife: 0.95,
+        kind: 'rune_circle',
+      });
+      for (let i = 0; i < 6; i++) {
+        const mob = victims[i];
+        const ang = (Math.PI * 2 * i) / 6;
+        const dist = 145 + (i % 2) * 90;
+        this.slashes.push({
+          x: mob ? mob.x : this.hero.x + Math.cos(ang) * dist,
+          y: mob ? mob.y : this.hero.y + Math.sin(ang) * dist * 0.72,
+          angle: 0,
+          radius: 145,
+          color: i % 2 === 0 ? '#34d399' : '#fde047',
+          secondaryColor: '#a7f3d0',
+          life: 0.85 + (i % 3) * 0.08,
+          maxLife: 1.0,
+          kind: 'arrow_barrage',
+        });
+      }
+    } else {
+      // GUNNER XP: Tactical Lock-On Reticles + 10 Blinding Violet-Gold Orbital Sky Lasers!
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.86,
+        color: '#a855f7',
+        secondaryColor: '#fb923c',
+        life: 0.92,
+        maxLife: 0.92,
+        kind: 'ring',
+      });
+      for (let i = 0; i < 10; i++) {
+        const mob = victims[i];
+        const ang = (Math.PI * 2 * i) / 10;
+        const dist = 115 + (i % 3) * 85;
+        this.slashes.push({
+          x: mob ? mob.x : this.hero.x + Math.cos(ang) * dist,
+          y: mob ? mob.y : this.hero.y + Math.sin(ang) * dist * 0.75,
+          angle: 0,
+          radius: 86,
+          color: i % 2 === 0 ? '#c084fc' : '#fb923c',
+          secondaryColor: '#fde047',
+          life: 0.84 + (i % 3) * 0.08,
+          maxLife: 1.0,
+          kind: 'orbital_laser',
+        });
+      }
     }
 
     let totalDealt = 0;
@@ -2811,12 +3290,12 @@ export class MoyuGameEngine {
         x: target.x,
         y: target.y,
         angle: this.hero.facing + (step.hitIdx % 2 === 0 ? 0.5 : -0.5),
-        radius: isFinal ? 120 : 85,
+        radius: isFinal ? 132 : 92,
         color: step.skill.color,
         secondaryColor: step.skill.secondaryColor,
-        life: 0.25,
-        maxLife: 0.25,
-        kind: step.skill.visual === 'blood_cycle' ? 'claw' : 'arc',
+        life: isFinal ? 0.36 : 0.26,
+        maxLife: isFinal ? 0.36 : 0.26,
+        kind: isFinal ? 'cross_slash' : 'arc',
       });
       this.spawnBurstParticles(target.x, target.y, step.skill.color, isFinal ? 20 : 10, 150);
 
@@ -5442,7 +5921,12 @@ export class MoyuGameEngine {
           if (hitIds.includes(m.id)) continue;
           if (Math.hypot(m.x - p.x, m.y - (p.y + 12)) <= m.radius + p.radius + 14) {
             hitIds.push(m.id);
-            this.spawnBurstParticles(m.x, m.y - 12, p.color, 6, 95);
+            this.spawnBurstParticles(m.x, m.y - 12, p.color, 7, 105);
+            if (p.knockback && !m.isBoss) {
+              const spd = Math.max(1, Math.hypot(p.vx, p.vy));
+              m.kbX += (p.vx / spd) * p.knockback;
+              m.kbY += (p.vy / spd) * p.knockback;
+            }
             this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet, p.isMagic ?? false);
           }
         }
@@ -5462,7 +5946,7 @@ export class MoyuGameEngine {
       const isMagic = p.isMagic ?? true;
 
       if (dist <= step + 18) {
-        this.spawnBurstParticles(p.tx, p.ty, p.color, 10, 110);
+        this.spawnBurstParticles(p.tx, p.ty, p.color, p.frostNova ? 18 : 10, p.frostNova ? 150 : 110);
         if (p.aoeRadius && p.aoeRadius > 0) {
           this.slashes.push({
             x: p.tx,
@@ -5470,18 +5954,40 @@ export class MoyuGameEngine {
             angle: 0,
             radius: p.aoeRadius,
             color: p.color,
-            secondaryColor: '#ffffff',
-            life: 0.28,
-            maxLife: 0.28,
-            kind: 'ring',
+            secondaryColor: p.frostNova ? '#bae6fd' : '#ffffff',
+            life: p.frostNova ? 0.42 : 0.28,
+            maxLife: p.frostNova ? 0.42 : 0.28,
+            kind: p.frostNova ? 'frost_ring' : 'ring',
           });
           [...this.monsters].forEach((m) => {
-            if (Math.hypot(m.x - p.tx, m.y - p.ty) <= p.aoeRadius! + m.radius) {
+            const md = Math.hypot(m.x - p.tx, m.y - p.ty);
+            if (md <= p.aoeRadius! + m.radius) {
+              if (p.knockback && !m.isBoss && md > 1) {
+                m.kbX += ((m.x - p.tx) / md) * p.knockback;
+                m.kbY += ((m.y - p.ty) / md) * p.knockback;
+              }
               this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet, isMagic);
             }
           });
         } else if (target) {
+          const dealt = Math.min(target.hp, p.damage);
           this.applyDamageToMonster(target, p.damage, p.isCrit, false, false, p.fromPet, isMagic);
+          if (p.lifestealPct && dealt > 0) {
+            this.lifeSteal(Math.round(dealt * p.lifestealPct));
+            this.slashes.push({
+              x: target.x,
+              y: target.y,
+              tx: this.hero.x,
+              ty: this.hero.y,
+              angle: 0,
+              radius: 26,
+              color: '#f43f5e',
+              secondaryColor: '#fda4af',
+              life: 0.28,
+              maxLife: 0.28,
+              kind: 'drain_beam',
+            });
+          }
         }
         this.projectiles.splice(i, 1);
       } else {

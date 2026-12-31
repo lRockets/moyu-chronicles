@@ -809,7 +809,9 @@ test('五职业普攻、技能、旋风、XP与闪避触发对应动态姿态并
     ['archer',2,'heavy_shot'],
     ['gunner',0,'shoot'],
     ['gunner',2,'heavy_shot'],
-    ['vampire',1,'spin'],
+    ['vampire',0,'slash'],
+    ['vampire',1,'cast'],
+    ['vampire',2,'cast'],
   ];
   for(const [cls,skillIdx,expectedKind] of cases) {
     const g=new Game(cls,'动效测试');
@@ -827,12 +829,57 @@ test('五职业普攻、技能、旋风、XP与闪避触发对应动态姿态并
     }
   }
 
-  // XP 觉醒与闪避姿态
+  // 验证五职业核心技能差异化机制与专属特效（无重复模板）
+  const v=new Game('vampire','血皇测试');
+  v.enterMap('treeheart',600,600);
+  v.monsters[0].x=690; v.monsters[0].y=600;
+  v.selectedTargetId=v.monsters[0].id;
+  const vx0=v.hero.x;
+  assert.ok(v.castSkill(0,0));
+  assert.ok(v.hero.x>vx0+100,'血族1技能应实现穿怪瞬步位移');
+  assert.ok(v.castSkill(1));
+  assert.equal(v.projectiles.filter(p=>p.kind==='bat').length,6,'血族2技能应召唤6只追踪魔蝠');
+  assert.ok(v.castSkill(2));
+  assert.ok(v.slashes.some(s=>s.kind==='blood_cross'),'血族3技能应释放猩红十字裁决');
+  v.hero.xpEnergy=100;
+  assert.ok(v.castSkill(3));
+  assert.ok(v.slashes.some(s=>s.kind==='blood_moon'),'血族XP应召唤血月圣域');
+  renderer.render(ctx,v,1280,720,1);
+
+  const m=new Game('mage','法神测试');
+  m.enterMap('treeheart',600,600);
+  m.monsters[0].x=700; m.monsters[0].y=600; m.monsters[0].maxHp=m.monsters[0].hp=50000;
+  m.monsters[1].x=810; m.monsters[1].y=620; m.monsters[1].maxHp=m.monsters[1].hp=50000;
+  m.selectedTargetId=m.monsters[0].id;
+  assert.ok(m.castSkill(0));
+  assert.ok(m.projectiles.some(p=>p.frostNova),'法师1技能应触发极寒冰星爆');
+  assert.ok(m.castSkill(1));
+  assert.ok(m.slashes.some(s=>s.kind==='tornado'),'法师2技能应召唤火龙卷');
+  assert.ok(m.castSkill(2));
+  assert.ok(m.slashes.some(s=>s.kind==='chain_lightning'),'法师3技能应在敌群间触发连锁闪电');
+  m.hero.xpEnergy=100;
+  assert.ok(m.castSkill(3));
+  assert.ok(m.slashes.some(s=>s.kind==='comet'),'法师XP应降下斜坠彗星陨雨');
+  renderer.render(ctx,m,1280,720,1);
+
+  const g2=new Game('gunner','枪神测试');
+  g2.enterMap('treeheart',600,600);
+  g2.monsters[0].x=700; g2.monsters[0].y=600;
+  g2.selectedTargetId=g2.monsters[0].id;
+  assert.ok(g2.castSkill(1));
+  assert.equal(g2.slashes.filter(s=>s.kind==='plasma_mine').length,3,'枪手2技能应引爆三角三联磁暴雷阵');
+  g2.hero.xpEnergy=100;
+  assert.ok(g2.castSkill(3));
+  assert.ok(g2.slashes.some(s=>s.kind==='orbital_laser'),'枪手XP应召唤轨道激光轰炸');
+  renderer.render(ctx,g2,1280,720,1);
+
+  // XP 觉醒（战士天威剑阵）与闪避姿态
   const w=fresh();
   w.enterMap('treeheart',600,600);
   w.hero.xpEnergy=100;
   assert.ok(w.castSkill(3));
   assert.equal(w.hero.attackAnimKind,'xp');
+  assert.ok(w.slashes.some(s=>s.kind==='sword_fall'),'战士XP应召唤万剑天降');
   renderer.render(ctx,w,1280,720,1);
   assert.ok(w.performDash());
   assert.ok((w.hero.dashAnimTimer||0)>0);

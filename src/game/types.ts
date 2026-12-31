@@ -595,7 +595,31 @@ export interface SlashEffect {
   secondaryColor: string;
   life: number;
   maxLife: number;
-  kind: 'arc' | 'ring' | 'lightning' | 'pillar' | 'meteor' | 'claw' | 'beam' | 'bolt' | 'shatter';
+  kind:
+    | 'arc'
+    | 'ring'
+    | 'lightning'
+    | 'pillar'
+    | 'meteor'
+    | 'claw'
+    | 'beam'
+    | 'bolt'
+    | 'shatter'
+    | 'vortex'
+    | 'cross_slash'
+    | 'sword_fall'
+    | 'frost_ring'
+    | 'tornado'
+    | 'chain_lightning'
+    | 'comet'
+    | 'rune_circle'
+    | 'blood_cross'
+    | 'blood_moon'
+    | 'drain_beam'
+    | 'arrow_barrage'
+    | 'laser_beam'
+    | 'plasma_mine'
+    | 'orbital_laser';
   tx?: number;
   ty?: number;
 }
@@ -623,7 +647,10 @@ export interface Projectile {
   radius: number;
   fromPet?: boolean;
   aoeRadius?: number;
-  kind?: 'orb' | 'arrow' | 'bullet';
+  kind?: 'orb' | 'arrow' | 'bullet' | 'bat';
+  lifestealPct?: number;
+  knockback?: number;
+  frostNova?: boolean;
   pierce?: boolean;
   hitIds?: string[];
   vx?: number;
