@@ -215,7 +215,7 @@ export const GameHUD: React.FC<Props> = ({
   };
 
   const renderStageGuideBar = (compact: boolean) => {
-    if (bossBanner || tower) return null;
+    if (mapId === 'cronus' || bossBanner || tower) return null;
     if (compact && selectedTarget) return null;
     if (!compact && selectedTarget?.isBoss) return null;
     const isBossMode = stageGuide.kind === 'slay_boss';

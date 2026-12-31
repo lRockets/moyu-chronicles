@@ -786,3 +786,55 @@ test('强制软横屏与竖屏模式视口指标及 ±90° 触控坐标逆映射
   saveOrientationPrefs({ mode:'soft_landscape', softRotation:-90 });
   assert.deepEqual(loadOrientationPrefs(),{ mode:'soft_landscape', softRotation:-90 });
 });
+
+test('五职业普攻、技能、旋风、XP与闪避触发对应动态姿态并在主城不绘制地面/越屏引导',()=>{
+  const renderer=new MoyuRenderer();
+  const ctx=new Proxy({},{ get:()=>()=>({ addColorStop(){}, width:80 }) });
+
+  // 1. 主城不绘制地面引导箭头与越屏浮标，但保留传送门路标提示
+  const town=fresh();
+  let pathCalls=0, edgeCalls=0;
+  renderer.drawGuidePath=()=>pathCalls++;
+  renderer.drawOffscreenWaypoint=()=>edgeCalls++;
+  renderer.render(ctx,town,1366,820,1);
+  assert.equal(pathCalls,0);
+  assert.equal(edgeCalls,0);
+  assert.equal(town.getStageGuide().portalHints.to_treeheart?.badge,'前进 →');
+
+  // 2. 野外关卡触发各类技能动作姿态并可多阶段渲染
+  const cases=[
+    ['warrior',0,'slash'],
+    ['warrior',1,'spin'],
+    ['mage',2,'cast'],
+    ['archer',2,'heavy_shot'],
+    ['gunner',0,'shoot'],
+    ['gunner',2,'heavy_shot'],
+    ['vampire',1,'spin'],
+  ];
+  for(const [cls,skillIdx,expectedKind] of cases) {
+    const g=new Game(cls,'动效测试');
+    g.enterMap('treeheart',600,600);
+    g.monsters[0].x=670; g.monsters[0].y=600;
+    g.selectedTargetId=g.monsters[0].id;
+    assert.ok(g.castSkill(skillIdx));
+    assert.equal(g.hero.attackAnimKind,expectedKind);
+    assert.ok((g.hero.attackAnimDuration||0)>0);
+    // 模拟前摇/爆发/收招三个阶段渲染无报错
+    const dur=g.hero.attackAnimDuration||0.4;
+    for(const frac of [0.9,0.55,0.15]) {
+      g.hero.attackAnimTimer=dur*frac;
+      renderer.render(ctx,g,1280,720,1);
+    }
+  }
+
+  // XP 觉醒与闪避姿态
+  const w=fresh();
+  w.enterMap('treeheart',600,600);
+  w.hero.xpEnergy=100;
+  assert.ok(w.castSkill(3));
+  assert.equal(w.hero.attackAnimKind,'xp');
+  renderer.render(ctx,w,1280,720,1);
+  assert.ok(w.performDash());
+  assert.ok((w.hero.dashAnimTimer||0)>0);
+  renderer.render(ctx,w,1280,720,1);
+});

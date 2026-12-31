@@ -290,6 +290,8 @@ export interface QuestDef {
   rewardItems?: Array<{ itemId: string; count: number }>;
 }
 
+export type HeroActionKind = 'slash' | 'spin' | 'combo' | 'cast' | 'shoot' | 'heavy_shot' | 'xp';
+
 export interface HeroState {
   name: string;
   classId: HeroClassId;
@@ -322,6 +324,10 @@ export interface HeroState {
   animPhase: number;
   attackCd: number;
   attackAnimTimer: number;
+  attackAnimDuration?: number;
+  attackAnimKind?: HeroActionKind;
+  attackAnimCombo?: number;
+  dashAnimTimer?: number;
   dashCdUntil: number;
   invincibleUntil: number;
   petSynergyCdUntil: number;

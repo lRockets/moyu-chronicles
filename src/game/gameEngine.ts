@@ -55,6 +55,7 @@ import {
   GroundLoot,
   HatchReveal,
   HatchSlot,
+  HeroActionKind,
   HeroClassId,
   HeroState,
   ItemQuality,
@@ -822,6 +823,8 @@ export class MoyuGameEngine {
     this.hero.targetY = null;
     this.hero.hurtFlash = 0;
     this.hero.attackAnimTimer = 0;
+    this.hero.attackAnimDuration = 0;
+    this.hero.dashAnimTimer = 0;
     this.hero.comboCount = 0;
     this.hero.comboTimer = 0;
     this.holdingAttack = false;
@@ -1298,7 +1301,7 @@ export class MoyuGameEngine {
     const syn = EUDEMON_SYNERGY_SKILLS[pet.speciesId] || EUDEMON_SYNERGY_SKILLS.kailong;
     this.markCombat(now);
     this.hero.petSynergyCdUntil = now + syn.cooldown * 1000;
-    this.hero.attackAnimTimer = 0.45;
+    this.triggerHeroAction('cast', 0.48, syn.color);
 
     const target =
       this.monsters.find((m) => m.id === this.selectedTargetId) ||
@@ -1824,6 +1827,7 @@ export class MoyuGameEngine {
     const startX = this.hero.x;
     const startY = this.hero.y;
     const dashDist = 155;
+    this.hero.dashAnimTimer = 0.24;
 
     for (let i = 0; i < 4; i++) {
       this.afterimages.push({
@@ -1939,7 +1943,13 @@ export class MoyuGameEngine {
     if (!target) {
       if (this.hero.attackCd <= 0) {
         this.hero.attackCd = 0.42;
-        this.hero.attackAnimTimer = 0.28;
+        const basicKind: HeroActionKind =
+          this.hero.classId === 'mage'
+            ? 'cast'
+            : this.hero.classId === 'archer' || this.hero.classId === 'gunner'
+            ? 'shoot'
+            : 'slash';
+        this.triggerHeroAction(basicKind, 0.3);
         if (this.hero.classId === 'archer') {
           sound.playArrowShot(false);
           this.slashes.push({
@@ -2128,6 +2138,49 @@ export class MoyuGameEngine {
 
   // ==================== SKILLS & COMBAT ====================
 
+  private triggerHeroAction(kind: HeroActionKind, duration: number, afterimageColor?: string) {
+    this.hero.attackAnimKind = kind;
+    this.hero.attackAnimDuration = duration;
+    this.hero.attackAnimTimer = duration;
+    this.hero.attackAnimCombo = ((this.hero.attackAnimCombo || 0) + 1) % 3;
+    if (afterimageColor) {
+      this.afterimages.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        facing: this.hero.facing,
+        color: afterimageColor,
+        life: Math.min(0.32, duration * 0.65),
+        maxLife: Math.min(0.32, duration * 0.65),
+      });
+    }
+  }
+
+  private getSkillActionPose(skill: SkillDef): { kind: HeroActionKind; duration: number } {
+    if (skill.isXp) return { kind: 'xp', duration: 0.68 };
+    switch (skill.visual) {
+      case 'whirlwind':
+      case 'blood_storm':
+        return { kind: 'spin', duration: 0.56 };
+      case 'flying_slash':
+      case 'blood_cycle':
+        return { kind: 'combo', duration: 0.34 };
+      case 'arrow_snipe':
+      case 'gun_cannon':
+        return { kind: 'heavy_shot', duration: 0.48 };
+      case 'arrow_volley':
+      case 'gun_buckshot':
+        return { kind: 'shoot', duration: 0.34 };
+      case 'fireball':
+      case 'firestorm':
+      case 'thunder':
+      case 'arrow_rain':
+      case 'gun_grenade':
+        return { kind: 'cast', duration: 0.46 };
+      default:
+        return { kind: 'slash', duration: 0.42 };
+    }
+  }
+
   public castSkill(skillIndex: number, angle?: number): boolean {
     if (this.death) return false;
     sound.unlock();
@@ -2188,7 +2241,7 @@ export class MoyuGameEngine {
     if (skill.isXp) {
       this.hero.xpEnergy = 0;
       this.hero.xpActiveUntil = now + 12000;
-      this.hero.attackAnimTimer = 0.55;
+      this.triggerHeroAction('xp', 0.68, skill.color);
       this.recalcHeroStats();
       sound.playXpAwaken();
       sound.vibrate([12, 24, 18]);
@@ -2200,7 +2253,8 @@ export class MoyuGameEngine {
       this.executeXpUltimate(skill);
     } else {
       this.hero.mp = Math.max(0, this.hero.mp - skill.mpCost);
-      this.hero.attackAnimTimer = 0.36;
+      const pose = this.getSkillActionPose(skill);
+      this.triggerHeroAction(pose.kind, pose.duration, pose.kind === 'slash' || pose.kind === 'spin' || pose.kind === 'heavy_shot' ? skill.color : undefined);
       this.executeRegularSkill(skill, target, angle !== undefined);
     }
 
@@ -2744,7 +2798,7 @@ export class MoyuGameEngine {
       this.hero.y = target.y + Math.sin(angle) * offsetDist;
       this.resolvePropCollisions(this.hero, 18);
       this.hero.facing = Math.atan2(target.y - this.hero.y, target.x - this.hero.x);
-      this.hero.attackAnimTimer = 0.32;
+      this.triggerHeroAction('combo', 0.34);
       this.hero.targetX = null;
       this.hero.targetY = null;
 
@@ -4780,6 +4834,9 @@ export class MoyuGameEngine {
     if (this.hero.hurtFlash > 0) this.hero.hurtFlash = Math.max(0, this.hero.hurtFlash - dt);
     if (this.hero.attackCd > 0) this.hero.attackCd = Math.max(0, this.hero.attackCd - dt);
     if (this.hero.attackAnimTimer > 0) this.hero.attackAnimTimer = Math.max(0, this.hero.attackAnimTimer - dt);
+    if ((this.hero.dashAnimTimer || 0) > 0) {
+      this.hero.dashAnimTimer = Math.max(0, (this.hero.dashAnimTimer || 0) - dt);
+    }
 
     let kx = this.joystickX;
     let ky = this.joystickY;
@@ -5015,7 +5072,13 @@ export class MoyuGameEngine {
         : this.hero.classId === 'archer'
         ? 0.44
         : 0.56) * (isXp ? 0.72 : 1.0);
-    this.hero.attackAnimTimer = this.hero.classId === 'gunner' ? 0.24 : 0.32;
+    const basicKind: HeroActionKind =
+      this.hero.classId === 'mage'
+        ? 'cast'
+        : this.hero.classId === 'archer' || this.hero.classId === 'gunner'
+        ? 'shoot'
+        : 'slash';
+    this.triggerHeroAction(basicKind, this.hero.classId === 'gunner' ? 0.25 : 0.34);
     const classDef = HERO_CLASSES[this.hero.classId];
     const { damage, isCrit, suppressed } = this.calcHeroDamage(this.hero.classId === 'gunner' ? 0.86 : 1.0, target);
 
