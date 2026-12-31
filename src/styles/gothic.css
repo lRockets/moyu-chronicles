@@ -692,5 +692,22 @@ body,
   padding: 2px 7px;
   font-size: 10px;
 }
-#release-note{position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;z-index:1000;font-size:13px;padding:12px;width:min(96%,540px);color:#ffe2a7}
-#release-note button{flex-shrink:0}
+#release-note {
+  position: fixed;
+  inset: max(10px, var(--safe-top, env(safe-area-inset-top))) 0 auto;
+  margin: auto;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(96%, 540px);
+  padding: 10px;
+  color: #ffe2a7;
+  font-size: 13px;
+}
+#release-note span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+#release-note button, .update-panel button { flex-shrink: 0; min-height: 34px; padding: 6px 9px; font-size: 12px }
+.update-panel { display: grid; gap: 6px; padding: 10px 12px; color: #d6c4a4; font-size: 12px }
+.update-panel b { color: #ffdb89; font-variant-numeric: tabular-nums }
+.update-panel > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px }
+.update-panel span:empty { display: none }

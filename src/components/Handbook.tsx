@@ -1,3 +1,4 @@
+import { buildLabel } from '../updates';
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Castle, Swords, Shield, Star, Feather, Compass, Map, Sliders, Archive, Scroll, Globe, X } from 'lucide-react';
 import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, QUALITY_META, QUALITY_ORDER } from '../game/data';
@@ -218,7 +219,7 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
           </article>;})}
         </>}
         {tab===10 && <>
-          <h3>亚特编年史 · 1.1.0</h3>
+          <h3>亚特编年史 · {buildLabel}</h3>
           <p>野外关卡有固定数量的怪物。消灭全部敌人后停止挂机，并自动拾取符合筛选条件的掉落。切图和读档保留击败记录，重新挑战可重置本关。宝藏地精是额外奇遇，每局最多一次。</p>
           <p>新增每日悬赏、精英入侵、随机装备和远征。联机大厅提供跨区战斗，单机存档可手动上传与下载。</p>
           {tips.map((tip,i)=><article key={i}><b>0{i+1}</b><div>{tip}</div></article>)}

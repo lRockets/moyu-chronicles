@@ -18,6 +18,12 @@ function offlineGame(): Plugin {
       const hash = createHash('sha256').update(worker);
       for (const file of files) hash.update(file).update(readFileSync(join(dir, file)));
       const release = hash.digest('hex').slice(0, 16);
+      // Stamp the finished HTML after hashing so the ID is deterministic and non-recursive.
+      const page = join(dir, 'index.html');
+      const html = readFileSync(page, 'utf8').replace('</head>',
+        `  <meta name="moyu-build" content="${release}">\n  </head>`);
+      writeFileSync(page, html);
+      writeFileSync(join(dir, 'version.json'), JSON.stringify({ release }));
       writeFileSync(join(dir, 'sw.js'),
         `const RELEASE = '${release}';\nconst FILES = ${JSON.stringify(files)};\n${worker}`);
     },
@@ -29,7 +35,7 @@ export default defineConfig({
   plugins: [react(), offlineGame()],
   build: {
     rollupOptions: {
-      output: { manualChunks: { react: ['react','react-dom'] } },
+      output: { manualChunks: { react: ['react','react-dom'], updates: ['./src/updates.ts'] } },
     },
   },
   server: {

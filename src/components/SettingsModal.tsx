@@ -1,8 +1,11 @@
+import { buildLabel, type useGameUpdates } from '../updates';
 import React, { useRef, useState } from 'react';
 import { sound } from '../game/audio';
 import type { OrientationMode, SoftRotation } from '../game/orientation';
 
 interface Props {
+  updates: ReturnType<typeof useGameUpdates>;
+  inChallenge: boolean;
   slotIndex: number;
   heroName: string;
   heroLevel: number;
@@ -27,6 +30,8 @@ interface Props {
 }
 
 export const SettingsModal: React.FC<Props> = ({
+  updates,
+  inChallenge,
   slotIndex,
   heroName,
   heroLevel,
@@ -145,6 +150,17 @@ export const SettingsModal: React.FC<Props> = ({
         </div>
 
         <div className="gothic-scroll" style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <section className="gothic-card update-panel">
+            <div>
+              <b>当前版本 · {buildLabel}</b>
+              <button type="button" className="gothic-btn" disabled={updates.checking}
+                onClick={() => void updates.check(true)}>{updates.checking ? '检查中…' : '检查更新'}</button>
+            </div>
+            <span role="status">{updates.available && updates.failed ? '存档写入失败，请先导出备份。' :
+              updates.available ? '发现新版 ' + updates.available.slice(0,8) + (inChallenge ? '，更新会结束本次挑战。' : '') : updates.message}</span>
+            {updates.available && <button type="button" className="gothic-btn gothic-btn-gold"
+              onClick={updates.apply}>保存并更新</button>}
+          </section>
           {feedback && (
             <div
               style={{

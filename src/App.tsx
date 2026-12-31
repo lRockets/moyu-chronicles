@@ -1,3 +1,4 @@
+import { useGameUpdates } from './updates';
 import { adventure, clockDay, difficulties, trials, fieldEvents } from './game/world/progression';
 import { Handbook, combatText, tips } from './components/Handbook';
 import { act, hints, isGuideDismissed, refreshDay } from './game/quests/journal';
@@ -60,14 +61,7 @@ export default function App() {
   const exitOpenRef = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MoyuGameEngine | null>(null);
-  useEffect(()=>{
-    const saveBeforeUpdate=(event:Event)=>{
-      const current=engineRef.current;
-      if(current&&!current.saveGame())event.preventDefault();
-    };
-    window.addEventListener('moyu-update',saveBeforeUpdate);
-    return ()=>window.removeEventListener('moyu-update',saveBeforeUpdate);
-  },[]);
+  const updates = useGameUpdates(engineRef);
   const rendererRef = useRef<MoyuRenderer | null>(null);
   const orientPrefsRef = useRef<OrientationPrefs>(orientPrefs);
   const vpRef = useRef<ViewportMetrics>(vp);
@@ -633,9 +627,19 @@ export default function App() {
     <div role="alert" className="save-warning">{saveError}</div>
   );
 
+  const updateNotice = updates.visible && modal?.kind !== 'settings' && (
+    <aside id="release-note" className="gothic-panel" role="status">
+      <span>{updates.failed ? '保存失败，已取消刷新。请在设置中导出备份。' :
+        '发现新版 ' + updates.available.slice(0,8) + (session?.mapId === 'tower' ? '，更新会结束本次挑战。' : '')}</span>
+      <button className="gothic-btn gothic-btn-gold" onClick={updates.apply}>{session?'保存并更新':'立即更新'}</button>
+      <button className="gothic-btn" onClick={updates.later}>稍后</button>
+    </aside>
+  );
+
   if (!session) {
     return (
       <>
+        {updateNotice}
         {warning}
         <CharacterCreate
           slots={saveSlots}
@@ -676,6 +680,7 @@ export default function App() {
         style={getStageContainerStyle(vp)}
       >
         {warning}
+        {updateNotice}
         <canvas
           ref={canvasRef}
           className="touch-zone"
@@ -806,6 +811,8 @@ export default function App() {
 
       {snap && modal?.kind === 'settings' && (
         <SettingsModal
+          updates={updates}
+          inChallenge={engine.mapId==='tower'}
           slotIndex={engine.slotIndex}
           heroName={snap.hero.name}
           heroLevel={snap.hero.level}
