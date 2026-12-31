@@ -202,13 +202,17 @@ test('挂机经过传送门留在当前地图，主动点击仍可跨图', () =>
   assert.equal(e.mapId, 'treeheart');
   e.handleWorldClick(portal.x, portal.y);
   e.update(1 / 60, 844, 390);
+  assert.equal(e.mapId, 'treeheart');
+  e.stages.treeheart.cleared = true;
+  e.handleWorldClick(portal.x, portal.y);
+  e.update(1 / 60, 844, 390);
   assert.equal(e.mapId, portal.targetMap);
 });
 const { act, dayId } = await vite.ssrLoadModule('/src/game/quests/journal.ts');
 const { backups } = await vite.ssrLoadModule('/src/game/save/backups.ts');
 const { incomingDamage } = await vite.ssrLoadModule('/src/game/combat/damage.ts');
 
-test('十关数量固定，清空停留不刷怪，首次通关仅提示一次，下次再进可重新挑战且不重复弹窗', () => {
+test('十关数量固定，清空不刷怪，首通奖励提示仅一次，再进可重新挑战', () => {
   let e=fresh();
   for(const [map,total] of Object.entries({
     treeheart:18,swamp:15,gobi:17,icefield:15,abyss:15,
@@ -884,4 +888,274 @@ test('五职业普攻、技能、旋风、XP与闪避触发对应动态姿态并
   assert.ok(w.performDash());
   assert.ok((w.hero.dashAnimTimer||0)>0);
   renderer.render(ctx,w,1280,720,1);
+});
+
+test('性能优化回归：普通小怪击杀不阻塞写盘、特效/飘字受上限约束且渲染零 shadowBlur/filter',()=>{
+  const e=new Game('vampire','性能测试');
+  e.enterMap('treeheart',600,600);
+  const writesBefore=writes;
+  // 连续击杀 3 只普通小怪（未清关且非 BOSS）不应触发同步 localStorage 写盘卡顿
+  const normalMobs=e.monsters.filter(m=>!m.isBoss).slice(0,3);
+  for(const mob of normalMobs) {
+    e.applyDamageToMonster(mob,mob.hp+999,false);
+  }
+  assert.equal(writes,writesBefore,'普通小怪击杀不应每只都同步写盘');
+
+  // 击杀 BOSS 时仍应立即同步存档保证不回档复活
+  const boss=e.monsters.find(m=>m.isBoss);
+  e.applyDamageToMonster(boss,boss.hp+999,false);
+  assert.ok(writes>writesBefore,'BOSS 击杀应立即同步落盘');
+
+  // 飘字与特效上限防爆炸
+  for(let i=0;i<80;i++) e.addFloatingText(600+i,600,`-${i}`,'#fff',15,false);
+  assert.ok(e.floatingTexts.length<=36,'飘字数量应受上限控制');
+
+  // 渲染全程零 shadowBlur / ctx.filter 开销
+  e.hero.xpEnergy=100;
+  e.castSkill(0,0);
+  e.castSkill(1);
+  e.castSkill(2);
+  e.castSkill(3);
+  let usedBlur=false, usedFilter=false;
+  const strictCtx=new Proxy({},{
+    get:(_,prop)=>prop==='measureText'?()=>({width:60}):()=>({addColorStop(){},width:60}),
+    set:(_,prop,val)=>{
+      if(prop==='shadowBlur'&&Number(val)>0) usedBlur=true;
+      if(prop==='filter'&&val&&val!=='none') usedFilter=true;
+      return true;
+    },
+  });
+  const renderer=new MoyuRenderer();
+  renderer.render(strictCtx,e,1366,820,1);
+  assert.equal(usedBlur,false,'渲染管线不应使用高开销 shadowBlur');
+  assert.equal(usedFilter,false,'渲染管线不应使用高开销 ctx.filter');
+});
+
+const {adventure,rating,emptyRun,season,addScore}=await vite.ssrLoadModule('/src/game/world/progression.ts');
+const {fields:campaign}=await vite.ssrLoadModule('/src/game/world/stages.ts');
+const {recycle,swapGear}=await vite.ssrLoadModule('/src/game/equipment/drops.ts');
+function defeatAll(e){
+  for(const mob of [...e.monsters])e.applyDamageToMonster(mob,1e9,false);
+}
+
+test('普通、困难、地狱逐级解锁，首通和扫荡受限，关卡记录可恢复',()=>{
+  const e=fresh(),id=campaign[0];
+  assert.equal(e.travel(campaign[1]),false);
+  assert.equal(e.travel(id,0,0,1),false);
+  assert.equal(e.travel(id),true);
+  assert.match(adventure(e,'sweep'),/需要/);
+  defeatAll(e);
+  assert.equal(e.result.stars,3);
+  assert.equal(e.progress.relics.length,1);
+  assert.equal(e.isUnlocked(campaign[1]),true);
+  assert.equal(e.travel(id,undefined,undefined,2),false);
+  assert.equal(e.travel(id,undefined,undefined,1),true);
+  const boss=e.monsters.find(m=>m.isBoss);
+  e.applyDamageToMonster(boss,Math.ceil(boss.maxHp*.7),false);
+  assert.ok(boss.ward);
+  assert.equal(e.monsters.filter(m=>m.summoned).length,2);
+  defeatAll(e);
+  assert.equal(e.stage.left,0);
+  assert.equal(e.travel(id,undefined,undefined,2),true);
+  defeatAll(e);
+  assert.deepEqual(e.progress.stars[0],[3,3,3]);
+  for(let i=0;i<3;i++)assert.match(adventure(e,'sweep'),/完成/);
+  const loaded=restore();
+  assert.equal(loaded.progress.relics.length,1);
+  assert.match(adventure(loaded,'sweep'),/已扫荡/);
+  assert.equal(rating({...emptyRun(),seconds:61},0,.9),2);
+  assert.equal(rating({...emptyRun(),falls:1},0,1),1);
+  assert.equal(rating(emptyRun(),0,.49),2);
+});
+
+test('限时试炼只发一次奖励、超时可重试、无尽只在主动进入后推进',()=>{
+  const e=fresh();
+  assert.match(e.startTrial(6),/解锁/);
+  e.progress.hidden=true;
+  for(const id of [0,1,2,3,4,6]){
+    assert.equal(e.startTrial(id),'');
+    assert.equal(e.monsters.length,5);
+    defeatAll(e);
+    assert.ok(e.trial.finished);
+    assert.equal(e.hero.towerMaxFloor,0);
+    assert.equal(e.monsters.length,0);
+    act(e,'home');
+    assert.match(e.startTrial(id),/本期已通关/);
+    assert.ok(parseSave(e.exportSaveJson()));
+  }
+  assert.equal(e.startTrial(5),'');
+  defeatAll(e);
+  assert.equal(e.progress.endless,1);
+  assert.equal(e.monsters.length,5);
+  act(e,'home');
+  assert.equal(e.trial,null);
+  const retry=fresh();
+  retry.startTrial(0);
+  retry.trial.seconds=90;
+  retry.update(1/30,844,390);
+  assert.equal(retry.trial.finished,true);
+  act(retry,'home');
+  assert.equal(retry.startTrial(0),'');
+});
+
+test('锁定保护、传承交换、穿戴预览、批量分解与满仓 BOSS 装备保留',()=>{
+  const e=fresh(),old=e.hero.equipment.weapon;
+  Object.assign(old,{soulLevel:8,sockets:2,gemPower:10,locked:true});
+  const better={...old,quality:'divine',soulLevel:1,sockets:0,gemPower:0,locked:false};
+  const pack=e.journal.gear;
+  pack.push(better);
+  assert.equal(swapGear(e.hero.equipment,pack,0,true),false);
+  assert.equal(e.forgeEquipment('weapon','soul').ok,false);
+  act(e,'best');
+  assert.equal(e.hero.equipment.weapon,old);
+  old.locked=false;
+  const preview=e.previewGear(better,true);
+  assert.equal(old.soulLevel,8);
+  assert.equal(swapGear(e.hero.equipment,pack,0,true),true);
+  e.recalcHeroStats();
+  assert.equal(preview.battlePower,e.hero.battlePower);
+  assert.equal(better.soulLevel,8);
+  assert.equal(old.soulLevel,1);
+  assert.equal(old.gemPower,0);
+  assert.equal(better.gemPower,10);
+  const junk={...old,quality:'normal',soulLevel:0};
+  pack.push(junk,{...junk,locked:true},{...junk,quality:'elite'},{...junk});
+  assert.equal(recycle(pack,pack.slice(0,4)),1);
+  assert.equal(pack.length,4);
+  while(pack.length<60)pack.push({...junk});
+  e.enterMap(campaign[0]);
+  e.applyDamageToMonster(e.monsters.find(m=>m.isBoss),1e9,false);
+  assert.equal(restore().progress.reserve.length,1);
+});
+
+test('汲血精英仅在玩家真实掉血后回复 2%，死亡记录保留来源',()=>{
+  const e=fresh();
+  e.enterMap(campaign[0]);
+  const m=e.monsters[0];
+  e.monsters=[m];
+  Object.assign(m,{elite:'汲血',hp:400,maxHp:1000,attackCd:0,specialCd:10});
+  e.hero.x=m.x;e.hero.y=m.y;
+  e.hero.invincibleUntil=e.now()+10000;
+  e.updateMonsters(.02,e.now());
+  assert.equal(m.hp,400);
+  e.hero.invincibleUntil=0;
+  m.attackCd=0;
+  e.updateMonsters(.02,e.now());
+  assert.equal(m.hp,420);
+  assert.ok(e.hero.hp<e.hero.maxHp);
+  assert.equal(e.hits[0].source,m.name);
+});
+
+test('强化保底、技能、幻兽与赛季进度可存盘，损坏主档回退至上次有效记录',t=>{
+  const e=fresh();
+  e.hero.gold=100000;
+  e.addItemToBag('magic_soul_stone',4);
+  e.hero.equipment.weapon.soulLevel=9;
+  t.mock.method(Math,'random',()=>.99);
+  for(let i=0;i<3;i++)assert.equal(e.forgeEquipment('weapon','soul').ok,false);
+  assert.equal(e.forgeEquipment('weapon','soul').ok,true);
+  assert.equal(e.progress.pity[0],0);
+  const id=e.eudemons[0].id;
+  adventure(e,'skill',1);adventure(e,'rune',1,'3');adventure(e,'pet',0,id);
+  adventure(e,'arena',0,id);
+  assert.match(adventure(e,'arena',0,id),/限一场/);
+  e.progress.season=season()-1;e.progress.score=100;
+  addScore(e.progress,1);
+  assert.equal(e.progress.score,1);
+  assert.equal(e.progress.history[0].score,100);
+  e.saveGame();
+  e.hero.gold++;
+  e.saveGame();
+  const primary=[...store.keys()].find(k=>k.endsWith('_slot_0'));
+  assert.ok(primary);
+  store.set(primary,'broken');
+  const loaded=restore();
+  assert.equal(loaded.hero.gold,e.hero.gold-1);
+  assert.equal(loaded.progress.runes[1],3);
+  assert.equal(loaded.progress.pets[0].rank,1);
+  const bad=JSON.parse(e.exportSaveJson());
+  bad.progress.stars[0][0]=5;
+  assert.equal(parseSave(JSON.stringify(bad)),null);
+  delete bad.progress;
+  delete bad.journal.settings.shake;
+  assert.equal(restore(parseSave(JSON.stringify(bad))).journal.settings.shake,true);
+});
+
+test('五职业自动依序推完十关，每关限时 300 秒，结算停机',t=>{
+  // Avoid retaining a mock call record for every frame, projectile and particle.
+  let seed=1,now=0;
+  const random=Math.random,clock=Date.now,descriptor=Object.getOwnPropertyDescriptor(performance,'now');
+  t.after(()=>{
+    Math.random=random;Date.now=clock;
+    if(descriptor)Object.defineProperty(performance,'now',descriptor);
+    else delete performance.now;
+  });
+  Math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+  Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+  Date.now=()=>1800000000000+now;
+  for(const job of ['warrior','mage','vampire','archer','gunner']){
+    seed=1;now=0;
+    const e=new Game(job,'测试');
+    for(const map of campaign){
+      assert.ok(e.travel(map));
+      e.toggleAutoBattle();
+      for(let frame=0;frame<9000&&e.autoBattle;frame++){
+        now+=1000/30;e.update(1/30,1082,500);
+      }
+      assert.equal(e.stage.left,0,job+' '+map);
+      assert.equal(e.monsters.length,0);
+      assert.equal(e.autoBattle,false);
+      assert.ok(e.result.stars>=1);
+      act(e,'best');
+    }
+  }
+});
+
+test('护盾挡住的伤害不触发吸血，多枚投射物同帧结束试炼只结算一次',()=>{
+  const e=fresh();
+  e.startTrial(0);
+  const boss=e.monsters.find(m=>m.isBoss);
+  for(const m of [...e.monsters])if(m!==boss)e.applyDamageToMonster(m,1e8,false);
+  const gold=e.hero.gold;
+  boss.ward=100;
+  const bolt={x:boss.x,y:boss.y,targetMonsterId:boss.id,life:2,speed:500,color:'#fff',damage:50,lifestealPct:.5};
+  e.hero.hp=50;
+  e.projectiles=[{...bolt}];
+  e.updateProjectiles(.02);
+  assert.equal(e.hero.hp,50);
+  assert.equal(boss.ward,50);
+  e.projectiles=[{...bolt},{...bolt,damage:1e8}];
+  e.updateProjectiles(.02);
+  assert.equal(e.hero.gold,gold+12000);
+  assert.equal(e.projectiles.length,0);
+  assert.ok(e.trial.finished);
+});
+
+test('转职觉醒、成长与符文可跨存档恢复，眩晕能阻止攻击',()=>{
+  const e=new Game('archer','测试');
+  e.hero.level=40;
+  e.hero.gold=1e6;
+  const before=e.hero.totalPatk;
+  adventure(e,'job',1);
+  adventure(e,'awake');
+  adventure(e,'artifact');
+  adventure(e,'wings');
+  adventure(e,'mount');
+  assert.ok(e.hero.totalPatk>before);
+  adventure(e,'skill',0);
+  adventure(e,'rune',0,'4');
+  const h=restore();
+  assert.ok(h.progress.awake);
+  assert.equal(h.progress.job,1);
+  assert.equal(h.progress.mount,1);
+  h.travel('treeheart');
+  const m=h.monsters[0];
+  h.hero.x=m.x-50;h.hero.y=m.y;
+  h.selectedTargetId=m.id;
+  assert.ok(h.castSkill(0));
+  assert.equal(m.effect.name,'眩晕');
+  const hp=h.hero.hp;
+  h.monsters=[m];
+  h.updateMonsters(.03,h.now());
+  assert.equal(h.hero.hp,hp);
 });

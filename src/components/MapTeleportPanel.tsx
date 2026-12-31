@@ -1,3 +1,4 @@
+import { difficulties,timeLimits } from '../game/world/progression';
 import React from 'react';
 import { MAPS } from '../game/data';
 import { MapId, UiSnapshot } from '../game/types';
@@ -5,7 +6,9 @@ import { MapId, UiSnapshot } from '../game/types';
 interface Props {
   snap: UiSnapshot;
   onClose: () => void;
-  onTeleport: (mapId: MapId, x?: number, y?: number) => void;
+  onTeleport: (mapId: MapId, x?: number, y?: number, difficulty?: number) => boolean;
+  onSweep: (index:number) => string;
+  remaining: number;
   onEnterTower: (floor?: number) => void;
 }
 
@@ -37,7 +40,9 @@ const BOSS_DROP_SUMMARY: Record<string, string> = {
   boss_chaos: '灵魂晶石×12~18、极品XO蛋×6~9、奇迹龙/年兽蛋×2~4、战力宝石×4~6、神装秘匣×3~4',
 };
 
-export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower }) => {
+export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower, onSweep, remaining }) => {
+  const [choices,choose] = React.useState<Partial<Record<MapId,number>>>({});
+  const [message,show] = React.useState('');
   const slain = new Set(snap.hero.slainBossIds || []);
   const maxFloor = snap.hero.towerMaxFloor || 0;
   const nextFloor = maxFloor + 1;
@@ -143,12 +148,16 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
               ✦ 十大野外关卡 & 主城星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(215px, 100%), 1fr))', gap: 10 }}>
+              {message && <output className="sweep-note" onClick={()=>show('')}>{message}</output>}
               {MAP_LIST.map((mid) => {
                 const m = MAPS[mid];
                 const isHere = snap.mapId === mid;
                 const run = snap.stages.find(s => s.id === mid);
                 const runClearedNow = !!(run && run.defeated === run.total);
                 const cleared = !!(run && (run.cleared || runClearedNow));
+                const index=snap.stages.findIndex(s=>s.id===mid);
+                const tier=choices[mid]??run?.difficulty??0;
+                const locked=run&&!run.unlocked;
                 const bpReady = snap.hero.battlePower >= m.recommendedBp;
 
                 return (
@@ -196,14 +205,24 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                         </div>
                       )}
                     </div>
-                    <button
+                    {run && !locked && <>
+                      <div className="tiers">{difficulties.map((name,k)=>
+                        <button key={name} className={'gothic-btn '+(tier===k?'gothic-btn-gold':'')}
+                          disabled={k===1?!cleared:k===2&&!run.stars[1]}
+                          onClick={()=>choose({...choices,[mid]:k})}>{name}<br/>{'★'.repeat(run.stars[k])}{'☆'.repeat(3-run.stars[k])}</button>)}</div>
+                      <small style={{color:'#e5c998'}}>三星 · {timeLimits[index]*(1+tier*.5)} 秒内无死亡，余血 ≥50%</small>
+                      {run.stars.includes(3)&&<button className="gothic-btn" disabled={!remaining}
+                        onClick={()=>show(onSweep(index))}>扫荡 · 今日剩余 {remaining}/3</button>}
+                    </>}
+                    <button disabled={!!locked}
                       className={`gothic-btn ${isHere && !runClearedNow ? '' : 'gothic-btn-gold'}`}
                       onClick={() => {
-                        onTeleport(mid);
-                        onClose();
+                        if(run && tier!==run.difficulty && run.defeated && !runClearedNow &&
+                          !confirm('切换难度会重置本关未完成的进度，确认切换？'))return;
+                        if(onTeleport(mid,undefined,undefined,tier))onClose();
                       }}
                     >
-                      {isHere ? (runClearedNow ? '↻ 重新挑战本关' : '✦ 传送回本图入口') : `⚡ 传送至 ${m.name}`}
+                      {locked ? "请先通关第 "+index+" 关" : run && tier!==run.difficulty ? "挑战"+difficulties[tier] : isHere ? (runClearedNow ? '↻ 重新挑战本关' : '✦ 传送回本图入口') : `⚡ 传送至 ${m.name}`}
                     </button>
                   </div>
                 );
@@ -218,6 +237,7 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
               {snap.bossStates.map((bs) => {
+                const locked=snap.stages.some(s=>s.id===bs.mapId&&!s.unlocked);
                 const isSlain = slain.has(bs.templateId);
                 const tierColor =
                   bs.bossTier === 'mythic'
@@ -277,13 +297,13 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                         {bs.alive ? '● 存活' : '本局已击败'}
                       </span>
                       <button
-                        className={`gothic-btn ${bs.alive ? 'gothic-btn-crimson' : ''}`}
+                        disabled={locked} className={`gothic-btn ${bs.alive ? 'gothic-btn-crimson' : ''}`}
                         onClick={() => {
                           onTeleport(bs.mapId, Math.max(120, bs.spawnX - 240), bs.spawnY);
                           onClose();
                         }}
                       >
-                        {bs.alive ? '⚔ 前往挑战' : '返回关卡'}
+                        {locked?'尚未解锁':bs.alive ? '⚔ 前往挑战' : '返回关卡'}
                       </button>
                     </div>
                   </div>

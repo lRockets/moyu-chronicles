@@ -257,6 +257,7 @@ export interface SetResonanceInfo {
 }
 
 export interface EquipmentItem {
+  locked?: boolean;
   slot: EquipSlot;
   name: string;
   level: number;
@@ -395,6 +396,9 @@ export interface MonsterTemplate {
 }
 
 export interface MonsterEntity {
+  effect?: {name:string; until:number; next:number; damage:number};
+  ward?: number;
+  summoned?: boolean;
   stageIndex?: number;
   elite?: '急袭' | '磐石' | '汲血';
   firstHit?: number;
@@ -692,6 +696,7 @@ export interface BatchEvolutionResult {
 }
 
 export interface TowerStateSnapshot {
+  trial?: string;
   floor: number;
   maxFloor: number;
   remainingEnemies: number;
@@ -744,7 +749,8 @@ export interface UiSnapshot {
   eudemons: RosterPet[];
   hatchSlots: HatchSlot[];
   bag: BagItem[];
-  stages: { id: MapId; total: number; defeated: number; cleared?: boolean }[];
+  positions: {right:number;bottom:number}[];
+  stages: { unlocked:boolean; difficulty:number; stars:number[]; id: MapId; total: number; defeated: number; cleared?: boolean }[];
   bossStates: BossState[];
   selectedTarget: {
     id: string;

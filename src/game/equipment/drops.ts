@@ -26,9 +26,15 @@ export function gearScore(eq: EquipmentItem) {
     eq.sockets * 50.5 + (eq.affix?.value ?? 0) * 2 + q.bpBonus * 5);
 }
 
-export function swapGear(equip: Record<EquipSlot, EquipmentItem>, pack: EquipmentItem[], index: number) {
+export function swapGear(equip: Record<EquipSlot, EquipmentItem>, pack: EquipmentItem[], index: number, inherit = false) {
   const item = pack[index];
-  if (!item) return false;
+  if (!item || item.locked || equip[item.slot]?.locked) return false;
+  if (inherit) {
+    const old = equip[item.slot];
+    for (const k of ['soulLevel','sockets','gemPower'] as const) {
+      [item[k],old[k]] = [old[k],item[k]];
+    }
+  }
   pack[index] = equip[item.slot];
   equip[item.slot] = item;
   return true;
@@ -36,4 +42,16 @@ export function swapGear(equip: Record<EquipSlot, EquipmentItem>, pack: Equipmen
 
 export function salvageValue(item: EquipmentItem) {
   return 1 + QUALITY_ORDER.indexOf(item.quality) + item.soulLevel + item.sockets;
+}
+
+export function recyclable(item:EquipmentItem) {
+  return !item.locked && !item.soulLevel && !item.sockets && !item.gemPower && QUALITY_ORDER.indexOf(item.quality)<3;
+}
+export function recycle(pack:EquipmentItem[],selected:EquipmentItem[]) {
+  const chosen=new Set(selected);
+  let stones=0;
+  for(let i=pack.length-1;i>=0;i--) {
+    if(chosen.has(pack[i])&&recyclable(pack[i]))stones+=salvageValue(pack.splice(i,1)[0]);
+  }
+  return stones;
 }

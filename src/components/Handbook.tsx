@@ -1,19 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Castle, Swords, Shield, Star, Feather, Compass, Map, Sliders, Archive, Scroll, Globe, X } from 'lucide-react';
-import { EUDEMON_SPECIES, EQUIP_SLOT_LABELS, HERO_CLASSES, ITEM_CATALOG, QUALITY_META, QUALITY_ORDER } from '../game/data';
+import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, QUALITY_META, QUALITY_ORDER } from '../game/data';
 import type { MoyuGameEngine as Engine } from '../game/gameEngine';
 import { act, activities, branches, dayId, defaults, eventId, events, gifts, hints, medals, points, ranges, routes, type Action, type Preferences } from '../game/quests/journal';
-import { gearScore, salvageValue } from '../game/equipment/drops';
+import { SkillLayout } from './SkillLayout';
+import { talentNotes } from '../game/world/progression';
+import type { StageRotation } from '../game/orientation';
 import { backups } from '../game/save/backups';
 import { parseSave } from '../game/save';
 
 import '../styles/handbook.css';
 
+const AdventurePanels=React.lazy(()=>import('./AdventurePanels').then(m=>({default:m.AdventurePanels})));
+const Warehouse=React.lazy(()=>import('./Warehouse').then(m=>({default:m.Warehouse})));
 const Online = React.lazy(() => import('./Online').then(m => ({ default:m.Online })));
 const pages = [
   ['今日冒险', BookOpen], ['装备仓库', Shield], ['幻兽图鉴', Feather], ['成就称号', Star],
   ['职业天赋', Swords], ['幻兽远征', Compass], ['世界事件', Map], ['联机大厅', Globe],
   ['战斗设置', Sliders], ['存档回溯', Archive], ['公告指南', Scroll],
+  ['挑战赛季', Castle], ['技能转职', Star], ['幻兽培养', Feather], ['角色成长', Shield],
 ] as const;
 export const tips = [
   '拖动左侧摇杆或使用 WASD 移动。点击地面可以自动绕开障碍。',
@@ -34,11 +39,12 @@ function duration(ms: number) {
 interface Props {
   e: Engine;
   page: number;
+  rotation: StageRotation;
   close: () => void;
   restore: (raw: string) => string | null;
   open: (kind: 'hatchery'|'evolution'|'forge'|'map') => void;
 }
-export function Handbook({ e, page, close, restore, open }: Props) {
+export function Handbook({ e, page, close, restore, open, rotation }: Props) {
   const [tab, select] = useState(page);
   const [notice, show] = useState('');
   const [route, choose] = useState(0);
@@ -85,8 +91,11 @@ export function Handbook({ e, page, close, restore, open }: Props) {
           <Icon size={15}/>{label}{dot[i] && <i className="hb-dot"/>}
         </button>)}</nav>
       <main className="gothic-scroll" key={tab}>
+        <React.Suspense fallback={<p>正在加载手册…</p>}>
         {notice && <output>{notice}</output>}
         {tab===0 && <>
+          <div className="hb-actions">{pages.slice(11).map(([name,Icon],i)=>
+            <button key={name} onClick={()=>select(i+11)}><Icon size={14}/>{name}</button>)}</div>
           <h3>七日签到 <small>连续签到，断签后从第一天重新开始</small></h3>
           <div className="hb-week">{gifts.map((id,i) => {
             const done = checked ? i < j.streak : i < next;
@@ -111,21 +120,7 @@ export function Handbook({ e, page, close, restore, open }: Props) {
           </div>
         </>}
         {tab===1 && <>
-          <h3>战利品　{j.gear.length}/60 <button onClick={()=>run('best')}>一键穿戴最高评分</button></h3>
-          <p>击败精英和 BOSS 必掉装备，记得拾取。仓库满后新装备自动分解。评分只比较单件属性，换装可影响套装共鸣。</p>
-          {!j.gear.length && <article>仓库暂无战利品<button onClick={()=>open('map')}>前往狩猎</button></article>}
-          {j.gear.map((item,i) => {
-            const eq = h.equipment[item.slot], delta = gearScore(item)-gearScore(eq);
-            return <article key={i}><div>
-              <b style={{color: QUALITY_META[item.quality].color}}>{item.name} +{item.soulLevel}　Lv.{item.level} · {QUALITY_META[item.quality].label}</b>
-              <p>{EQUIP_SLOT_LABELS[item.slot]} 评分 {gearScore(eq)} → {gearScore(item)}　{delta>0?'+':''}{delta}</p>
-              <p>基础攻 {eq.baseAtk} → {item.baseAtk}　防 {eq.baseDef} → {item.baseDef}　生命 {eq.baseHp} → {item.baseHp}</p>
-              <p>{item.affix?.label}　宝石 {item.sockets}/3</p>
-            </div><div className="hb-actions">
-              <button onClick={()=>run('equip',i)}>穿戴</button>
-              <button onClick={()=>{if(window.confirm(`确定分解「${item.name}」？该装备及镶嵌宝石将消失。`))run('salvage',i);}}>分解 +{salvageValue(item)} 魔魂</button>
-            </div></article>;
-          })}
+          <Warehouse e={e} show={show}/>
           <button onClick={()=>open('forge')}>查看背包与锻造</button>
         </>}
         {tab===2 && <>
@@ -151,7 +146,7 @@ export function Handbook({ e, page, close, restore, open }: Props) {
           <h3>{HERO_CLASSES[h.classId].name} · 天赋树 <small>剩余 {points(h)-j.talents.reduce((a,b)=>a+b)} 点</small></h3>
           <p>初始 3 点，10 级后每升 3 级获得 1 点，最多 15 点。分支满级解锁额外效果。</p>
           {branches[h.classId].map((branch,i) => <article key={branch}>
-            <div><b>{branch}　{j.talents[i]}/5</b><p>{['每级攻击 +4% · 满级暴击 +8%','每级生命 +6% · 满级吸血 +4%','每级移速 +3%、冷却 -4% · 满级额外冷却 -5%'][i]}</p>
+            <div><b>{branch}　{j.talents[i]}/5</b><p>{['每级攻击 +4% · 满级暴击 +8%','每级生命 +6% · 满级吸血 +4%','每级移速 +3%、冷却 -4% · 满级额外冷却 -5%'][i]} · {talentNotes[h.classId][i]}</p>
             <progress value={j.talents[i]} max={5}/></div>
             <button disabled={j.talents[i]>=5 || j.talents.reduce((a,b)=>a+b)>=points(h)} onClick={()=>run('talent',i)}>投入 1 点</button>
           </article>)}
@@ -185,6 +180,8 @@ export function Handbook({ e, page, close, restore, open }: Props) {
         {tab===7 && <React.Suspense fallback={<p>正在加载联机大厅…</p>}><Online engine={e} restore={restore}/></React.Suspense>}
         {tab===8 && <>
           <h3>自动战斗</h3>
+          <label className="hb-row">挂机策略<select value={cfg.strategy} onChange={ev=>change({strategy:Number(ev.target.value)})}>
+            {['优先地精','优先首领','优先清小怪','保命 · 红药阈值至少 72%'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label>
           <p>关卡清空后停止挂机；身边有怪时会自动攻击。脱战 6 秒后每秒自动回复 2% 生命，野外升级保留生命比例，吸血每秒最多恢复 1.5% 生命。红药回复 25%，冷却 6 秒，可在商城用金币购买。</p>
           <div className="hb-grid">
             {range('hp','生命药水阈值')}{range('mp','魔力药水阈值')}{range('radius','搜敌范围',' px',50)}
@@ -194,19 +191,22 @@ export function Handbook({ e, page, close, restore, open }: Props) {
             <label>自动拾取最低品质<select value={cfg.minQuality} onChange={ev=>change({minQuality:Number(ev.target.value)})}>{QUALITY_ORDER.map((q,i)=><option key={q} value={i}>{QUALITY_META[q].label}</option>)}</select></label>
             {toggle('hideLow','隐藏低品质掉落')}
           </div>
-          <p>金币和魔石始终拾取。低于阈值的物品保留 3 分钟，可手动拾取。</p>
+          <p>BOSS 和地精战利品、金币和魔石始终拾取。低于阈值的物品保留 3 分钟，可手动拾取。</p>
           <h3>画面与界面</h3>
           <div className="hb-grid">
             <label>画质<select value={cfg.quality} onChange={ev=>change({quality:Number(ev.target.value)})}>{['低 · 省电','中 · 均衡','高 · 精细'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label>
             <label>帧率上限<select value={cfg.fps} onChange={ev=>change({fps:Number(ev.target.value)})}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
             {range('effects','粒子密度')}{toggle('pause','打开面板时暂停单机战斗')}
             {toggle('stats','显示实时伤害')}{toggle('monitor','性能监控')}
+            {toggle('simple','精简界面')}{toggle('numbers','战斗飘字')}{toggle('shake','屏幕震动')}
+            {toggle('adaptive','自适应分辨率')}{toggle('economy','省电模式 · 30 帧和标准分辨率')}
           </div>
           <h3>手机操作布局</h3>
           <div className="hb-grid">{range('scale','技能大小')}{range('opacity','按键不透明度')}
             {range('insetX','技能左移',' px')}{range('insetY','技能上移',' px')}{range('stickX','摇杆右移',' px')}{range('stickY','摇杆上移',' px')}
           </div>
-          <button onClick={()=>change(defaults)}>恢复默认设置</button>
+          <SkillLayout e={e} rotation={rotation}/>
+          <button onClick={()=>{e.progress.positions=[];change(defaults)}}>恢复默认设置</button>
         </>}
         {tab===9 && <>
           <h3>槽位 {e.slotIndex+1} · 本机历史</h3>
@@ -224,6 +224,8 @@ export function Handbook({ e, page, close, restore, open }: Props) {
           {tips.map((tip,i)=><article key={i}><b>0{i+1}</b><div>{tip}</div></article>)}
           <p>J 手册　P 幻兽　B 背包　M 地图　Z 挂机　F 拾取　Esc 返回或退出</p>
         </>}
+        {tab>=11&&<AdventurePanels e={e} tab={tab} close={close} show={show}/>}
+        </React.Suspense>
       </main>
     </section>
   </div>;

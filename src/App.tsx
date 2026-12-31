@@ -1,3 +1,4 @@
+import { adventure, clockDay, difficulties, trials, fieldEvents } from './game/world/progression';
 import { Handbook, combatText, tips } from './components/Handbook';
 import { act, hints, isGuideDismissed, refreshDay } from './game/quests/journal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -59,6 +60,14 @@ export default function App() {
   const exitOpenRef = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MoyuGameEngine | null>(null);
+  useEffect(()=>{
+    const saveBeforeUpdate=(event:Event)=>{
+      const current=engineRef.current;
+      if(current&&!current.saveGame())event.preventDefault();
+    };
+    window.addEventListener('moyu-update',saveBeforeUpdate);
+    return ()=>window.removeEventListener('moyu-update',saveBeforeUpdate);
+  },[]);
   const rendererRef = useRef<MoyuRenderer | null>(null);
   const orientPrefsRef = useRef<OrientationPrefs>(orientPrefs);
   const vpRef = useRef<ViewportMetrics>(vp);
@@ -267,6 +276,8 @@ export default function App() {
       return;
     }
     engineRef.current = null;
+    rendererRef.current?.dispose();
+    rendererRef.current=null;
     setExitOpen(false);
     if (action === 'exit' && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
@@ -298,7 +309,7 @@ export default function App() {
     else if (hint === 'map') setModal({ kind: 'map' });
     else {
       // Directly teleport hero to the target stage!
-      engine.enterMap(hint);
+      if(!engine.travel(hint))setModal({kind:'map'});
     }
   }, []);
 
@@ -310,13 +321,23 @@ export default function App() {
     const renderer = rendererRef.current;
     if (!canvas || !renderer) return;
 
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
     if (!ctx) return;
 
     let width = vpRef.current.w;
     let height = vpRef.current.h;
+    let adaptiveDprCap = 2;
+    let slowSeconds = 0;
+    let fastSeconds = 0;
+    const computeDpr = () => {
+      const mobileCaps = [1, 1.25, 1.5];
+      const desktopCaps = [1, 1.35, 1.75];
+      const caps = vpRef.current.isMobile ? mobileCaps : desktopCaps;
+      const targetCap = caps[engine.journal.settings.quality] ?? 1.5;
+      return Math.min(window.devicePixelRatio || 1, targetCap, engine.journal.settings.economy ? 1 : engine.journal.settings.adaptive ? adaptiveDprCap : 2);
+    };
     const handleResize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][engine.journal.settings.quality]);
+      const dpr = computeDpr();
       width = vpRef.current.w;
       height = vpRef.current.h;
       canvas.width = Math.round(width * dpr);
@@ -348,14 +369,14 @@ export default function App() {
       const paused = !!(exitOpenRef.current || panelRef.current || engine.death || engine.pendingOfflineReward);
       engine.setPaused(paused);
       if (now + 1 < nextFrame) return;
-      const step = 1000 / cfg.fps;
+      const step = 1000 / (cfg.economy ? 30 : cfg.fps);
       nextFrame = now - nextFrame > step ? now + step : nextFrame + step;
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       const z = zoomRef.current;
       try {
         const start = performance.now();
-        if (quality !== cfg.quality || width !== vpRef.current.w || height !== vpRef.current.h) {
+        if (canvas.width!==Math.round(width*computeDpr()) || quality !== cfg.quality || width !== vpRef.current.w || height !== vpRef.current.h) {
           quality = cfg.quality;
           handleResize();
         }
@@ -382,6 +403,26 @@ export default function App() {
           if (frames) {
             engine.fps = Math.round(frames * 1000 / (now - sample));
             engine.frameMs = Math.round(cost * 10 / frames) / 10;
+            // Automatically lower DPR on struggling devices to hold smooth frame pacing
+            if (engine.frameMs > 18 && adaptiveDprCap > 1) {
+              slowSeconds++;
+              fastSeconds = 0;
+              if (slowSeconds >= 2) {
+                adaptiveDprCap = Math.max(1, adaptiveDprCap - 0.25);
+                slowSeconds = 0;
+                handleResize();
+              }
+            } else if (engine.frameMs < 9 && adaptiveDprCap < 2) {
+              fastSeconds++;
+              slowSeconds = 0;
+              if (fastSeconds >= 4) {
+                adaptiveDprCap = Math.min(2, adaptiveDprCap + 0.25);
+                fastSeconds = 0;
+                handleResize();
+              }
+            } else {
+              slowSeconds = 0;
+            }
           }
           frames = cost = 0;
           sample = now;
@@ -625,7 +666,7 @@ export default function App() {
   const dismissGuide = () => {
     if (showGuide) act(engine, 'guide', tips.length);
   };
-  const stage = engine.stage;
+  const stage = engine.stage, result=engine.result;
   const { forge, ...rewards } = hints(engine);
 
   return (
@@ -738,6 +779,7 @@ export default function App() {
         <ForgeInventoryPanel
           snap={snap}
           onClose={() => setModal(null)}
+          pity={engine.progress.pity}
           onForge={(slot, type) => engine.forgeEquipment(slot, type)}
           onUseItem={(id) => engine.useBagItem(id)}
         />
@@ -747,7 +789,9 @@ export default function App() {
         <MapTeleportPanel
           snap={snap}
           onClose={() => setModal(null)}
-          onTeleport={(mid, x, y) => engine.enterMap(mid, x, y)}
+          onTeleport={(mid,x,y,d) => engine.travel(mid,x,y,d)}
+          onSweep={i=>adventure(engine,'sweep',i)}
+          remaining={3-(engine.progress.sweepDay===clockDay()?engine.progress.sweeps:0)}
           onEnterTower={(floor) => engine.enterMagicTower(floor)}
         />
       )}
@@ -795,17 +839,25 @@ export default function App() {
         />
       )}
 
-      {!modal && !engine.death && !engine.pendingOfflineReward && engine.stageClearNotice &&
+      {!modal && !engine.death && !engine.pendingOfflineReward && result &&
         <section className="gothic-panel hb-clear">
-          <b>首次通关 · {engine.stageClearNotice.total}/{engine.stageClearNotice.total}</b>
+          <b>{result.first?'首次通关':'挑战完成'} · {result.map} · {difficulties[result.difficulty]} {'★'.repeat(result.stars)}{'☆'.repeat(3-result.stars)}</b>
+          <p>{result.seconds.toFixed(1)} 秒 · 倒下 {result.falls} 次 · 经验 +{result.exp}</p>
+          <p>金币 +{result.gold}　魔石 +{result.stones}　物品 ×{result.items}</p>
+          {!!result.event && <p>{fieldEvents[result.event]}</p>}
+          {result.prize && <strong>{result.prize}</strong>}
           <div className="hb-actions">
             {!!engine.groundLoot.length && <button className="gothic-btn" onClick={()=>{engine.pickupAllNearbyLoot(Infinity);engine.saveGame();}}>全部拾取</button>}
             <button className="gothic-btn" onClick={()=>engine.restartStage()}>重新挑战</button>
-            {engine.stageClearNotice.next && <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.enterMap(engine.stageClearNotice!.next!)}>下一关</button>}
+            {stage?.next && <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.travel(stage.next!)}>下一关</button>}
             <button className="gothic-btn" onClick={()=>act(engine,'home')}>回城</button>
             <button className="gothic-btn" onClick={()=>engine.dismissStageClearNotice()}>关闭</button>
           </div>
         </section>}
+      {!modal && !engine.death && engine.trial?.finished && <section className="gothic-panel hb-clear">
+        <b>{trials[engine.trial.id]} · {engine.trial.seconds.toFixed(1)} 秒</b><p>{engine.trial.message}</p>
+        <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'home')}>回城</button>
+      </section>}
       {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !snap?.tower && showGuide && (
         <div
           className="gothic-panel hb-guide"
@@ -828,7 +880,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {modal?.kind === 'book' && <Handbook e={engine} page={modal.page} close={()=>setModal(null)}
+      {modal?.kind === 'book' && <Handbook rotation={vp.rotation} e={engine} page={modal.page} close={()=>setModal(null)}
         restore={restore} open={kind=>setModal(kind==='hatchery'||kind==='evolution'?{kind:'eudemon',tab:kind}:{kind})}/>}
       {modal?.kind === 'pause' && <div className="hb-mask"><div className="gothic-panel hb-pop">
         <h2>战斗已暂停</h2><p>单机战斗和技能冷却已暂停。孵化、远征与世界活动照常计时。</p>
@@ -863,6 +915,9 @@ export default function App() {
                 <span>陨落之地</span>
                 <b>{engine.death.mapName}</b>
               </div>
+              {!!engine.hits.length && <div className="death-ritual-row">
+                <span>最近 {engine.hits.length} 击</span><b>共损失 {engine.hits.reduce((sum,x)=>sum+x.damage,0)} 生命 · {Array.from(new Set(engine.hits.map(x=>x.source))).join('、')}</b>
+              </div>}
               {!!engine.death.damage && (
                 <div className="death-ritual-row">
                   <span>致命一击</span>
@@ -883,11 +938,11 @@ export default function App() {
               <button
                 type="button"
                 className="gothic-btn gothic-btn-gold death-btn-reignite"
-                disabled={engine.hero.magicStones < 20}
+                disabled={!!engine.trial || engine.hero.magicStones < 20}
                 onClick={() => engine.revive(true)}
               >
                 <span>✦ 圣光原地重燃</span>
-                <small>消耗 20 魔石（当前 {engine.hero.magicStones}）</small>
+                <small>{engine.trial?'试炼中无法原地复活':'消耗 20 魔石（当前 '+engine.hero.magicStones+'）'}</small>
               </button>
             </div>
           </div>
@@ -906,7 +961,7 @@ export default function App() {
             <h2 id="exit-title" className="gold-title-text">退出游戏？</h2>
             <p id="exit-description">
               将保存「{engine.hero.name}」的进度到槽位 {engine.slotIndex + 1}，停止挂机并返回选角页。
-              {engine.mapId === 'tower' && '当前魔塔挑战将结束，已通关的最高层数会保留。'}
+              {engine.trial?'当前试炼将结束，已结算的奖励会保留。':engine.mapId === 'tower' && '当前魔塔挑战将结束，已通关的最高层数会保留。'}
             </p>
             <div>
               <button type="button" className="gothic-btn" onClick={() => setExitOpen(false)}>取消</button>

@@ -4,6 +4,7 @@ import { EquipSlot, UiSnapshot } from '../game/types';
 
 interface Props {
   snap: UiSnapshot;
+  pity:number[];
   onClose: () => void;
   onForge: (slot: EquipSlot, type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge') => { ok: boolean; message: string };
   onUseItem: (itemId: string) => string | null;
@@ -11,7 +12,9 @@ interface Props {
 
 const SLOTS: EquipSlot[] = ['weapon', 'armor', 'helmet', 'necklace', 'bracelet', 'boots'];
 
-export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, onUseItem }) => {
+export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, onUseItem, pity }) => {
+  const [search,query]=useState(''),[quality,filter]=useState('');
+  const items=snap.bag.filter(it=>it.name.includes(search.trim())&&(!quality||quality===it.quality));
   const [selectedSlot, setSelectedSlot] = useState<EquipSlot>('weapon');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -186,7 +189,9 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                 {eq.affix ? `✦ 洗炼神性词条：${eq.affix.label}` : '✧ 尚未洗炼词条（点击下方「词条洗炼」赋予随机强力属性）'}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginTop: 2 }}>
+              <small style={{color:'#fcd789'}}>{eq.locked?'已锁定 · 在手册仓库解锁后可锻造':
+                pity[SLOTS.indexOf(selectedSlot)]===3?'保底生效 · 下次魔魂强化必成':'魔魂强化连续失败 '+pity[SLOTS.indexOf(selectedSlot)]+'/3 · 满三次后下次必成'}</small>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(2, 1fr)',gap:8}}>
                 <button
                   className="gothic-btn gothic-btn-crimson"
                   style={{ flexDirection: 'column', padding: '8px 8px' }}
@@ -259,13 +264,18 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
               </span>
             </div>
 
-            {snap.bag.length === 0 ? (
+            <div className="hb-filters">
+              <input placeholder="搜索物品" value={search} onChange={ev=>query(ev.target.value)}/>
+              <select value={quality} onChange={ev=>filter(ev.target.value)}><option value="">全部品质</option>
+                {Object.entries(QUALITY_META).map(([q,v])=><option key={q} value={q}>{v.label}</option>)}</select>
+            </div>
+            {items.length === 0 ? (
               <div style={{ color: '#7c705d', textAlign: 'center', padding: 30, fontSize: 12.5 }}>
-                背包空空如也，快去野外击杀怪物与 BOSS 刷宝石吧！
+                暂无匹配物品
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {snap.bag.map((item) => {
+                {items.map((item) => {
                   const meta = QUALITY_META[item.quality];
                   const usable =
                     item.category === 'potion' ||

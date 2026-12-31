@@ -42,7 +42,7 @@ interface Props extends SkillInput {
   onMinimapClick: (worldX: number, worldY: number) => void;
 }
 
-export const GameHUD: React.FC<Props> = ({
+export const GameHUD: React.FC<Props> = React.memo(({
   snap,
   isMobile,
   isPortraitPlay = false,
@@ -82,6 +82,8 @@ export const GameHUD: React.FC<Props> = ({
     <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onPause}>暂停</button>
     <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onHome}>回城</button>
   </>;
+  const [expanded,expand]=useState(false);
+  const simple=snap.settings.simple;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, stageGuide, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
@@ -141,6 +143,7 @@ export const GameHUD: React.FC<Props> = ({
       : 'radial-gradient(circle, #381814, #140808)';
 
   const renderStageStepper = (compact: boolean) => {
+    if(simple||tower)return null;
     const curStageIdx = snap.stages.findIndex((s) => s.id === mapId);
     const recStageIdx = stageGuide.recommendedStageId
       ? snap.stages.findIndex((s) => s.id === stageGuide.recommendedStageId)
@@ -258,7 +261,7 @@ export const GameHUD: React.FC<Props> = ({
         }}
       >
         <span style={{ fontSize: compact ? 10.5 : 12.5, fontWeight: 900, color: '#fde047', whiteSpace: 'nowrap' }}>
-          🗼 魔塔第 {tower.floor} 层
+          {tower.trial || '🗼 魔塔第 '+tower.floor+' 层'}
         </span>
         <span style={{ fontSize: compact ? 9.5 : 11, color: '#e9d5ff', whiteSpace: 'nowrap' }}>
           {tower.floorCleared ? '✦ 本层已清空！' : `剩余敌人：${tower.remainingEnemies}`}
@@ -274,7 +277,7 @@ export const GameHUD: React.FC<Props> = ({
           </button>
         ) : (
           <span style={{ fontSize: compact ? 9 : 10.5, color: '#fbbf24', whiteSpace: 'nowrap' }}>
-            最高 {tower.maxFloor} 层
+            {tower.trial?'':'最高 '+tower.maxFloor+' 层'}
           </span>
         )}
         <button
@@ -465,19 +468,18 @@ export const GameHUD: React.FC<Props> = ({
     );
 
   // ==================== MOBILE ARPG HUD (LANDSCAPE / SOFT-ROTATED / PORTRAIT) ====================
-  if (isMobile) {
-    const isSoftLandscape = rotation !== 0;
-    const renderMinimapBox = (wPx: number, hPx: number) => (
+  const renderMinimapBox = (wPx: number, hPx: number) => (
       <div
         onClick={(e) => {
           const local = toStageLocal(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), rotation);
+          expand(false);
           onMinimapClick(
             (local.x / Math.max(1, local.width)) * mapDef.width,
             (local.y / Math.max(1, local.height)) * mapDef.height
           );
         }}
         style={{
-          width: wPx,
+          width: wPx,maxWidth:"100%",maxHeight:"100%",
           height: hPx,
           background: minimapBg,
           border: '1px solid #9a7432',
@@ -486,6 +488,7 @@ export const GameHUD: React.FC<Props> = ({
           overflow: 'hidden',
         }}
       >
+        {!expanded && <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>}
         {mapDef.portals.map((p) => (
           <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
         ))}
@@ -499,8 +502,20 @@ export const GameHUD: React.FC<Props> = ({
       </div>
     );
 
+  const boss=snap.minimapMonsters.find(m=>m.isBoss);
+  const bearing=boss?['东','东南','南','西南','西','西北','北','东北'][(8+Math.round(Math.atan2(boss.y-hero.y,boss.x-hero.x)*4/Math.PI))%8]:'';
+  const detail=expanded&&<div className="hb-mask" style={{pointerEvents:'auto'}} onClick={()=>expand(false)}>
+    <div className="gothic-panel map-detail" onClick={ev=>ev.stopPropagation()}>
+      <div>{tower?.trial||mapDef.name} · {progress || snap.minimapMonsters.length+' 名敌人'} {boss&&' · 首领在'+bearing+'方'}</div>
+      {renderMinimapBox(420,225)}
+      <div>白点代表自己，点击地图前往 <button className="gothic-btn" onClick={()=>expand(false)}>缩小</button></div>
+    </div>
+  </div>;
+  if(isMobile){
+    const isSoftLandscape=rotation!==0;
     return (
       <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
+        {detail}
         {/* TOP-LEFT: Compact Hero Plate + Active Pet Pills + Compact Quest Pill */}
         <div
           style={{
@@ -511,7 +526,7 @@ export const GameHUD: React.FC<Props> = ({
             flexDirection: 'column',
             gap: 4,
             pointerEvents: 'auto',
-            width: isPortraitPlay ? 192 : 214,
+            width: isPortraitPlay ? 'min(192px, 50% - 10px)' : 214,
           }}
         >
           <div className="gothic-panel" style={{ padding: '5px 7px', display: 'flex', gap: 7, alignItems: 'center' }}>
@@ -634,7 +649,7 @@ export const GameHUD: React.FC<Props> = ({
           </div>
 
           {/* Compact Clickable Quest Pill */}
-          {activeQuest && (
+          {!simple && activeQuest && (
             <button
               type="button"
               onClick={onQuestClick}
@@ -670,7 +685,7 @@ export const GameHUD: React.FC<Props> = ({
           style={{
             position: 'absolute',
             top: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-top, 0px)) + 142px)'
+              ? 'calc(max(6px, var(--safe-top, 0px)) + 180px)'
               : 'max(6px, var(--safe-top, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
@@ -724,7 +739,7 @@ export const GameHUD: React.FC<Props> = ({
           }}
         >
           {isPortraitPlay ? (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width: 164 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width:'min(164px, 50vw - 10px)' }}>
               <div style={{ display: 'flex', gap: 4, width: '100%' }}>
                 <button
                   type="button"
@@ -753,7 +768,7 @@ export const GameHUD: React.FC<Props> = ({
               </div>
               <div className="gothic-panel" style={{ padding: 4, width: '100%' }}>
                 <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tower?.trial || progress || mapDef.name.split(' ')[0]}</span>
                   <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
                     <button
                       type="button"
@@ -761,7 +776,7 @@ export const GameHUD: React.FC<Props> = ({
                         setMobileMenuOpen(false);
                         onOpenModal('map');
                       }}
-                      style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 11, fontWeight: 900, cursor: 'pointer', padding: 0,minWidth:36,height:30 }}
                     >
                       关卡▾
                     </button>
@@ -771,7 +786,7 @@ export const GameHUD: React.FC<Props> = ({
                         setMobileMenuOpen(false);
                         onOpenModal('settings');
                       }}
-                      style={{ background: 'none', border: 'none', color: '#e5d4b0', fontSize: 10, cursor: 'pointer', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: '#e5d4b0', fontSize: 18, cursor: 'pointer', padding: 0,minWidth:32,height:32 }}
                       title="设置与存档"
                     >
                       ⚙
@@ -823,7 +838,7 @@ export const GameHUD: React.FC<Props> = ({
 
               <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tower?.trial || progress || mapDef.name.split(' ')[0]}</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1006,7 +1021,7 @@ export const GameHUD: React.FC<Props> = ({
             borderRadius: 4,
             padding: '3px 6px',
             pointerEvents: 'none',
-            display: 'flex',
+            display: simple?'none':'flex',
             flexDirection: 'column',
             gap: 1,
           }}
@@ -1113,6 +1128,7 @@ export const GameHUD: React.FC<Props> = ({
   // ==================== DESKTOP CLASSIC DUAL-ORB 魔域 HUD ====================
   return (
     <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
+        {detail}
       {/* TOP-LEFT: HERO + ACTIVE EUDEMONS + MAIN QUEST TRACKER */}
       <div
         style={{
@@ -1320,7 +1336,7 @@ export const GameHUD: React.FC<Props> = ({
         </div>
 
         {/* Main Quest Tracker Card */}
-        {activeQuest && (
+        {!simple && activeQuest && (
           <button
             type="button"
             onClick={onQuestClick}
@@ -1408,7 +1424,7 @@ export const GameHUD: React.FC<Props> = ({
         {renderStageStepper(false)}
         <div className="gothic-panel" style={{ padding: 8, width: 210 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-            <span style={{ fontSize: 12, fontWeight: 900, color: '#fef08a' }}>{mapDef.name}</span>
+            <span style={{ fontSize: 12, fontWeight: 900, color: '#fef08a' }}>{tower?.trial||mapDef.name}</span>
             <span style={{ fontSize: 10.5, color: '#b8a88a' }}>
               {progress || '('+ Math.round(hero.x/10)+', '+Math.round(hero.y/10)+')'}
             </span>
@@ -1434,7 +1450,8 @@ export const GameHUD: React.FC<Props> = ({
               overflow: 'hidden',
             }}
           >
-            {mapDef.portals.map((p) => (
+            {!expanded && <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>}
+        {mapDef.portals.map((p) => (
               <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 8, height: 8, borderRadius: '50%', background: p.color, boxShadow: `0 0 6px ${p.color}`, transform: 'translate(-50%, -50%)' }} />
             ))}
             {mapDef.npcs.map((n) => (
@@ -1449,6 +1466,7 @@ export const GameHUD: React.FC<Props> = ({
             {snap.minimapPets.map((p, i) => (
               <div key={i} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: '#4ade80', transform: 'translate(-50%, -50%)' }} />
             ))}
+            <button className="zoom-trigger" aria-label="放大小地图" onClick={ev=>{ev.stopPropagation();expand(true)}}>＋</button>
             <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 7, height: 7, borderRadius: '50%', background: '#ffffff', border: '1.5px solid #fbbf24', boxShadow: '0 0 6px #fff', transform: 'translate(-50%, -50%)' }} />
           </div>
 
@@ -1519,16 +1537,15 @@ export const GameHUD: React.FC<Props> = ({
           left: 12,
           width: 288,
           maxHeight: 128,
-          background: 'rgba(8, 6, 12, 0.74)',
+          background: 'rgba(8, 6, 14, 0.84)',
           border: '1px solid rgba(158, 121, 58, 0.38)',
           borderRadius: 5,
           padding: '7px 9px',
           pointerEvents: 'auto',
           overflowY: 'auto',
-          display: 'flex',
+          display: simple?'none':'flex',
           flexDirection: 'column',
           gap: 3,
-          backdropFilter: 'blur(3px)',
         }}
       >
         {chatLog.slice(-10).map((msg) => (
@@ -1742,4 +1759,4 @@ export const GameHUD: React.FC<Props> = ({
       </div>
     </div>
   );
-};
+});

@@ -14,6 +14,8 @@ export function createPlayer(id, name, realm, job) {
     requests: [], guild: '', wins: 0, lastChat: 0, result: ''};
 }
 
+// Four-week seasons start on Monday at midnight UTC.
+export const seasonId = now => Math.floor((now/86400000+3)/28);
 function finish(state, room, winner, now) {
   room.status = 'ended';
   room.expires = now + 60000;
@@ -25,6 +27,8 @@ function finish(state, room, winner, now) {
     const coins = paid ? (top ? 120 : 60) : 0;
     p.coins += coins;
     if (paid) {
+      if(p.season!==seasonId(now)){p.season=seasonId(now);p.score=0;}
+      p.score+=top?30:15;
       p.power += top ? 3 : 1;
       p.inventory[top ? 2 : 1]++;
     }
@@ -189,10 +193,11 @@ export function apply(s, id, a, now=Date.now()) {
 }
 export function view(s,id,online,now=Date.now()) {
   const p=member(s,id);
-  const people=s.players.map(({id,name,realm,job,power,wins,guild,requests})=>({id,name,realm,job,power,wins,guild,
+  const people=s.players.map(({id,name,realm,job,power,wins,guild,requests,season,score})=>({id,name,realm,job,power,wins,guild,
+    score:season===seasonId(now)?score:0,
     online: online.has(id), sent:requests.includes(p.id)}));
   return {
-    me:p, people:people.sort((a,b)=>b.power-a.power || b.wins-a.wins), listings:s.listings,
+    me:{...p,season:seasonId(now),score:p.season===seasonId(now)?p.score:0}, people:people.sort((a,b)=>b.power-a.power || b.wins-a.wins), listings:s.listings,
     messages:s.messages.filter(m=>m.channel==='world' || (m.channel==='guild' && m.guild===p.guild) ||
       m.from===id || m.to===id).slice(-100),
     rooms:s.rooms.filter(r=>r.status!=='ended'||r.team.some(f=>f.id===id)).slice(-60), now,

@@ -70,6 +70,11 @@ for(const mode of ['party','world','arena']) test('同屏战斗、冷却、结�
   assert.equal(room.winner,'测试甲');
   const coins=s.players[0].coins;
   assert.equal(coins,420);
+  const read=at=>view(s,1,new Set(),at);
+  assert.equal(read(clock).me.score,30);
+  assert.equal(read(clock).people.find(x=>x.id===2).score,mode==='arena'?0:15);
+  assert.equal(read(clock+28*86400000).me.score,0);
+  assert.equal(read(clock+28*86400000).me.power,53);
   assert.throws(()=>hit(1,'attack'));
   assert.equal(s.players[0].coins,coins);
   if(mode==='arena')assert.equal(s.players[0].wins,1);

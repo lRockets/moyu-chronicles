@@ -1,3 +1,4 @@
+import {defaultLayout} from './SkillLayout';
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useRef, useState } from 'react';
 import { HERO_CLASSES } from '../game/data';
@@ -161,7 +162,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
           height: size,
           borderColor: sk.isXp ? (xpReady || isXpActive ? '#fef08a' : '#b45309') : sk.color,
           opacity: disabled && !sk.isXp ? 0.65 : 1,
-          ...style,
+          ...style,...snap.positions[idx],
         }}
         {...gesture(idx)}
       >
@@ -271,7 +272,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
       </button>
 
       {/* XP Ultimate Orb */}
-      {renderSkillOrb(sXp, 3, 48, { right: 148, bottom: 74 })}
+      {renderSkillOrb(sXp, 3, 48, defaultLayout[3])}
 
       {/* Eudemon Synergy Ultimate Orb */}
       {petSynergy && (
@@ -319,9 +320,9 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
       )}
 
       {/* 3 Core Skills in Generously Spaced Thumb Arc */}
-      {renderSkillOrb(s1, 0, 50, { right: 94, bottom: 10 })}
-      {renderSkillOrb(s2, 1, 50, { right: 82, bottom: 76 })}
-      {renderSkillOrb(s3, 2, 52, { right: 12, bottom: 98 })}
+      {renderSkillOrb(s1, 0, 50, defaultLayout[0])}
+      {renderSkillOrb(s2, 1, 50, defaultLayout[1])}
+      {renderSkillOrb(s3, 2, 52, defaultLayout[2])}
 
       {/* Giant Hold-to-Attack Primary Button */}
       <button

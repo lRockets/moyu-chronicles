@@ -4,7 +4,7 @@ import { HERO_CLASSES } from '../game/data';
 import type { HeroClassId } from '../game/types';
 import { parseSave } from '../game/save';
 
-type Person = { id:number; name:string; job:HeroClassId; realm:string; guild:string; power:number; wins:number; online:boolean; sent:boolean };
+type Person = { id:number; name:string; job:HeroClassId; realm:string; guild:string; power:number; score:number; wins:number; online:boolean; sent:boolean };
 type Fighter = Pick<Person,'id'|'name'|'job'> & {hp:number; damage:number; ready:number; ultimate:number};
 const modes = { world:'世界 BOSS', party:'组队副本', arena:'跨服竞技' };
 type Room = { id:string; team:Fighter[]; hp:number; max:number; mode:keyof typeof modes; status:string; expires:number; log:string[] };
@@ -25,6 +25,8 @@ export function Online({engine,restore}:Props) {
   const [state,set]=useState<World>();
   const [connected,connect]=useState<boolean>();
   const [note,notify]=useState('');
+  const retry=useRef({at:0,delay:1000});
+  const [seasonal,rank]=useState(false);
   const polling=useRef(true);
   const [tab,select]=useState(0);
   const [name,account]=useState('');
@@ -54,8 +56,11 @@ export function Online({engine,restore}:Props) {
         body:JSON.stringify(cmd),signal:control.signal});
       const data=await response.json();
       if(active.current!==control) return;
+      if(response.status>=500)throw Error();
       if(data.error) { notify(data.error); return; }
       if(!response.ok || !('me' in data)) throw Error();
+      if(retry.current.at)notify('已恢复连接，请核对上次操作结果');
+      retry.current={at:0,delay:1000};
       polling.current=!!data.me;
       connect(true);
       set(data.me ? data : undefined);
@@ -73,7 +78,11 @@ export function Online({engine,restore}:Props) {
         }
       }
     } catch {
-      if(active.current===control) {polling.current=false; connect(false);}
+      if(active.current===control) {
+        const delay=retry.current.delay;
+        retry.current={at:Date.now()+delay,delay:Math.min(30000,delay*2)};
+        polling.current=true;connect(false);
+      }
     } finally {
       clearTimeout(timer);
       if(active.current===control) {active.current=null;busy.current=false;}
@@ -82,13 +91,18 @@ export function Online({engine,restore}:Props) {
   const latest=useRef(send);
   latest.current=send;
   useEffect(()=>{
-    const poll=()=>{if(polling.current && !document.hidden) void latest.current({op:'state'});};
+    const poll=()=>{if(polling.current && !document.hidden && Date.now()>=retry.current.at) void latest.current({op:'state'});};
     poll();
+    const resume=()=>{retry.current.at=0;poll()};
+    window.addEventListener('online',resume);
     const timer=setInterval(poll,950);
     const clock=setInterval(()=>tick(Date.now()+offset.current),200);
-    return ()=>{clearInterval(timer);clearInterval(clock);active.current?.abort();active.current=null;};
+    return ()=>{window.removeEventListener("online",resume);clearInterval(timer);clearInterval(clock);active.current?.abort();active.current=null;};
   },[]);
   if(connected===false) return <><h3>联机服务未连接</h3>
+    <p>{Math.max(0,Math.ceil((retry.current.at-clock+offset.current)/1000))} 秒后自动重连。只恢复状态，不会重复发送操作。</p>
+    {state?.rooms.filter(r=>r.team.some(f=>f.id===state.me.id)&&r.status!=='ended').map(r=>
+      <p key={r.id}>{modes[r.mode]} · 上次同步剩余 {Math.max(0,Math.ceil((r.expires-clock)/1000))} 秒</p>)}
     <p>静态版可继续单机游戏。在项目目录运行 npm run build 和 npm start，再打开服务地址。仅手动上传时才会发送本地存档。</p>
     <button onClick={()=>send({op:'state'})}>重试连接</button></>;
   if(!state) return <><h3>联机大厅</h3><p>注册后以当前职业「{HERO_CLASSES[engine.hero.classId].name}」建立独立的线上角色。账号名公开显示，请使用专用密码。已有账号可直接登录。</p>
@@ -141,8 +155,10 @@ export function Online({engine,restore}:Props) {
         {room.log.map((v,i)=><p key={i}>{v}</p>)}
       </>}
     </>}
-    {tab===1 && people.map((p,i)=><article key={p.id}><div><b>#{i+1}　{p.name} · {p.realm}</b>　{p.online?'在线':'离线'}
-      <p>{HERO_CLASSES[p.job].name} · 战力 {p.power} · 竞技胜场 {p.wins} · {p.guild||'暂无军团'}</p></div>
+    {tab===1 && <h3>联机排行 <button onClick={()=>rank(!seasonal)}>{seasonal?'查看战力榜':'查看赛季榜'}</button>
+      <small>{seasonal?'每四周按 UTC 周一重置 · 胜者 30 分，协战 15 分':'按战力排序'}</small></h3>}
+    {tab===1 && (seasonal?[...people].sort((a,b)=>b.score-a.score):people).map((p,i)=><article key={p.id}><div><b>#{i+1}　{p.name} · {p.realm}</b>　{p.online?'在线':'离线'}
+      <p>{HERO_CLASSES[p.job].name} · 战力 {p.power} · 赛季 {p.score} 分 · 竞技胜场 {p.wins} · {p.guild||'暂无军团'}</p></div>
       {p.id!==me.id && (me.friends.includes(p.id)?<>
         <button onClick={()=>{switchTo(String(p.id));select(2);}}>私聊</button>
         <button onClick={()=>send({op:'unfriend',target:p.id})}>移除</button></>:<>

@@ -210,6 +210,7 @@ body,
   height: 14px;
   border-radius: 45%;
   background: rgba(255, 255, 255, 0.26);
+  will-change: transform;
   animation: orbWave 3.2s linear infinite;
 }
 
@@ -246,20 +247,22 @@ body,
   pointer-events: none;
 }
 
-/* ==================== XP READY PULSE ==================== */
+/* ==================== XP READY PULSE (GPU-composited only!) ==================== */
 @keyframes xpPulse {
   0%,
   100% {
-    box-shadow: 0 0 12px rgba(251, 191, 36, 0.75), 0 0 28px rgba(220, 38, 38, 0.7);
     transform: scale(1);
+    opacity: 0.9;
   }
   50% {
-    box-shadow: 0 0 22px rgba(253, 224, 71, 1), 0 0 42px rgba(239, 68, 68, 0.95);
-    transform: scale(1.06);
+    transform: scale(1.055);
+    opacity: 1;
   }
 }
 
 .xp-ready-btn {
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.85), 0 0 32px rgba(220, 38, 38, 0.78);
+  will-change: transform, opacity;
   animation: xpPulse 1.1s ease-in-out infinite;
   border-color: #fef08a !important;
 }
@@ -512,10 +515,10 @@ body,
 /* ==================== STAGE GUIDANCE STEPPER & BANNER ==================== */
 @keyframes stagePulseBorder {
   0%, 100% {
-    box-shadow: 0 0 6px rgba(251, 191, 36, 0.32), inset 0 0 6px rgba(251, 191, 36, 0.12);
+    opacity: 0.84;
   }
   50% {
-    box-shadow: 0 0 14px rgba(251, 191, 36, 0.68), inset 0 0 10px rgba(251, 191, 36, 0.24);
+    opacity: 1;
   }
 }
 
@@ -580,6 +583,7 @@ body,
   background: linear-gradient(180deg, rgba(112, 68, 14, 0.92), rgba(56, 32, 10, 0.95));
   border-color: #fbbf24;
   color: #fef08a;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.52);
   animation: stagePulseBorder 2.2s ease-in-out infinite;
 }
 
@@ -688,3 +692,5 @@ body,
   padding: 2px 7px;
   font-size: 10px;
 }
+#release-note{position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;z-index:1000;font-size:13px;padding:12px;width:min(96%,540px);color:#ffe2a7}
+#release-note button{flex-shrink:0}

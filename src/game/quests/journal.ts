@@ -4,13 +4,14 @@ import type { MoyuGameEngine as Engine } from '../gameEngine';
 import { gearScore, salvageValue, swapGear } from '../equipment/drops';
 
 export const defaults = {
+  simple:false, numbers:true, shake:true, adaptive:true, economy:false, strategy:0,
   hp: 48, mp: 30, radius: 2400, minQuality: 0, hideLow: false, order: '321',
   quality: 2, fps: 60, effects: 100, pause: true, monitor: false, stats: true,
   scale: 100, opacity: 100, insetX: 0, insetY: 0, stickX: 0, stickY: 0,
 };
 export type Preferences = typeof defaults;
 export const ranges: Partial<Record<keyof Preferences, number[]>> = {
-  hp: [0, 95], mp: [0, 95], radius: [200, 2400], minQuality: [0, 4], quality: [0, 2],
+  strategy:[0,3], hp: [0, 95], mp: [0, 95], radius: [200, 2400], minQuality: [0, 4], quality: [0, 2],
   effects: [0, 100], scale: [75, 120], opacity: [35, 100], insetX: [0, 80], insetY: [0, 80],
   stickX: [0, 80], stickY: [0, 80],
 };
@@ -68,10 +69,11 @@ export function hints(e: Engine) {
     !j.daily.claimed.includes(i) && e.hero[key] - j.daily.start[i] >= n) ||
     (!j.daily.chest && j.daily.claimed.length === 4);
   const badges = medals.some(([key, n], i) => e.hero[key] >= n && !j.titles.includes(i));
-  const gear = j.gear.some(item => gearScore(item) > gearScore(e.hero.equipment[item.slot]));
+  const gear = e.progress.reserve.length>0 || j.gear.some(item =>
+    !item.locked && !e.hero.equipment[item.slot].locked && gearScore(item)>gearScore(e.hero.equipment[item.slot]));
   const mission = !!j.mission && j.mission.ready <= Date.now();
   const ready = e.hatchSlots.some(h => h.startedAt + h.durationMs <= Date.now());
-  const forge = e.getItemCount('magic_soul_stone') > 0 && Object.values(e.hero.equipment).some(q => q.soulLevel < 12);
+  const forge = e.getItemCount('magic_soul_stone') > 0 && Object.values(e.hero.equipment).some(q => !q.locked && q.soulLevel < 12);
   const talent = points(e.hero) > j.talents.reduce((a,b)=>a+b,0);
   return { tasks, badges, gear, mission, ready, forge, talent };
 }
@@ -127,12 +129,13 @@ export function act(e: Engine, action: Action, i = 0, petId = ''): string {
       break;
     case 'reset': j.talents = [0,0,0]; break;
     case 'equip':
+      if(j.gear[i]?.locked||h.equipment[j.gear[i]?.slot]?.locked)return '请先解锁装备';
       if (!swapGear(h.equipment, j.gear, i)) return '装备不存在';
       break;
     case 'best': {
       let count = 0;
       j.gear.forEach((item, idx) => {
-        if (gearScore(item) > gearScore(h.equipment[item.slot])) {
+        if (!item.locked && !h.equipment[item.slot].locked && gearScore(item) > gearScore(h.equipment[item.slot])) {
           swapGear(h.equipment, j.gear, idx);
           count++;
         }
@@ -143,6 +146,7 @@ export function act(e: Engine, action: Action, i = 0, petId = ''): string {
     case 'salvage': {
       const item = j.gear[i];
       if (!item) return '装备不存在';
+      if (item.locked) return '装备已锁定';
       give('magic_soul_stone', salvageValue(item));
       j.gear.splice(i, 1);
       break;
@@ -193,6 +197,8 @@ function indices(a: number[], max: number) {
   return Array.isArray(a) && new Set(a).size === a.length && a.every(i => number(i) && i < max);
 }
 export function validJournal(j: Journal, h: HeroState, pets: Eudemon[], validItem: (eq: EquipmentItem) => boolean) {
+  if(!j.settings || typeof j.settings!=='object' || Array.isArray(j.settings))return false;
+  j.settings={...defaults,...j.settings};
   const s = j.settings;
   return number(j.daily.day) && Array.isArray(j.daily.start) && j.daily.start.length === 4 &&
     j.daily.start.every(number) && indices(j.daily.claimed, 4) && typeof j.daily.chest === 'boolean' &&

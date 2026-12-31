@@ -1,3 +1,4 @@
+import { validProgress, type Progress } from './world/progression';
 import { validStages, type Stages } from './world/stages';
 import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, MAPS, MONSTER_TEMPLATES, QUALITY_META } from './data';
 import { validJournal, type Journal } from './quests/journal';
@@ -5,6 +6,7 @@ import type { BagItem, EquipmentItem, EquipSlot, Eudemon, HatchSlot, HeroState, 
 
 export interface SavedPayload {
   version?: number;
+  progress?: Progress;
   stages?: Stages;
   journal?: Journal;
   hero: HeroState;
@@ -42,7 +44,7 @@ function validHero(h: HeroState) {
 }
 
 function validItem(eq: EquipmentItem) {
-    return eq && slots.includes(eq.slot) && text(eq.name) && known(QUALITY_META, eq.quality) &&
+    return eq && (eq.locked===undefined || typeof eq.locked==="boolean") && slots.includes(eq.slot) && text(eq.name) && known(QUALITY_META, eq.quality) &&
       [eq.baseAtk, eq.baseDef, eq.baseHp, eq.soulLevel, eq.level, eq.gemPower ?? 0, eq.sockets ?? 0].every(amount) &&
       level(eq.level) && eq.soulLevel <= 12 && (eq.sockets ?? 0) <= 3 &&
       (!eq.affix || (text(eq.affix.label) && text(eq.affix.stat) && amount(eq.affix.value) &&
@@ -73,6 +75,7 @@ export function parseSave(raw: string): SavedPayload | null {
 
     if ((s.version === 3 || s.journal !== undefined) &&
         (!s.journal || !validJournal(s.journal, s.hero, s.eudemons, validItem))) return null;
+    if (s.progress!==undefined && (!validProgress(s.progress,validItem)||s.progress.pets.some(skill=>!s.eudemons.some(pet=>pet.id===skill.id)))) return null;
     if (s.stages !== undefined && !validStages(s.stages)) return null;
     const reward = s.pendingOfflineReward;
     if (reward != null && (![reward.offlineSeconds, reward.cappedSeconds, reward.gold, reward.exp,
