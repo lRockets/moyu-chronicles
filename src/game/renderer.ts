@@ -131,7 +131,19 @@ export class MoyuRenderer {
   private weatherMotes: WeatherMote[] = [];
   private drawQueue: DepthDrawEntry[] = [];
   private visibleLootBuf: GroundLoot[] = [];
+  private facingLeftCache: Map<string, boolean> = new Map();
   private bgPreloadStarted = false;
+
+  private resolveFaceLeft(key: string, facing: number): boolean {
+    const c = Math.cos(facing);
+    const prev = this.facingLeftCache.get(key);
+    let next = prev ?? c < 0;
+    if (c < -0.22) next = true;
+    else if (c > 0.22) next = false;
+    if (this.facingLeftCache.size > 256) this.facingLeftCache.clear();
+    this.facingLeftCache.set(key, next);
+    return next;
+  }
 
   private warrior?: WarriorView;
   private warriorRequested = false;
@@ -150,7 +162,8 @@ export class MoyuRenderer {
     if (engine.hero.classId !== 'warrior' || !settings.warrior3d) return;
     this.loadWarrior();
     try {
-      if (this.warrior?.render(engine.hero, time, death, settings.economy || !settings.quality)) {
+      const isXp = engine.now() < engine.hero.xpActiveUntil;
+      if (this.warrior?.render(engine.hero, time, death, settings.economy || !settings.quality, isXp)) {
         return this.warrior;
       }
     } catch (error) {
@@ -164,7 +177,7 @@ export class MoyuRenderer {
     this.disposed = true;
     this.warrior?.dispose();
     this.warrior = undefined;
-    for(const cache of [this.tileImages,this.tintedTiles,this.glowSprites,this.vignetteCache,this.textWidthCache,this.sprites,this.inflight])cache.clear();
+    for(const cache of [this.tileImages,this.tintedTiles,this.glowSprites,this.vignetteCache,this.textWidthCache,this.sprites,this.inflight,this.facingLeftCache])cache.clear();
     this.drawQueue.length=this.visibleLootBuf.length=this.weatherMotes.length=0;
   }
 
@@ -437,7 +450,7 @@ export class MoyuRenderer {
       const prevOp = ctx.globalCompositeOperation;
       const prevAlpha = ctx.globalAlpha;
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = prevAlpha * 0.48;
+      ctx.globalAlpha = prevAlpha * 0.3;
       ctx.drawImage(img, -drawW / 2, drawTop, drawW, drawH);
       ctx.globalCompositeOperation = prevOp;
       ctx.globalAlpha = prevAlpha;
@@ -591,7 +604,13 @@ export class MoyuRenderer {
 
     drawList.push({ y: engine.hero.y, kind: 5 });
 
-    drawList.sort((a, b) => a.y - b.y);
+    drawList.sort((a, b) => {
+      const dy = Math.round(a.y) - Math.round(b.y);
+      if (dy !== 0) return dy;
+      if (a.kind !== b.kind) return a.kind - b.kind;
+      if (a.kind === 2 && b.kind === 2) return a.ref.id.localeCompare(b.ref.id);
+      return 0;
+    });
     for (let i = 0; i < drawList.length; i++) {
       const item = drawList[i];
       if (item.kind === 0) this.drawProp(ctx, item.ref, t);
@@ -1301,7 +1320,7 @@ export class MoyuRenderer {
     const isXp = engine.now() < hero.xpActiveUntil;
     const fusedPets = engine.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
     const maxSoul = Math.max(...Object.values(hero.equipment).map((e) => e.soulLevel));
-    const faceLeft = Math.cos(hero.facing) < 0;
+    const faceLeft = this.resolveFaceLeft('hero', hero.facing);
     const faceDir = faceLeft ? -1 : 1;
 
     // Multi-Phase Keyframe Combat & Locomotion Kinematics
@@ -1849,10 +1868,10 @@ export class MoyuRenderer {
     const sp = EUDEMON_SPECIES[pet.speciesId] || EUDEMON_SPECIES.kailong;
     const hover = Math.sin(pet.animPhase) * 6;
     const targetH = pet.evolutionStage === 3 ? 112 : pet.evolutionStage === 2 ? 98 : 88;
-    const faceLeft = Math.cos(pet.facing) < 0;
+    const faceLeft = this.resolveFaceLeft('pet:' + pet.id, pet.facing);
 
     ctx.save();
-    ctx.translate(pet.x, pet.y);
+    ctx.translate(Math.round(pet.x), Math.round(pet.y));
 
     ctx.save();
     ctx.scale(1, 0.52);
@@ -1928,7 +1947,7 @@ export class MoyuRenderer {
   }
 
   private drawRival(ctx: CanvasRenderingContext2D, r: RivalHeroEntity, t: number) {
-    const faceLeft = Math.cos(r.facing) < 0;
+    const faceLeft = this.resolveFaceLeft('rival:' + r.id, r.facing);
     const isAttacking = r.attackAnimTimer > 0;
     const strideFrame = r.isMoving && Math.sin(r.animPhase) > 0;
     const standImg = this.sprites.get(`hero_${r.classId}`);
@@ -2030,10 +2049,10 @@ export class MoyuRenderer {
   }
 
   private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity, selected: boolean, t: number) {
-    const faceLeft = Math.cos(m.facing) < 0;
-    const isMoving = m.aiState === 'chase' || m.aiState === 'wander';
-    const bob = isMoving ? Math.abs(Math.sin(m.animPhase)) * (m.isBoss ? 6 : 5) : Math.sin(m.animPhase * 0.6) * 2;
-    const walkTilt = isMoving ? Math.sin(m.animPhase) * 0.045 : 0;
+    const faceLeft = this.resolveFaceLeft('mob:' + m.id, m.facing);
+    const isMoving = Boolean(m.isMoving);
+    const bob = isMoving ? Math.abs(Math.sin(m.animPhase)) * (m.isBoss ? 5 : 4) : Math.sin(m.animPhase * 0.45) * 1.4;
+    const walkTilt = isMoving ? Math.sin(m.animPhase) * 0.032 : 0;
 
     const targetH =
       m.shape === 'boss_demon_emperor'
@@ -2059,7 +2078,7 @@ export class MoyuRenderer {
         : 82;
 
     ctx.save();
-    ctx.translate(m.x, m.y);
+    ctx.translate(Math.round(m.x), Math.round(m.y));
 
     if (selected || m.isBoss) {
       ctx.save();
@@ -2091,42 +2110,38 @@ export class MoyuRenderer {
     ctx.fill();
 
     const mobImg = this.sprites.get(this.getMonsterSpriteKey(m.shape));
-    const cdTotal = m.isBoss ? 1.15 : 1.35;
-    const atkElapsed = cdTotal - m.attackCd;
-    const isStriking = atkElapsed >= 0 && atkElapsed < 0.34 && m.attackCd > 0;
-    const strikePulse = isStriking ? Math.sin((atkElapsed / 0.34) * Math.PI) : 0;
-    const isWindingUp = m.aiState === 'chase' && m.attackCd > 0 && m.attackCd <= 0.28;
-    const lungeAmp = isStriking ? (m.isBoss ? 34 : 24) * strikePulse : isWindingUp ? -6 : 0;
-    const lungeX = Math.cos(m.facing) * lungeAmp;
-    const lungeY = Math.sin(m.facing) * lungeAmp * 0.65;
+    const atkDur = Math.max(0.18, m.attackAnimDuration || 0.3);
+    const atkRem = m.attackAnimTimer ?? 0;
+    const isStriking = atkRem > 0;
+    const strikeP = isStriking ? Math.max(0, Math.min(1, 1 - atkRem / atkDur)) : 0;
+    const strikePulse = isStriking ? Math.sin(strikeP * Math.PI) : 0;
+    const inAttackPose = m.aiState === 'attack' && !isStriking;
+    const windupWindow = inAttackPose && m.attackCd > 0 && m.attackCd <= 0.24 ? Math.sin((1 - m.attackCd / 0.24) * Math.PI) : 0;
+    const lungeAmp = isStriking ? (m.isBoss ? 22 : 14) * strikePulse : -3.5 * windupWindow;
+    const lungeX = Math.round(Math.cos(m.facing) * lungeAmp);
+    const lungeY = Math.round(Math.sin(m.facing) * lungeAmp * 0.6);
     const attackSwing = isStriking
-      ? (faceLeft ? -0.28 : 0.28) * strikePulse
-      : isWindingUp
-      ? faceLeft ? 0.1 : -0.1
-      : 0;
+      ? (faceLeft ? -0.18 : 0.18) * strikePulse
+      : (faceLeft ? 0.06 : -0.06) * windupWindow;
 
     ctx.save();
     ctx.translate(lungeX, lungeY);
     if (mobImg) {
       this.drawAnchoredSprite(ctx, mobImg, m.isTreasureGoblin ? 92 : targetH, {
         flipX: faceLeft,
-        offsetY: -bob,
+        offsetY: -Math.round(bob),
         tilt: walkTilt + attackSwing,
-        scaleX: (1 + Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1) * (1 + strikePulse * 0.14),
-        scaleY: (1 - Math.sin(m.animPhase * 0.7) * 0.015) * (m.enraged ? 1.07 : 1) * (1 - strikePulse * 0.08),
+        scaleX: (1 + Math.sin(m.animPhase * 0.5) * 0.01) * (m.enraged ? 1.06 : 1) * (1 + strikePulse * 0.08),
+        scaleY: (1 - Math.sin(m.animPhase * 0.5) * 0.01) * (m.enraged ? 1.06 : 1) * (1 - strikePulse * 0.05),
         hurtFlash: m.hurtFlash > 0,
-        glowColor: isStriking
-          ? '#ef4444'
-          : isWindingUp
-          ? '#f97316'
-          : m.isTreasureGoblin
+        glowColor: m.isTreasureGoblin
           ? '#fde047'
           : m.enraged
           ? '#ef4444'
           : m.isBoss
           ? m.color
           : undefined,
-        glowBlur: isStriking ? 26 : isWindingUp ? 16 : m.isTreasureGoblin ? 26 : m.enraged ? 34 : m.bossTier === 'mythic' ? 28 : m.isBoss ? 22 : 0,
+        glowBlur: m.isTreasureGoblin ? 22 : m.enraged ? 24 : m.bossTier === 'mythic' ? 22 : m.isBoss ? 18 : 0,
       });
     } else {
       ctx.fillStyle = isStriking ? '#ef4444' : m.color;

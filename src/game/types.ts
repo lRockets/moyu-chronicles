@@ -442,6 +442,10 @@ export interface MonsterEntity {
   kbY: number;
   animPhase: number;
   aiState: 'idle' | 'wander' | 'chase' | 'attack';
+  isMoving?: boolean;
+  leashReturning?: boolean;
+  attackAnimTimer?: number;
+  attackAnimDuration?: number;
   wanderTargetX: number;
   wanderTargetY: number;
   wanderTimer: number;

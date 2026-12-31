@@ -1665,10 +1665,13 @@ export class MoyuGameEngine {
 
     const scale = 1 + (floor - 1) * 0.36 + cycleLap * 0.9;
     const guardCoords: Array<[number, number]> = [
-      [680, 410],
-      [680, 710],
-      [940, 380],
-      [940, 740],
+      [640, 390],
+      [640, 730],
+      [780, 560],
+      [920, 360],
+      [920, 760],
+      [1040, 460],
+      [1040, 660],
     ];
 
     guardCoords.forEach(([gx, gy]) => {
@@ -1900,6 +1903,11 @@ export class MoyuGameEngine {
       wanderTargetY: y,
       wanderTimer: 1 + Math.random() * 2.5,
     };
+    this.resolvePropCollisions(entity, entity.radius * 0.65);
+    entity.spawnX = entity.x;
+    entity.spawnY = entity.y;
+    entity.wanderTargetX = entity.x;
+    entity.wanderTargetY = entity.y;
     if (!entity.isBoss && this.mapId !== 'tower' && Math.random() < .09) makeElite(entity);
     this.monsters.push(entity);
     return entity;
@@ -3416,15 +3424,33 @@ export class MoyuGameEngine {
         count: msAmt,
         quality: 'divine',
       });
-    } else if (Math.random() < 0.22) {
-      const msAmt = Math.round(8 + monster.level * 0.45);
       drops.push({
-        itemId: 'ms',
-        name: `${msAmt} 魔石`,
-        category: 'ms',
-        count: msAmt,
-        quality: 'elite',
+        itemId: 'hp_potion',
+        name: '生命药水',
+        category: 'potion',
+        count: 2,
+        quality: 'good',
       });
+    } else {
+      if (monster.elite) {
+        drops.push({
+          itemId: 'hp_potion',
+          name: '生命药水',
+          category: 'potion',
+          count: 1,
+          quality: 'good',
+        });
+      }
+      if (Math.random() < 0.22) {
+        const msAmt = Math.round(8 + monster.level * 0.45);
+        drops.push({
+          itemId: 'ms',
+          name: `${msAmt} 魔石`,
+          category: 'ms',
+          count: msAmt,
+          quality: 'elite',
+        });
+      }
     }
 
     let droppedRare = false;
@@ -5116,10 +5142,14 @@ export class MoyuGameEngine {
           if(m.hp<=0)continue;
         }else if(status.name==='眩晕'||status.name==='冰冻')continue;
       }
-      m.animPhase += dt * (m.isBoss ? 4.5 : m.isTreasureGoblin ? 11 : 6.5);
+      m.animPhase += dt * (m.isBoss ? 4.2 : m.isTreasureGoblin ? 10.5 : 6.0);
       if (m.hurtFlash > 0) m.hurtFlash = Math.max(0, m.hurtFlash - dt);
       if (m.attackCd > 0) m.attackCd = Math.max(0, m.attackCd - dt);
+      if (m.attackAnimTimer && m.attackAnimTimer > 0) {
+        m.attackAnimTimer = Math.max(0, m.attackAnimTimer - dt);
+      }
       if ((m.isBoss || m.elite) && m.specialCd > 0) m.specialCd = Math.max(0, m.specialCd - dt);
+      m.isMoving = false;
 
       // Golden Treasure Goblin Fleeing AI!
       if (m.isTreasureGoblin) {
@@ -5173,7 +5203,8 @@ export class MoyuGameEngine {
         m.x = Math.max(70, Math.min(mapDef.width - 70, m.x + (vx / vLen) * spd * dt));
         m.y = Math.max(70, Math.min(mapDef.height - 70, m.y + (vy / vLen) * spd * dt));
         this.resolvePropCollisions(m, m.radius * 0.65);
-        m.facing = Math.atan2(vy, vx);
+        m.isMoving = true;
+        if (Math.abs(vx) > 10 || Math.abs(vy) > 10) m.facing = Math.atan2(vy, vx);
         continue;
       }
 
@@ -5189,15 +5220,30 @@ export class MoyuGameEngine {
       const distHero = Math.hypot(this.hero.x - m.x, this.hero.y - m.y);
       const distSpawn = Math.hypot(m.spawnX - m.x, m.spawnY - m.y);
 
-      if (distSpawn > 650) {
-        m.aiState = 'wander';
-        m.wanderTargetX = m.spawnX;
-        m.wanderTargetY = m.spawnY;
-      } else if (distHero <= m.aggroRange || m.hurtFlash > 0) {
-        m.aiState = 'chase';
+      // Leash hysteresis: once pulled past 680px, calmly return to <=340px before re-aggroing
+      if (m.leashReturning) {
+        if (distSpawn <= 340) {
+          m.leashReturning = false;
+        } else {
+          m.aiState = 'wander';
+          m.wanderTargetX = m.spawnX;
+          m.wanderTargetY = m.spawnY;
+        }
+      }
+      if (!m.leashReturning) {
+        if (distSpawn > 680 && !m.isBoss) {
+          m.leashReturning = true;
+          m.aiState = 'wander';
+          m.wanderTargetX = m.spawnX;
+          m.wanderTargetY = m.spawnY;
+        } else if (distHero <= m.aggroRange || m.hurtFlash > 0) {
+          m.aiState = 'chase';
+        }
       }
 
-      if (m.aiState === 'chase') {
+      if (m.aiState === 'chase' || m.aiState === 'attack') {
+        const stopAttackDist = m.attackRange + m.radius + 18;
+        const resumeChaseDist = stopAttackDist + 16;
         // Trigger Boss Telegraphed AoE Skill!
         if (m.elite && m.specialCd <= 0 && distHero < 240) {
           m.specialCd = 6;
@@ -5210,10 +5256,17 @@ export class MoyuGameEngine {
           this.castBossTelegraph(m);
         } else if (distHero > m.aggroRange * 1.9 && !m.isBoss) {
           m.aiState = 'idle';
-        } else if (distHero <= m.attackRange + m.radius + 18) {
-          m.facing = Math.atan2(this.hero.y - m.y, this.hero.x - m.x);
+        } else if (distHero <= (m.aiState === 'attack' ? resumeChaseDist : stopAttackDist)) {
+          m.aiState = 'attack';
+          const hdx = this.hero.x - m.x;
+          const hdy = this.hero.y - m.y;
+          if (Math.abs(hdx) > 10 || Math.abs(hdy) > 10) {
+            m.facing = Math.atan2(hdy, hdx);
+          }
           if (m.attackCd <= 0) {
             m.attackCd = m.isBoss ? 1.15 : 1.35;
+            m.attackAnimDuration = 0.3;
+            m.attackAnimTimer = 0.3;
             const beforeHit=this.hero.hp;
             this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss, source: m.name });
             if(m.elite==='汲血' && this.hero.hp<beforeHit) m.hp=Math.min(m.maxHp,m.hp+Math.round(m.maxHp*.02));
@@ -5260,17 +5313,26 @@ export class MoyuGameEngine {
             }
           }
         } else {
+          m.aiState = 'chase';
           const dx = this.hero.x - m.x;
           const dy = this.hero.y - m.y;
-          m.x += (dx / distHero) * m.speed * dt;
-          m.y += (dy / distHero) * m.speed * dt;
-          this.resolvePropCollisions(m, m.radius * 0.65);
-          m.facing = Math.atan2(dy, dx);
+          const prevX = m.x;
+          const prevY = m.y;
+          const step = Math.min(Math.max(0, distHero - stopAttackDist * 0.85), m.speed * dt);
+          if (step > 0.1) {
+            m.x += (dx / distHero) * step;
+            m.y += (dy / distHero) * step;
+            this.resolvePropCollisions(m, m.radius * 0.65);
+            m.isMoving = Math.hypot(m.x - prevX, m.y - prevY) > 0.15;
+          }
+          if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+            m.facing = Math.atan2(dy, dx);
+          }
         }
       } else {
         m.wanderTimer -= dt;
         if (m.wanderTimer <= 0) {
-          m.wanderTimer = 2 + Math.random() * 3.5;
+          m.wanderTimer = 2.4 + Math.random() * 3.5;
           const ang = Math.random() * Math.PI * 2;
           const r = 40 + Math.random() * 110;
           m.wanderTargetX = Math.max(80, Math.min(mapDef.width - 80, m.spawnX + Math.cos(ang) * r));
@@ -5279,11 +5341,53 @@ export class MoyuGameEngine {
         const dx = m.wanderTargetX - m.x;
         const dy = m.wanderTargetY - m.y;
         const d = Math.hypot(dx, dy);
-        if (d > 8) {
-          m.x += (dx / d) * m.speed * 0.45 * dt;
-          m.y += (dy / d) * m.speed * 0.45 * dt;
+        if (d > 10) {
+          const prevX = m.x;
+          const prevY = m.y;
+          const step = Math.min(d, m.speed * 0.45 * dt);
+          m.x += (dx / d) * step;
+          m.y += (dy / d) * step;
           this.resolvePropCollisions(m, m.radius * 0.65);
-          m.facing = Math.atan2(dy, dx);
+          const moved = Math.hypot(m.x - prevX, m.y - prevY);
+          if (moved < step * 0.25 && !m.leashReturning) {
+            // Avoid oscillating against a rock/tree: stop cleanly and pick a new destination later
+            m.wanderTargetX = m.x;
+            m.wanderTargetY = m.y;
+            m.wanderTimer = Math.min(m.wanderTimer, 1.1);
+            m.isMoving = false;
+          } else {
+            m.isMoving = moved > 0.12;
+            if (Math.abs(dx) > 10 || Math.abs(dy) > 10) m.facing = Math.atan2(dy, dx);
+          }
+        }
+      }
+    }
+
+    // Gentle monster-monster separation prevents overlapping sprites from Z-fighting/flickering
+    const count = this.monsters.length;
+    for (let i = 0; i < count; i++) {
+      const a = this.monsters[i];
+      if (a.isTreasureGoblin) continue;
+      for (let j = i + 1; j < count; j++) {
+        const b = this.monsters[j];
+        if (b.isTreasureGoblin) continue;
+        const minDist = (a.radius + b.radius) * 0.78;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        if (Math.abs(dx) >= minDist || Math.abs(dy) >= minDist) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= minDist) continue;
+        const overlap = Math.min(minDist - dist, 95 * dt);
+        const nx = dist > 0.01 ? dx / dist : (i % 2 ? 1 : -1);
+        const ny = dist > 0.01 ? dy / dist : 0.35;
+        const push = overlap * 0.5;
+        if (!a.isBoss) {
+          a.x = Math.max(60, Math.min(mapDef.width - 60, a.x - nx * push));
+          a.y = Math.max(60, Math.min(mapDef.height - 60, a.y - ny * push));
+        }
+        if (!b.isBoss) {
+          b.x = Math.max(60, Math.min(mapDef.width - 60, b.x + nx * push));
+          b.y = Math.max(60, Math.min(mapDef.height - 60, b.y + ny * push));
         }
       }
     }

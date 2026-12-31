@@ -6,7 +6,7 @@ import { QUALITY_ORDER } from '../data';
 
 export const difficulties = ['普通', '困难', '地狱'];
 export const trials = ['黄金矿场', '经验圣殿', '铸甲工坊', '幻兽林地', '每周魔王', '无尽生存', '隐月秘境'];
-export const timeLimits = [60, 60, 75, 90, 110, 120, 145, 170, 205, 230];
+export const timeLimits = [60, 75, 95, 110, 130, 145, 170, 195, 225, 255];
 export const runes = ['原印', '灼烧', '中毒', '冰冻', '眩晕'];
 export const petArts = ['猛袭', '守护', '灵泉'];
 export const specializations: Record<HeroClassId, string[]> = {

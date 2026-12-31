@@ -118,7 +118,7 @@ test('AI 独自击杀小怪计入清关，玩家参与才结算奖励', () => {
   assert.equal(e.hero.kills, 0);
   assert.equal(e.hero.exp, 0);
   assert.equal(e.groundLoot.length, 0);
-  assert.equal(e.stage.left, 17);
+  assert.equal(e.stage.left, 27);
   e.applyDamageToMonster(second, 10, false);
   e.applyRivalDamageToMonster(e.rivals[0], second, second.hp);
   assert.equal(e.hero.kills, 1);
@@ -215,8 +215,8 @@ const { incomingDamage } = await vite.ssrLoadModule('/src/game/combat/damage.ts'
 test('十关数量固定，清空不刷怪，首通奖励提示仅一次，再进可重新挑战', () => {
   let e=fresh();
   for(const [map,total] of Object.entries({
-    treeheart:18,swamp:15,gobi:17,icefield:15,abyss:15,
-    volcano:16,frostpeak:16,citadel:17,sanctum:17,throne:18,
+    treeheart:28,swamp:26,gobi:28,icefield:26,abyss:26,
+    volcano:26,frostpeak:26,citadel:27,sanctum:25,throne:26,
   })) {
     e.enterMap(map);
     assert.equal(e.monsters.length,total);
@@ -259,12 +259,12 @@ test('入侵最多额外四只，受伤怪同图传送不重置，坏进度拒�
   const e=fresh();
   assert.ok(e.startInvasion());
   assert.equal(e.startInvasion(),false);
-  assert.equal(e.stage.total,22);
+  assert.equal(e.stage.total,32);
   const m=e.monsters[0];
   e.applyDamageToMonster(m,15,false);
   e.enterMap('treeheart',1000,800);
   assert.equal(e.monsters[0].hp,m.maxHp-15);
-  assert.equal(restore().stage.total,22);
+  assert.equal(restore().stage.total,32);
   const payload=JSON.parse(e.exportSaveJson());
   payload.stages.treeheart.defeated=[1,1];
   assert.equal(parseSave(JSON.stringify(payload)),null);
@@ -386,7 +386,7 @@ test('魔塔清层后等候手动前进，开启挂机不会连续出怪',()=>{
   assert.equal(e.monsters.length,0);
   assert.equal(e.hero.towerMaxFloor,1);
   e.advanceTowerFloor();
-  assert.equal(e.monsters.length,5);
+  assert.equal(e.monsters.length,8);
   assert.equal(e.towerFloor,2);
 });
 
@@ -1158,4 +1158,41 @@ test('转职觉醒、成长与符文可跨存档恢复，眩晕能阻止攻击',
   h.monsters=[m];
   h.updateMonsters(.03,h.now());
   assert.equal(h.hero.hp,hp);
+});
+
+test('怪物脱战回位无抽搐、同点怪群自动分离且攻击姿态稳定',()=>{
+  const e=fresh();
+  e.enterMap('treeheart');
+  const mobs=e.monsters.filter(m=>!m.isBoss&&!m.isTreasureGoblin).slice(0,2);
+  assert.equal(mobs.length,2);
+  const [a,b]=mobs;
+  e.monsters=[a,b];
+  // 1) Leash hysteresis: pulling past 680px calmly returns without flipping back to chase every frame
+  a.spawnX=500;a.spawnY=500;
+  a.x=1190;a.y=500;
+  e.hero.x=1220;e.hero.y=500;
+  a.aiState='chase';
+  let flips=0,prevState=a.aiState;
+  for(let i=0;i<20;i++){
+    e.updateMonsters(0.05,e.now());
+    if(a.aiState!==prevState){flips++;prevState=a.aiState;}
+  }
+  assert.equal(a.leashReturning,true);
+  assert.equal(a.aiState,'wander');
+  assert.ok(flips<=1,'怪物在拉脱边缘不应频繁来回切换状态');
+  assert.ok(a.x<1190,'拉脱后应持续平稳回位');
+
+  // 2) Overlapping monsters separate smoothly and enter stable attack state in melee range
+  a.leashReturning=false;b.leashReturning=false;
+  a.spawnX=900;a.spawnY=700;b.spawnX=900;b.spawnY=700;
+  a.x=900;a.y=700;b.x=900;b.y=700;
+  e.hero.x=955;e.hero.y=700;
+  a.attackCd=0;b.attackCd=1;
+  e.updateMonsters(0.05,e.now());
+  assert.ok((a.attackAnimTimer??0)>0,'攻击瞬间应驱动平滑独立攻击计时');
+  for(let i=0;i<11;i++)e.updateMonsters(0.05,e.now());
+  assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>10,'重叠怪群应自动分开避免 Z 轴闪烁');
+  assert.equal(a.aiState,'attack');
+  assert.equal(a.isMoving,false);
+  assert.equal(a.attackAnimTimer,0,'挥击动画结束后应归零不滞留');
 });
