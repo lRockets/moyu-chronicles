@@ -6,7 +6,7 @@ import { clearHistory, writeSlot } from './save/backups';
 import { rollGear, salvageValue } from './equipment/drops';
 import { Navigation } from './world/navigation';
 import { ParticlePool } from './core/particles';
-import { BattleMeter, makeElite, summarize } from './combat/encounters';
+import { BattleMeter, makeElite } from './combat/encounters';
 import { parseSave, type SavedPayload } from './save';
 export type { SavedPayload } from './save';
 import { sound } from './audio';
@@ -130,7 +130,6 @@ export class MoyuGameEngine {
   public particles = this.pool.active;
   public journal: Journal;
   public meter = new BattleMeter();
-  public report: ReturnType<typeof summarize> | null = null;
   public stageClearNotice: { mapId: MapId; total: number; next?: MapId } | null = null;
   public death: {
     source: string;
@@ -843,7 +842,6 @@ export class MoyuGameEngine {
     this.bossBanner = null;
     this.afterimages = [];
     this.comboQueue = [];
-    this.report = null;
     if (!keep) this.meter = new BattleMeter();
 
     let deployIdx = 0;
@@ -3383,8 +3381,6 @@ export class MoyuGameEngine {
     }
 
     const tpl = MONSTER_TEMPLATES[monster.templateId];
-    const lootStart = this.groundLoot.length;
-    let extraMs = 0;
     if (isField(this.mapId) && monster.stageIndex !== undefined) {
       this.stages[this.mapId]!.defeated.push(monster.stageIndex);
       const boss = this.bossStates.get(monster.templateId);
@@ -3481,7 +3477,6 @@ export class MoyuGameEngine {
         sound.vibrate([12, 22, 18]);
       }
       this.spawnMonsterLoot(monster, tpl);
-      if (monster.isBoss) this.report = summarize(monster, this.worldTime, this.groundLoot.slice(lootStart), 0);
       if (this.monsters.length === 0 && !this.towerFloorCleared) {
         this.handleTowerFloorCleared();
       }
@@ -3498,7 +3493,6 @@ export class MoyuGameEngine {
       const heroWonRace = rivalDmg === 0 || heroDmg >= rivalDmg;
       if (rivalDmg > 0 && heroWonRace) {
         const bonusMs = 60 + Math.round(monster.battlePower * 0.35);
-        extraMs = bonusMs;
         this.hero.magicStones += bonusMs;
         this.addItemToBag('soul_stone', 1);
         this.pushChat(
@@ -3546,7 +3540,6 @@ export class MoyuGameEngine {
     }
 
     this.spawnMonsterLoot(monster, tpl);
-    if (monster.isBoss) this.report = summarize(monster, this.worldTime, this.groundLoot.slice(lootStart), extraMs);
     this.finishFieldKill();
   }
 

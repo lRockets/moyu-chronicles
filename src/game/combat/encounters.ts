@@ -1,4 +1,4 @@
-import type { GroundLoot, MonsterEntity } from '../types';
+import type { MonsterEntity } from '../types';
 
 export function makeElite(m: MonsterEntity) {
   const trait = (['急袭', '磐石', '汲血'] as const)[Math.floor(Math.random() * 3)];
@@ -30,18 +30,4 @@ export class BattleMeter {
     m.firstHit ??= time;
   }
   get dps() { return Math.round(this.damage / Math.max(1, this.seconds)); }
-}
-
-export function summarize(m: MonsterEntity, time: number, drops: GroundLoot[], bonus: number) {
-  const seconds = Math.max(.1, time - (m.firstHit ?? time));
-  const damage = m.heroDamage ?? 0;
-  const items = new Map<string, number>();
-  for (const drop of drops) {
-    const name = drop.category === 'gold' ? '金币' : drop.category === 'ms' ? '魔石' : drop.name;
-    items.set(name, (items.get(name) ?? 0) + drop.count);
-  }
-  return {
-    name: m.name, seconds, damage, pets: m.petDamage ?? 0, dps: Math.round(damage / Math.max(1, seconds)),
-    won: damage >= (m.rivalDamage ?? 0), bonus, exp: m.expReward, drops: [...items.entries()],
-  };
 }

@@ -92,8 +92,6 @@
 .stage-soft-rotated .hb-clear .gothic-btn {font-size:11px;padding:6px}
 .stage-soft-rotated .hb-clear .hb-actions {gap:4px}
 
-.gothic-panel.hb-report {position:absolute;left:50%;top:18%;transform:translateX(-50%);font-size:12px;line-height:1.7;z-index:25;max-height:52%;overflow:auto;padding:7px 12px;max-width:min(440px,70%)}
-.hb-report summary {cursor:pointer;color:#ffe193}
 .hb-clear {position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);padding:12px;text-align:center;color:#ffe69c;z-index:21;max-width:min(460px,82%)}
 .hb-clear .hb-actions {margin-top:7px;justify-content:center}
 @media(max-height:560px){.hb-clear{padding:6px;font-size:12px}.hb-clear .gothic-btn{font-size:11px;padding:6px}.hb-clear .hb-actions{gap:4px}}

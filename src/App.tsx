@@ -621,7 +621,6 @@ export default function App() {
     void bootEngine(next);
     return null;
   };
-  const report = engine.report;
   const showGuide = !isGuideDismissed() && j.guide < tips.length;
   const dismissGuide = () => {
     if (showGuide) act(engine, 'guide', tips.length);
@@ -807,7 +806,7 @@ export default function App() {
             <button className="gothic-btn" onClick={()=>engine.dismissStageClearNotice()}>关闭</button>
           </div>
         </section>}
-      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !report && !snap?.tower && showGuide && (
+      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !snap?.tower && showGuide && (
         <div
           className="gothic-panel hb-guide"
           style={{ cursor: 'pointer' }}
@@ -894,14 +893,6 @@ export default function App() {
           </div>
         </div>
       )}
-      {report && !modal && !engine.death && <details className="gothic-panel hb-report">
-        <summary>战报 · {report.name}　{report.seconds.toFixed(1)} 秒 ▾</summary>
-        <p>{report.won?'归属胜出':'参与击杀'}　伤害 {report.damage}　DPS {report.dps}　幻兽 {report.pets}</p>
-        <p>经验 +{report.exp}{report.bonus ? ` · 归属奖励 ${report.bonus} 魔石和灵魂晶石 ×1` : ''}</p>
-        <p>地面掉落 · {report.drops.map(([name,n])=>name+' ×'+n).join('、')}</p>
-        <button className="gothic-btn" onClick={()=>{engine.report=null;engine.emitUiSnapshot(true);}}>收起战报</button>
-      </details>}
-
       {exitOpen && (
         <div
           className="hb-mask"
