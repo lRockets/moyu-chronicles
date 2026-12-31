@@ -1,5 +1,6 @@
 import { EUDEMON_SPECIES, ITEM_CATALOG } from '../data';
-import type { EquipmentItem, Eudemon, HeroClassId, HeroState } from '../types';
+import { getDefaultSkin, SKIN_BY_ID } from '../skins';
+import type { EquipmentItem, Eudemon, HeroClassId, HeroState, LoadoutPreset } from '../types';
 import type { MoyuGameEngine as Engine } from '../gameEngine';
 import { gearScore, salvageValue, swapGear } from '../equipment/drops';
 
@@ -30,6 +31,7 @@ export const branches: Record<HeroClassId, string[]> = {
   vampire: ['血怒', '血盾', '瞬影'],
   archer: ['鹰眼', '灵佑', '御风'],
   gunner: ['火控', '护甲', '装填'],
+  necromancer: ['冥火', '骨甲', '唤魂'],
 };
 export const events = ['深渊入侵', '双倍掉落', '神秘商人'];
 export const eventId = (now = Date.now()) => Math.floor(now / 600000);
@@ -57,6 +59,13 @@ export function createJournal(hero: HeroState, pets: Eudemon[]) {
     known: [...new Set(pets.map(p => p.speciesId))], talents: [0, 0, 0], gear: [] as EquipmentItem[],
     mission: null as null | { pet: string; route: number; ready: number },
     merchant: -1, invasion: -1, guide: isGuideDismissed() ? 5 : 0, settings: { ...defaults },
+    skinId: getDefaultSkin(hero.classId).id as string | undefined,
+    unlockedSkins: [] as string[] | undefined,
+    presets: undefined as Array<LoadoutPreset | null> | undefined,
+    blackMarketDay: undefined as number | undefined,
+    blackMarketSoulBuys: undefined as number | undefined,
+    blackMarketGemBuys: undefined as number | undefined,
+    blackMarketPity: undefined as number | undefined,
   };
 }
 export type Journal = ReturnType<typeof createJournal>;
@@ -212,6 +221,20 @@ export function validJournal(j: Journal, h: HeroState, pets: Eudemon[], validIte
     Array.isArray(j.gear) && j.gear.length <= 60 && j.gear.every(validItem) &&
     (j.mission === null || (number(j.mission.ready) && number(j.mission.route) && !!routes[j.mission.route] &&
       pets.some(p => p.id === j.mission?.pet && p.state === 'rest'))) &&
+    (j.skinId === undefined || (typeof j.skinId === 'string' && Object.hasOwn(SKIN_BY_ID, j.skinId))) &&
+    (j.unlockedSkins === undefined || (Array.isArray(j.unlockedSkins) && new Set(j.unlockedSkins).size === j.unlockedSkins.length && j.unlockedSkins.every(id => typeof id === 'string' && Object.hasOwn(SKIN_BY_ID, id)))) &&
+    (j.blackMarketDay === undefined || (Number.isSafeInteger(j.blackMarketDay) && j.blackMarketDay >= -1)) &&
+    (j.blackMarketSoulBuys === undefined || (number(j.blackMarketSoulBuys) && j.blackMarketSoulBuys <= 3)) &&
+    (j.blackMarketGemBuys === undefined || (number(j.blackMarketGemBuys) && j.blackMarketGemBuys <= 1)) &&
+    (j.blackMarketPity === undefined || (number(j.blackMarketPity) && j.blackMarketPity <= 5)) &&
+    (j.presets === undefined || (Array.isArray(j.presets) && j.presets.length <= 2 && j.presets.every(pr =>
+      pr === null || (
+        typeof pr === 'object' && typeof pr.name === 'string' && pr.name.length > 0 && pr.name.length <= 24 &&
+        Array.isArray(pr.talents) && pr.talents.length === 3 && pr.talents.every(n => number(n) && n <= 5) &&
+        pr.itemUids && typeof pr.itemUids === 'object' && !Array.isArray(pr.itemUids) &&
+        Object.values(pr.itemUids).every(u => typeof u === 'string' && u.length > 0 && u.length <= 48)
+      )
+    ))) &&
     Object.keys(defaults).every(k => {
       const key = k as keyof Preferences, value = s[key];
       if (key === 'fps') return value === 30 || value === 60;

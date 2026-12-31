@@ -11,6 +11,186 @@ export function executeRegularSkill(this:MoyuGameEngine, skill: SkillDef, target
   const mastery = this.hero.skillMastery || 0;
   const classDef = HERO_CLASSES[this.hero.classId];
 
+  // ==================== NECROMANCER [1]: 骸骨大军召唤 (亡灵战士/骨法师军团 + 满编狂暴新星) ====================
+  if (skill.visual === 'necro_summon') {
+    sound.playNecroSummon();
+    const isXp = this.now() < this.hero.xpActiveUntil;
+    const cap = isXp ? 6 : 4;
+    let raised = 0;
+    for (let i = 0; i < 2; i++) {
+      if (this.summons.length >= cap) break;
+      const kind = this.summons.filter((s) => s.kind === 'bone_mage').length < Math.floor((this.summons.length + 1) / 2)
+        ? 'bone_mage'
+        : 'skeleton';
+      const ang = this.hero.facing + (i === 0 ? -0.75 : 0.75);
+      this.spawnNecroSummon(
+        kind,
+        this.hero.x + Math.cos(ang) * 58,
+        this.hero.y + Math.sin(ang) * 44
+      );
+      raised++;
+    }
+    this.slashes.push({
+      x: this.hero.x,
+      y: this.hero.y,
+      angle: 0,
+      radius: skill.aoeRadius,
+      color: '#2dd4bf',
+      secondaryColor: '#a855f7',
+      life: 0.54,
+      maxLife: 0.54,
+      kind: 'soul_ring',
+    });
+    this.spawnBurstParticles(this.hero.x, this.hero.y - 14, '#2dd4bf', 26, 175);
+    if (raised === 0) {
+      // Army already at cap -> heal all summons & grant 5s Frenzy + soul nova!
+      const frenzyUntil = this.now() + 5000;
+      this.summons.forEach((s) => {
+        s.hp = s.maxHp;
+        s.life = Math.min(s.maxLife, s.life + 10);
+        s.frenzyUntil = frenzyUntil;
+      });
+      this.addFloatingText(this.hero.x, this.hero.y - 84, '💀 亡灵狂暴 · 攻速+40%!', '#2dd4bf', 17, true);
+    } else {
+      this.addFloatingText(
+        this.hero.x,
+        this.hero.y - 82,
+        `💀 唤起亡灵 ×${raised}（${this.summons.length}/${cap}）`,
+        '#2dd4bf',
+        16,
+        true
+      );
+    }
+    this.damageMonstersInRadius(this.hero.x, this.hero.y, skill.aoeRadius, skill.damageMult, 0.12);
+    return;
+  }
+
+  // ==================== NECROMANCER [2]: 连锁骸骨尸爆 (连环引爆最多 5 具残骸 / 单体保底魂核爆裂) ====================
+  if (skill.visual === 'corpse_blast') {
+    const nearbyCorpses = this.corpses
+      .filter((c) => Math.hypot(c.x - tx, c.y - ty) <= 300)
+      .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))
+      .slice(0, 5);
+
+    if (nearbyCorpses.length > 0) {
+      this.screenShake = Math.max(this.screenShake, Math.min(3.4, 1.5 + nearbyCorpses.length * 0.4));
+      nearbyCorpses.forEach((c, idx) => {
+        sound.playCorpseExplosion(idx);
+        const cIdx = this.corpses.indexOf(c);
+        if (cIdx >= 0) this.corpses.splice(cIdx, 1);
+        const blastR = skill.aoeRadius + (c.bossCorpse ? 45 : 0);
+        this.slashes.push(
+          {
+            x: c.x,
+            y: c.y,
+            angle: 0,
+            radius: blastR,
+            color: '#2dd4bf',
+            secondaryColor: '#a855f7',
+            life: 0.56 + idx * 0.06,
+            maxLife: 0.56 + idx * 0.06,
+            kind: 'corpse_nova',
+          },
+          {
+            x: c.x,
+            y: c.y,
+            angle: 0,
+            radius: blastR * 0.85,
+            color: '#a855f7',
+            secondaryColor: '#5eead4',
+            life: 0.48,
+            maxLife: 0.48,
+            kind: 'ring',
+          }
+        );
+        this.spawnBurstParticles(c.x, c.y - 10, idx % 2 === 0 ? '#2dd4bf' : '#c084fc', 26, 220);
+        const chainBonus = 1 + idx * 0.14 + (c.bossCorpse ? 0.35 : 0);
+        this.damageMonstersInRadius(c.x, c.y, blastR, skill.damageMult * chainBonus, 0.22);
+      });
+      this.addFloatingText(
+        tx,
+        ty - 88,
+        nearbyCorpses.length > 1 ? `☠ ${nearbyCorpses.length} 连环尸爆!!` : '☠ 骸骨尸爆!',
+        '#5eead4',
+        19,
+        true
+      );
+    } else {
+      // No corpses around (e.g. solo boss opener): detonate condensed Soul Core & leave a fresh corpse!
+      sound.playCorpseExplosion(0);
+      this.screenShake = Math.max(this.screenShake, 1.5);
+      this.slashes.push({
+        x: tx,
+        y: ty,
+        angle: 0,
+        radius: skill.aoeRadius * 0.9,
+        color: '#a855f7',
+        secondaryColor: '#2dd4bf',
+        life: 0.54,
+        maxLife: 0.54,
+        kind: 'corpse_nova',
+      });
+      this.spawnBurstParticles(tx, ty - 12, '#a855f7', 28, 200);
+      this.damageMonstersInRadius(tx, ty, skill.aoeRadius * 0.9, skill.damageMult * 0.82, 0.18);
+      this.spawnCorpse(tx, ty, false);
+      this.addFloatingText(tx, ty - 84, '☠ 幽冥魂爆 · 凝骸!', '#c084fc', 17, true);
+    }
+    return;
+  }
+
+  // ==================== NECROMANCER [3]: 噬魂回旋骨镰 (直线贯穿聚怪 + 吸血 + 斩杀化骨) ====================
+  if (skill.visual === 'soul_scythe') {
+    sound.playSoulScythe();
+    this.screenShake = Math.max(this.screenShake, Math.min(2.6, 1.5 + mastery * 0.2));
+    const baseAngle = Math.atan2(ty - this.hero.y, tx - this.hero.x);
+    const beamLen = skill.range + mastery * 22;
+    const endX = this.hero.x + Math.cos(baseAngle) * beamLen;
+    const endY = this.hero.y + Math.sin(baseAngle) * beamLen;
+    const mult = skill.damageMult * (1 + mastery * 0.16);
+    if (mastery > 0) {
+      this.addFloatingText(this.hero.x, this.hero.y - 92, `✦${classDef.masteryTitle} Lv.${mastery}✦`, '#2dd4bf', 18, true);
+    }
+
+    const { damage, isCrit } = this.calcHeroDamage(mult, target, 0.26);
+    this.projectiles.push({
+      id: this.nextEffectId(),
+      x: this.hero.x + Math.cos(baseAngle) * 20,
+      y: this.hero.y - 16 + Math.sin(baseAngle) * 12,
+      tx: endX,
+      ty: endY,
+      vx: Math.cos(baseAngle) * 760,
+      vy: Math.sin(baseAngle) * 760,
+      speed: 760,
+      damage,
+      isCrit,
+      color: '#2dd4bf',
+      radius: 26,
+      kind: 'scythe',
+      pierce: true,
+      hitIds: [],
+      lifestealPct: 0.2,
+      raiseSkeletonOnKill: true,
+      isMagic: true,
+      skillTag: skill.name,
+      life: (beamLen + 40) / 760,
+    });
+    this.slashes.push({
+      x: this.hero.x,
+      y: this.hero.y,
+      tx: endX,
+      ty: endY,
+      angle: baseAngle,
+      radius: 52 + mastery * 6,
+      color: '#14b8a6',
+      secondaryColor: '#c084fc',
+      life: 0.44,
+      maxLife: 0.44,
+      kind: 'laser_beam',
+    });
+    this.spawnBurstParticles(this.hero.x + Math.cos(baseAngle) * 24, this.hero.y - 14, '#2dd4bf', 24, 195);
+    return;
+  }
+
   // ==================== WARRIOR: 飞天连斩 (6~9段残影浮空瞬移连斩) ====================
   if (skill.visual === 'flying_slash') {
     const anchor = target || this.findNearestMonster(this.hero.x, this.hero.y, skill.range + 80);
@@ -947,6 +1127,74 @@ export function executeXpUltimate(this:MoyuGameEngine, skill: SkillDef) {
         kind: 'arrow_barrage',
       });
     }
+  } else if (skill.visual === 'xp_necro') {
+    // NECROMANCER XP: Abyssal Necropolis Circle + Full Undead Army + Giant Doom Reaper + Spectral Storm!
+    sound.playNecroSummon();
+    sound.playCorpseExplosion(2);
+    this.slashes.push(
+      {
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.9,
+        color: '#2dd4bf',
+        secondaryColor: '#a855f7',
+        life: 1.15,
+        maxLife: 1.15,
+        kind: 'soul_ring',
+      },
+      {
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: skill.aoeRadius * 0.65,
+        color: '#a855f7',
+        secondaryColor: '#5eead4',
+        life: 0.92,
+        maxLife: 0.92,
+        kind: 'corpse_nova',
+      }
+    );
+    // Top off undead army up to 6 and summon a towering Doom Reaper!
+    while (this.summons.length < 5) {
+      const ang = (Math.PI * 2 * this.summons.length) / 5;
+      this.spawnNecroSummon(
+        this.summons.length % 2 === 0 ? 'skeleton' : 'bone_mage',
+        this.hero.x + Math.cos(ang) * 76,
+        this.hero.y + Math.sin(ang) * 56
+      );
+    }
+    this.spawnNecroSummon('reaper', this.hero.x + Math.cos(this.hero.facing) * 68, this.hero.y + Math.sin(this.hero.facing) * 48);
+    // Detonate existing corpses across the arena simultaneously!
+    const toPop = this.corpses.splice(0, 6);
+    toPop.forEach((c) => {
+      this.slashes.push({
+        x: c.x,
+        y: c.y,
+        angle: 0,
+        radius: 170,
+        color: '#2dd4bf',
+        secondaryColor: '#c084fc',
+        life: 0.72,
+        maxLife: 0.72,
+        kind: 'corpse_nova',
+      });
+    });
+    victims.slice(0, 10).forEach((m) => {
+      this.slashes.push({
+        x: m.x,
+        y: m.y,
+        tx: this.hero.x,
+        ty: this.hero.y,
+        angle: 0,
+        radius: 44,
+        color: '#2dd4bf',
+        secondaryColor: '#a855f7',
+        life: 0.82,
+        maxLife: 0.82,
+        kind: 'drain_beam',
+      });
+    });
   } else {
     // GUNNER XP: Tactical Lock-On Reticles + 10 Blinding Violet-Gold Orbital Sky Lasers!
     this.slashes.push({
@@ -984,7 +1232,7 @@ export function executeXpUltimate(this:MoyuGameEngine, skill: SkillDef) {
     totalDealt += this.applyDamageToMonster(m, damage, isCrit, true);
   });
 
-  if (this.hero.classId === 'vampire' && totalDealt > 0) {
-    this.lifeSteal(Math.round(totalDealt * 0.25));
+  if ((this.hero.classId === 'vampire' || this.hero.classId === 'necromancer') && totalDealt > 0) {
+    this.lifeSteal(Math.round(totalDealt * (this.hero.classId === 'vampire' ? 0.25 : 0.16)));
   }
 }

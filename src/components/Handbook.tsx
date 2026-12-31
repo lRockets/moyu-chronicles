@@ -1,6 +1,6 @@
 import { buildLabel } from '../updates';
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Castle, Swords, Shield, Star, Feather, Compass, Map, Sliders, Archive, Scroll, Globe, X } from 'lucide-react';
+import { BookOpen, Castle, Swords, Shield, Star, Feather, Compass, Map, Sliders, Archive, Scroll, Globe, Sparkles, X } from 'lucide-react';
 import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, QUALITY_META, QUALITY_ORDER } from '../game/data';
 import type { MoyuGameEngine as Engine } from '../game/gameEngine';
 import { act, activities, branches, dayId, defaults, eventId, events, gifts, hints, medals, points, ranges, routes, type Action, type Preferences } from '../game/quests/journal';
@@ -9,8 +9,7 @@ import { talentNotes } from '../game/world/progression';
 import type { StageRotation } from '../game/orientation';
 import { backups } from '../game/save/backups';
 import { parseSave } from '../game/save';
-
-import '../styles/handbook.css';
+import { gothicConfirm, GothicSelect, GothicToast } from './GothicControls';
 
 const AdventurePanels=React.lazy(()=>import('./AdventurePanels').then(m=>({default:m.AdventurePanels})));
 const Warehouse=React.lazy(()=>import('./Warehouse').then(m=>({default:m.Warehouse})));
@@ -20,6 +19,7 @@ const pages = [
   ['职业天赋', Swords], ['幻兽远征', Compass], ['世界事件', Map], ['联机大厅', Globe],
   ['战斗设置', Sliders], ['存档回溯', Archive], ['公告指南', Scroll],
   ['挑战赛季', Castle], ['技能转职', Star], ['幻兽培养', Feather], ['角色成长', Shield],
+  ['幻化衣橱', Sparkles],
 ] as const;
 export const tips = [
   '拖动左侧摇杆或使用 WASD 移动。点击地面可以自动绕开障碍。',
@@ -91,9 +91,9 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
         <button key={label} className={i===tab?'chosen':''} onClick={()=>{select(i);show('');}}>
           <Icon size={15}/>{label}{dot[i] && <i className="hb-dot"/>}
         </button>)}</nav>
+      <GothicToast text={notice} onDismiss={() => show('')} top={58} />
       <main className="gothic-scroll" key={tab}>
         <React.Suspense fallback={<p>正在加载手册…</p>}>
-        {notice && <output>{notice}</output>}
         {tab===0 && <>
           <div className="hb-actions">{pages.slice(11).map(([name,Icon],i)=>
             <button key={name} onClick={()=>select(i+11)}><Icon size={14}/>{name}</button>)}</div>
@@ -178,25 +178,65 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
             </article>;
           })}
         </>}
-        {tab===7 && <React.Suspense fallback={<p>正在加载联机大厅…</p>}><Online engine={e} restore={restore}/></React.Suspense>}
+        {tab===7 && <React.Suspense fallback={<p>正在加载联机大厅…</p>}><Online engine={e} restore={restore} show={show}/></React.Suspense>}
         {tab===8 && <>
           <h3>自动战斗</h3>
-          <label className="hb-row">挂机策略<select value={cfg.strategy} onChange={ev=>change({strategy:Number(ev.target.value)})}>
-            {['优先地精','优先首领','优先清小怪','保命 · 红药阈值至少 72%'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label>
+          <div className="hb-field hb-row">
+            <span className="hb-field-label">挂机策略</span>
+            <GothicSelect
+              ariaLabel="挂机策略"
+              value={cfg.strategy}
+              options={['优先地精', '优先首领', '优先清小怪', '保命 · 红药阈值至少 72%'].map((label, i) => ({ value: i, label }))}
+              onChange={(strategy) => change({ strategy })}
+            />
+          </div>
           <p>关卡清空后停止挂机；身边有怪时会自动攻击。脱战 6 秒后每秒自动回复 2% 生命，野外升级保留生命比例，吸血每秒最多恢复 1.5% 生命。红药回复 25%，冷却 6 秒，可在商城用金币购买。</p>
           <div className="hb-grid">
             {range('hp','生命药水阈值')}{range('mp','魔力药水阈值')}{range('radius','搜敌范围',' px',50)}
-            <label>技能优先级<select value={cfg.order} onChange={ev=>change({order:ev.target.value})}>
-              {['321','312','231','213','132','123'].map(order=><option key={order} value={order}>{order.split('').map(k=>HERO_CLASSES[h.classId].skills[Number(k)-1].shortName).join(' → ')}</option>)}
-            </select></label>
-            <label>自动拾取最低品质<select value={cfg.minQuality} onChange={ev=>change({minQuality:Number(ev.target.value)})}>{QUALITY_ORDER.map((q,i)=><option key={q} value={i}>{QUALITY_META[q].label}</option>)}</select></label>
+            <div className="hb-field">
+              <span className="hb-field-label">技能优先级</span>
+              <GothicSelect
+                ariaLabel="技能优先级"
+                value={cfg.order}
+                options={['321', '312', '231', '213', '132', '123'].map((order) => ({
+                  value: order,
+                  label: order.split('').map((k) => HERO_CLASSES[h.classId].skills[Number(k) - 1].shortName).join(' → '),
+                }))}
+                onChange={(order) => change({ order })}
+              />
+            </div>
+            <div className="hb-field">
+              <span className="hb-field-label">自动拾取最低品质</span>
+              <GothicSelect
+                ariaLabel="自动拾取最低品质"
+                value={cfg.minQuality}
+                options={QUALITY_ORDER.map((q, i) => ({ value: i, label: QUALITY_META[q].label }))}
+                onChange={(minQuality) => change({ minQuality })}
+              />
+            </div>
             {toggle('hideLow','隐藏低品质掉落')}
           </div>
           <p>BOSS 和地精战利品、金币和魔石始终拾取。低于阈值的物品保留 3 分钟，可手动拾取。</p>
           <h3>画面与界面</h3>
           <div className="hb-grid">
-            <label>画质<select value={cfg.quality} onChange={ev=>change({quality:Number(ev.target.value)})}>{['低 · 省电','中 · 均衡','高 · 精细'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label>
-            <label>帧率上限<select value={cfg.fps} onChange={ev=>change({fps:Number(ev.target.value)})}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
+            <div className="hb-field">
+              <span className="hb-field-label">画质</span>
+              <GothicSelect
+                ariaLabel="画质"
+                value={cfg.quality}
+                options={['低 · 省电', '中 · 均衡', '高 · 精细'].map((label, i) => ({ value: i, label }))}
+                onChange={(quality) => change({ quality })}
+              />
+            </div>
+            <div className="hb-field">
+              <span className="hb-field-label">帧率上限</span>
+              <GothicSelect
+                ariaLabel="帧率上限"
+                value={cfg.fps}
+                options={[{ value: 30, label: '30 FPS' }, { value: 60, label: '60 FPS' }]}
+                onChange={(fps) => change({ fps })}
+              />
+            </div>
             {range('effects','粒子密度')}{toggle('pause','打开面板时暂停单机战斗')}
             {toggle('stats','显示实时伤害')}{toggle('monitor','性能监控')}
             {h.classId==='warrior' && toggle('warrior3d','战士 3D 骨骼模型（实验性）')}
@@ -216,7 +256,7 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
           {!history.length && <p>尚未生成备份，下一次保存后可查看。</p>}
           {history.map((raw,i)=>{const s=parseSave(raw)!; return <article key={i}><div><b>{s.hero.name}　Lv.{s.hero.level}</b> · 战力 {s.hero.battlePower}
             <p>{s.savedAt?new Date(s.savedAt).toLocaleString():'早期存档'}　金币 {s.hero.gold}</p></div>
-            <button onClick={()=>{if(confirm('确认使用此备份替换当前进度？'))show(restore(raw)??'已恢复');}}>回溯</button>
+            <button onClick={async ()=>{if(await gothicConfirm({title:'回溯本地存档',message:'确认使用此备份替换当前槽位进度？',confirmText:'确认回溯',danger:true}))show(restore(raw)??'已恢复');}}>回溯</button>
           </article>;})}
         </>}
         {tab===10 && <>

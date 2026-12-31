@@ -1,7 +1,8 @@
 import { difficulties,timeLimits } from '../game/world/progression';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { MAPS } from '../game/data';
 import { MapId, UiSnapshot } from '../game/types';
+import { gothicConfirm, GothicToast } from './GothicControls';
 
 interface Props {
   snap: UiSnapshot;
@@ -43,6 +44,11 @@ const BOSS_DROP_SUMMARY: Record<string, string> = {
 export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, onEnterTower, onSweep, remaining }) => {
   const [choices,choose] = React.useState<Partial<Record<MapId,number>>>({});
   const [message,show] = React.useState('');
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => show(''), 2800);
+    return () => clearTimeout(t);
+  }, [message]);
   const slain = new Set(snap.hero.slainBossIds || []);
   const maxFloor = snap.hero.towerMaxFloor || 0;
   const nextFloor = maxFloor + 1;
@@ -89,6 +95,8 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
             ✕ 关闭 [Esc]
           </button>
         </div>
+
+        <GothicToast text={message} onDismiss={() => show('')} top={56} />
 
         <div className="gothic-scroll" style={{ padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Infinite Magic Tower Featured Dungeon Banner */}
@@ -148,7 +156,6 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
               ✦ 十大野外关卡 & 主城星界传送（当前战力：<strong style={{ color: '#fde047' }}>{snap.hero.battlePower}</strong>）
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(215px, 100%), 1fr))', gap: 10 }}>
-              {message && <output className="sweep-note" onClick={()=>show('')}>{message}</output>}
               {MAP_LIST.map((mid) => {
                 const m = MAPS[mid];
                 const isHere = snap.mapId === mid;
@@ -216,9 +223,9 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
                     </>}
                     <button disabled={!!locked}
                       className={`gothic-btn ${isHere && !runClearedNow ? '' : 'gothic-btn-gold'}`}
-                      onClick={() => {
+                      onClick={async () => {
                         if(run && tier!==run.difficulty && run.defeated && !runClearedNow &&
-                          !confirm('切换难度会重置本关未完成的进度，确认切换？'))return;
+                          !(await gothicConfirm({title:'切换关卡难度',message:'切换难度会重置本关未完成的进度，确认切换？',confirmText:'确认切换',danger:true})))return;
                         if(onTeleport(mid,undefined,undefined,tier))onClose();
                       }}
                     >

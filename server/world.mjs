@@ -9,7 +9,7 @@ export function check(ok, msg) {
 }
 export const member = (state,id) => state.players.find(p => p.id === id);
 export function createPlayer(id, name, realm, job) {
-  check(realms.includes(realm) && ['warrior','mage','vampire','archer','gunner'].includes(job), '请选择区服和职业');
+  check(realms.includes(realm) && ['warrior','mage','vampire','archer','gunner','necromancer'].includes(job), '请选择区服和职业');
   return {id, name, realm, job, power: 50, coins: 300, inventory: [4,2,1], friends: [],
     requests: [], guild: '', wins: 0, lastChat: 0, result: ''};
 }
@@ -84,13 +84,13 @@ function hit(s,p,room,skill,now) {
   me.ready = now + 900;
   if (burst) me.ultimate = now+4500;
   const atk = 65 + Math.min(110, p.power);
-  const raw = Math.round(atk * (burst ? (p.job==='mage'?2.45:p.job==='gunner'?2.38:p.job==='archer'?2.35:2.2) : guard ? .38 : p.job==='gunner'?1.1:p.job==='archer'?1.08:1));
+  const raw = Math.round(atk * (burst ? (p.job==='mage'?2.45:p.job==='necromancer'?2.42:p.job==='gunner'?2.38:p.job==='archer'?2.35:2.2) : guard ? .38 : p.job==='gunner'?1.1:p.job==='archer'?1.08:p.job==='necromancer'?1.06:1));
   const dmg = Math.min(opponent.hp,opponent.shield ? Math.ceil(raw * .28) : raw);
   opponent.hp -= dmg;
   if (opponent !== room) opponent.shield=false;
   me.damage += dmg;
   me.shield=guard;
-  if (guard || p.job==='vampire') me.hp=Math.min(1000,me.hp+(guard?140:15));
+  if (guard || p.job==='vampire' || p.job==='necromancer') me.hp=Math.min(1000,me.hp+(guard?140:p.job==='necromancer'?12:15));
   if (opponent === room && room.hp>0) {
     const counter = room.mode==='world'?46:54;
     me.hp=Math.max(0,me.hp-(guard?0:counter-(p.job==='warrior'?12:0)));

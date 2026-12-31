@@ -1,6 +1,7 @@
 import { validProgress, type Progress } from './world/progression';
 import { validStages, type Stages } from './world/stages';
 import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, MAPS, MONSTER_TEMPLATES, QUALITY_META } from './data';
+import { isValidUniqueId } from './equipment/uniques';
 import { validJournal, type Journal } from './quests/journal';
 import type { BagItem, EquipmentItem, EquipSlot, Eudemon, HatchSlot, HeroState, MapId, OfflineRewardSummary } from './types';
 
@@ -44,9 +45,11 @@ function validHero(h: HeroState) {
 }
 
 function validItem(eq: EquipmentItem) {
-    return eq && (eq.locked===undefined || typeof eq.locked==="boolean") && slots.includes(eq.slot) && text(eq.name) && known(QUALITY_META, eq.quality) &&
+    return eq && (eq.uid === undefined || (typeof eq.uid === 'string' && eq.uid.length > 0 && eq.uid.length <= 48)) &&
+      (eq.locked===undefined || typeof eq.locked==="boolean") && slots.includes(eq.slot) && text(eq.name) && known(QUALITY_META, eq.quality) &&
       [eq.baseAtk, eq.baseDef, eq.baseHp, eq.soulLevel, eq.level, eq.gemPower ?? 0, eq.sockets ?? 0].every(amount) &&
       level(eq.level) && eq.soulLevel <= 12 && (eq.sockets ?? 0) <= 3 &&
+      (eq.uniqueEffect === undefined || isValidUniqueId(eq.uniqueEffect)) &&
       (!eq.affix || (text(eq.affix.label) && text(eq.affix.stat) && amount(eq.affix.value) &&
         ['common', 'rare', 'epic', 'mythic'].includes(eq.affix.tier)));
 }

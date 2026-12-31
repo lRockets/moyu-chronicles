@@ -1,17 +1,13 @@
 import { useGameUpdates } from './updates';
 import { adventure, clockDay, difficulties, trials, fieldEvents } from './game/world/progression';
-import { Handbook, combatText, tips } from './components/Handbook';
 import { act, hints, isGuideDismissed, refreshDay } from './game/quests/journal';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CharacterCreate } from './components/CharacterCreate';
-import { EudemonPanel, EudemonTab } from './components/EudemonPanel';
-import { ForgeInventoryPanel } from './components/ForgeInventoryPanel';
+import { CombatRecapCard } from './components/CombatRecapCard';
+import type { EudemonTab } from './components/EudemonPanel';
 import { GameHUD } from './components/GameHUD';
-import { MapTeleportPanel } from './components/MapTeleportPanel';
-import { NobilityModal } from './components/NobilityModal';
-import { OfflineRewardModal } from './components/OfflineRewardModal';
+import { gothicConfirm, GothicConfirmHost, HotkeyHelpModal } from './components/GothicControls';
 import { RotateOverlay } from './components/RotateOverlay';
-import { SettingsModal } from './components/SettingsModal';
 import { sound } from './game/audio';
 import { MoyuGameEngine } from './game/gameEngine';
 import {
@@ -27,6 +23,20 @@ import {
 import { MoyuRenderer } from './game/renderer';
 import { CharacterSlotSummary, HatchReveal, HeroClassId, MapNpc, UiSnapshot } from './game/types';
 
+const EudemonPanel = React.lazy(() => import('./components/EudemonPanel').then((m) => ({ default: m.EudemonPanel })));
+const ForgeInventoryPanel = React.lazy(() => import('./components/ForgeInventoryPanel').then((m) => ({ default: m.ForgeInventoryPanel })));
+const MapTeleportPanel = React.lazy(() => import('./components/MapTeleportPanel').then((m) => ({ default: m.MapTeleportPanel })));
+const NobilityModal = React.lazy(() => import('./components/NobilityModal').then((m) => ({ default: m.NobilityModal })));
+const OfflineRewardModal = React.lazy(() => import('./components/OfflineRewardModal').then((m) => ({ default: m.OfflineRewardModal })));
+const SettingsModal = React.lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const Handbook = React.lazy(() => import('./components/Handbook').then((m) => ({ default: m.Handbook })));
+
+const GUIDE_FIRST_TIP = '拖动左侧摇杆或使用 WASD 移动。点击地面可以自动绕开障碍。';
+function formatCombatStats(e: MoyuGameEngine) {
+  const m = e.meter;
+  return `DPS ${m.dps} · 伤害 ${m.damage} · 幻兽 ${Math.round((m.pets / (m.damage || 1)) * 100)}%`;
+}
+
 type ActiveModal =
   | null
   | { kind: 'eudemon'; tab: EudemonTab }
@@ -35,6 +45,7 @@ type ActiveModal =
   | { kind: 'nobility' }
   | { kind: 'book'; page: number }
   | { kind: 'pause' }
+  | { kind: 'hotkeys' }
   | { kind: 'settings' };
 
 function readViewport(prefs: OrientationPrefs): ViewportMetrics {
@@ -207,12 +218,18 @@ export default function App() {
   }, []);
 
   const handleStartNewInSlot = useCallback(
-    (slotIndex: number, classId: HeroClassId, name: string) => {
+    async (slotIndex: number, classId: HeroClassId, name: string) => {
       sound.unlock();
       if (MoyuGameEngine.hasSlotData(slotIndex)) {
         const old = MoyuGameEngine.loadSlot(slotIndex);
         const label = old ? `「${old.hero.name}」Lv.${old.hero.level}` : '无法读取的存档';
-        if (!window.confirm(`槽位 ${slotIndex + 1} 已有${label}。新建角色将永久覆盖该存档，确定继续吗？`)) return;
+        const ok = await gothicConfirm({
+          title: '覆盖已有存档槽位',
+          message: `槽位 ${slotIndex + 1} 已有${label}。新建角色将永久覆盖该存档，确定继续吗？`,
+          confirmText: '覆盖并新建',
+          danger: true,
+        });
+        if (!ok) return;
       }
       const engine = new MoyuGameEngine(classId, name, undefined, slotIndex);
       if (!engine.saveGame()) {
@@ -541,6 +558,11 @@ export default function App() {
         setModal((m) => (m?.kind === 'nobility' ? null : { kind: 'nobility' }));
         return;
       }
+      if (e.key === '?' || e.code === 'KeyK') {
+        e.preventDefault();
+        setModal((m) => (m?.kind === 'hotkeys' ? null : { kind: 'hotkeys' }));
+        return;
+      }
 
       if (modal) return;
 
@@ -650,6 +672,7 @@ export default function App() {
   if (!session) {
     return (
       <>
+        <GothicConfirmHost />
         {updateNotice}
         {warning}
         <CharacterCreate
@@ -667,7 +690,7 @@ export default function App() {
   const engine = session;
   const j = engine.journal;
   const stats = [
-    j.settings.stats && engine.meter.damage ? combatText(engine) : '',
+    j.settings.stats && engine.meter.damage ? formatCombatStats(engine) : '',
     j.settings.monitor ? `${engine.fps} FPS · ${engine.frameMs} ms · ${engine.particles.length} 粒子` : '',
   ].filter(Boolean).join(' ｜ ');
   const restore = (raw: string) => {
@@ -677,15 +700,16 @@ export default function App() {
     void bootEngine(next);
     return null;
   };
-  const showGuide = !isGuideDismissed() && j.guide < tips.length;
+  const showGuide = !isGuideDismissed() && j.guide < 5;
   const dismissGuide = () => {
-    if (showGuide) act(engine, 'guide', tips.length);
+    if (showGuide) act(engine, 'guide', 5);
   };
   const stage = engine.stage, result=engine.result;
   const { forge, ...rewards } = hints(engine);
 
   return (
     <div className="stage-viewport">
+      <GothicConfirmHost />
       <div
         className={`stage-root ${vp.isSoftRotated ? 'stage-soft-rotated' : ''} ${vp.isPortraitPlay ? 'stage-portrait' : ''}`}
         style={getStageContainerStyle(vp)}
@@ -725,6 +749,7 @@ export default function App() {
           onBook={page=>setModal({kind:'book',page})}
           onHome={()=>act(engine,'home')}
           onPause={()=>setModal({kind:'pause'})}
+          onOpenHotkeys={()=>setModal({kind:'hotkeys'})}
           hasReward={Object.values(rewards).some(Boolean)}
           stats={stats}
           onCastPetSynergy={() => engine.castPetSynergy()}
@@ -767,6 +792,7 @@ export default function App() {
         />
       )}
 
+      <React.Suspense fallback={null}>
       {snap && modal?.kind === 'eudemon' && (
         <EudemonPanel
           snap={snap}
@@ -796,8 +822,12 @@ export default function App() {
           snap={snap}
           onClose={() => setModal(null)}
           pity={engine.progress.pity}
+          blackMarket={engine.getBlackMarketStatus()}
           onForge={(slot, type) => engine.forgeEquipment(slot, type)}
           onUseItem={(id) => engine.useBagItem(id)}
+          onOpenAllGearBoxes={() => engine.openAllGearBoxes()}
+          onGambleGear={(slot) => engine.gambleBlackMarketGear(slot)}
+          onBuyBlackMarket={(kind) => engine.buyBlackMarketItem(kind)}
         />
       )}
 
@@ -856,14 +886,16 @@ export default function App() {
           onClose={() => setModal(null)}
         />
       )}
+      </React.Suspense>
 
       {!modal && !engine.death && !engine.pendingOfflineReward && result &&
         <section className="gothic-panel hb-clear">
           <b>{result.first?'首次通关':'挑战完成'} · {result.map} · {difficulties[result.difficulty]} {'★'.repeat(result.stars)}{'☆'.repeat(3-result.stars)}</b>
-          <p>{result.seconds.toFixed(1)} 秒 · 倒下 {result.falls} 次 · 经验 +{result.exp}</p>
-          <p>金币 +{result.gold}　魔石 +{result.stones}　物品 ×{result.items}</p>
+          <p>{result.seconds.toFixed(1)} 秒 · 倒下 {result.falls} 次 · 经验 +{result.exp.toLocaleString()}</p>
+          <p>金币 +{result.gold.toLocaleString()}　魔石 +{result.stones.toLocaleString()}　物品 ×{result.items}</p>
           {!!result.event && <p>{fieldEvents[result.event]}</p>}
           {result.prize && <strong>{result.prize}</strong>}
+          {result.recap && <CombatRecapCard recap={result.recap} classId={engine.hero.classId} />}
           <div className="hb-actions">
             {!!engine.groundLoot.length && <button className="gothic-btn" onClick={()=>{engine.pickupAllNearbyLoot(Infinity);engine.saveGame();}}>全部拾取</button>}
             <button className="gothic-btn" onClick={()=>engine.restartStage()}>重新挑战</button>
@@ -872,9 +904,23 @@ export default function App() {
             <button className="gothic-btn" onClick={()=>engine.dismissStageClearNotice()}>关闭</button>
           </div>
         </section>}
+      {!modal && !engine.death && !engine.pendingOfflineReward && snap?.towerRecap &&
+        <section className="gothic-panel hb-clear">
+          <b>🗼 无限魔塔 · 第 {snap.towerRecap.floor} 层通关 {snap.towerRecap.isFirst ? '🌟 首通纪录' : ''}</b>
+          <p>{snap.towerRecap.rewards}</p>
+          <CombatRecapCard recap={snap.towerRecap.recap} classId={engine.hero.classId} title="🗼 魔塔本层伤害复盘" />
+          <div className="hb-actions">
+            <button className="gothic-btn gothic-btn-gold" onClick={()=>engine.advanceTowerFloor()}>挑战第 {snap.towerRecap.floor + 1} 层</button>
+            <button className="gothic-btn" onClick={()=>act(engine,'home')}>回城</button>
+            <button className="gothic-btn" onClick={()=>engine.dismissTowerRecap()}>关闭</button>
+          </div>
+        </section>}
       {!modal && !engine.death && engine.trial?.finished && <section className="gothic-panel hb-clear">
         <b>{trials[engine.trial.id]} · {engine.trial.seconds.toFixed(1)} 秒</b><p>{engine.trial.message}</p>
-        <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'home')}>回城</button>
+        {engine.trial.recap && <CombatRecapCard recap={engine.trial.recap} classId={engine.hero.classId} title="⚔ 试炼伤害复盘" />}
+        <div className="hb-actions">
+          <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'home')}>回城</button>
+        </div>
       </section>}
       {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !snap?.tower && showGuide && (
         <div
@@ -883,7 +929,7 @@ export default function App() {
           onClick={dismissGuide}
         >
           <b>新手指引</b>
-          <p>{tips[0]}</p>
+          <p>{GUIDE_FIRST_TIP}</p>
           <div className="hb-actions">
             <button
               type="button"
@@ -898,8 +944,11 @@ export default function App() {
           </div>
         </div>
       )}
+      <React.Suspense fallback={null}>
       {modal?.kind === 'book' && <Handbook rotation={vp.rotation} e={engine} page={modal.page} close={()=>setModal(null)}
         restore={restore} open={kind=>setModal(kind==='hatchery'||kind==='evolution'?{kind:'eudemon',tab:kind}:{kind})}/>}
+      </React.Suspense>
+      {modal?.kind === 'hotkeys' && <HotkeyHelpModal onClose={() => setModal(null)} />}
       {modal?.kind === 'pause' && <div className="hb-mask"><div className="gothic-panel hb-pop">
         <h2>战斗已暂停</h2><p>单机战斗和技能冷却已暂停。孵化、远征与世界活动照常计时。</p>
         <button className="gothic-btn gothic-btn-gold" onClick={()=>setModal(null)}>继续游戏</button>
@@ -990,10 +1039,12 @@ export default function App() {
       )}
 
       {snap?.pendingOfflineReward && (
-        <OfflineRewardModal
-          reward={snap.pendingOfflineReward}
-          onClaim={() => engine.claimOfflineReward()}
-        />
+        <React.Suspense fallback={null}>
+          <OfflineRewardModal
+            reward={snap.pendingOfflineReward}
+            onClaim={() => engine.claimOfflineReward()}
+          />
+        </React.Suspense>
       )}
 
       {vp.showRotatePrompt && (

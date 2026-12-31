@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EUDEMON_SPECIES, GOLD_SHOP_ITEMS, ITEM_CATALOG, QUALITY_META } from '../game/data';
 import { canUseAsSubEudemon, EvolutionMode } from '../game/eudemonSystem';
 import { BatchEvolutionResult, RosterPet, EvolutionResult, HatchReveal, UiSnapshot } from '../game/types';
+import { GothicToast } from './GothicControls';
 
 export type EudemonTab = 'roster' | 'hatchery' | 'evolution' | 'shop';
 
@@ -81,6 +82,11 @@ export const EudemonPanel: React.FC<Props> = ({
   const showToast = (text: string, ok = true) => {
     setToast({ text, ok });
   };
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const sortedPets = useMemo(() => {
     const order = { fused: 0, deployed: 1, rest: 2 };
@@ -194,21 +200,7 @@ export const EudemonPanel: React.FC<Props> = ({
           ))}
         </div>
 
-        {toast && (
-          <div
-            style={{
-              padding: '7px 16px',
-              background: toast.ok ? 'rgba(22, 101, 52, 0.45)' : 'rgba(153, 27, 27, 0.5)',
-              borderBottom: `1px solid ${toast.ok ? '#4ade80' : '#f87171'}`,
-              fontSize: 12.5,
-              fontWeight: 700,
-              color: toast.ok ? '#bbf7d0' : '#fecaca',
-            }}
-          >
-            {toast.ok ? '✦ ' : '⚠ '}
-            {toast.text}
-          </div>
-        )}
+        <GothicToast text={toast?.text} ok={toast?.ok} onDismiss={() => setToast(null)} top={60} />
 
         {/* ==================== TAB 1: ROSTER ==================== */}
         {tab === 'roster' && (

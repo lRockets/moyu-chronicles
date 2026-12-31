@@ -1,7 +1,8 @@
 import { buildLabel, type useGameUpdates } from '../updates';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { sound } from '../game/audio';
 import type { OrientationMode, SoftRotation } from '../game/orientation';
+import { GothicToast } from './GothicControls';
 
 interface Props {
   updates: ReturnType<typeof useGameUpdates>;
@@ -56,9 +57,15 @@ export const SettingsModal: React.FC<Props> = ({
 }) => {
   const [importText, setImportText] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const t = setTimeout(() => setFeedback(null), 3200);
+    return () => clearTimeout(t);
+  }, [feedback]);
   const [confirmReset, setConfirmReset] = useState(false);
   const [sfxVol, setSfxVol] = useState(() => Math.round(sound.sfxVolume * 100));
   const [bgmVol, setBgmVol] = useState(() => Math.round(sound.bgmVolume * 100));
+  const [dynamicBgm, setDynamicBgm] = useState(() => sound.dynamicBgm);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleDownloadFile = () => {
@@ -149,6 +156,8 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         </div>
 
+        <GothicToast text={feedback?.msg} ok={feedback?.ok} onDismiss={() => setFeedback(null)} top={54} />
+
         <div className="gothic-scroll" style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <section className="gothic-card update-panel">
             <div>
@@ -161,21 +170,6 @@ export const SettingsModal: React.FC<Props> = ({
             {updates.available && <button type="button" className="gothic-btn gothic-btn-gold"
               onClick={updates.apply}>保存并更新</button>}
           </section>
-          {feedback && (
-            <div
-              style={{
-                padding: '7px 10px',
-                borderRadius: 4,
-                background: feedback.ok ? 'rgba(22,101,52,0.45)' : 'rgba(153,27,27,0.5)',
-                border: `1px solid ${feedback.ok ? '#4ade80' : '#f87171'}`,
-                fontSize: 12,
-                color: feedback.ok ? '#bbf7d0' : '#fecaca',
-              }}
-            >
-              {feedback.ok ? '✦ ' : '⚠ '}
-              {feedback.msg}
-            </div>
-          )}
 
           {/* Audio & Display Controls */}
           <div className="gothic-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -194,6 +188,13 @@ export const SettingsModal: React.FC<Props> = ({
                 style={{ flex: 1 }}
               >
                 {soundMuted ? '🔇 战斗音效：关' : '🔊 战斗音效：开'}
+              </button>
+              <button
+                className={`gothic-btn ${dynamicBgm ? 'gothic-btn-gold' : ''}`}
+                onClick={() => setDynamicBgm(sound.toggleDynamicBgm())}
+                title="野外探索、接战爆发、首领狂暴阶段实时混音渐进切换"
+              >
+                {dynamicBgm ? '🎼 动态分层配乐：开' : '🎼 动态分层配乐：关'}
               </button>
               <button
                 className={`gothic-btn ${hapticsEnabled ? 'gothic-btn-gold' : ''}`}

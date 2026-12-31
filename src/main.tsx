@@ -2,6 +2,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/gothic.css';
+import './styles/handbook.css';
 import App from './App';
 
 // Use the bundled CSS font stack immediately. Optional web fonts never block startup.

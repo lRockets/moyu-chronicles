@@ -1,4 +1,6 @@
-export type HeroClassId = 'warrior' | 'mage' | 'vampire' | 'archer' | 'gunner';
+import type { EquipUniqueId } from './equipment/uniques';
+
+export type HeroClassId = 'warrior' | 'mage' | 'vampire' | 'archer' | 'gunner' | 'necromancer';
 
 export type MapId =
   | 'cronus'
@@ -67,7 +69,11 @@ export interface SkillDef {
     | 'gun_buckshot'
     | 'gun_grenade'
     | 'gun_cannon'
-    | 'xp_gunner';
+    | 'xp_gunner'
+    | 'necro_summon'
+    | 'corpse_blast'
+    | 'soul_scythe'
+    | 'xp_necro';
 }
 
 export interface HeroClassDef {
@@ -109,6 +115,7 @@ export interface CharacterSlotSummary {
   slotIndex: number;
   name: string;
   classId: HeroClassId;
+  skinId?: string;
   level: number;
   battlePower: number;
   nobilityTitle: string;
@@ -257,6 +264,7 @@ export interface SetResonanceInfo {
 }
 
 export interface EquipmentItem {
+  uid?: string;
   locked?: boolean;
   slot: EquipSlot;
   name: string;
@@ -269,6 +277,7 @@ export interface EquipmentItem {
   baseDef: number;
   baseHp: number;
   affix?: EquipAffix;
+  uniqueEffect?: EquipUniqueId;
 }
 
 export interface BagItem {
@@ -425,6 +434,10 @@ export interface MonsterEntity {
   isBoss: boolean;
   bossTier?: BossTier;
   enraged?: boolean;
+  stagger?: number;
+  maxStagger?: number;
+  brokenUntil?: number;
+  breakImmuneUntil?: number;
   isTreasureGoblin?: boolean;
   escapeTimer?: number;
   heroDamage?: number;
@@ -446,6 +459,7 @@ export interface MonsterEntity {
   leashReturning?: boolean;
   attackAnimTimer?: number;
   attackAnimDuration?: number;
+  bossSkillStep?: number;
   wanderTargetX: number;
   wanderTargetY: number;
   wanderTimer: number;
@@ -453,11 +467,12 @@ export interface MonsterEntity {
 
 export interface BossTelegraph {
   id: number;
-  kind: 'circle' | 'cone' | 'line';
+  kind: 'circle' | 'cone' | 'line' | 'donut';
   x: number;
   y: number;
   angle: number;
   radius: number;
+  innerRadius?: number;
   width?: number;
   coneHalfAngle?: number;
   elapsed: number;
@@ -465,7 +480,14 @@ export interface BossTelegraph {
   damage: number;
   attackerBp: number;
   color: string;
+  secondaryColor?: string;
   label: string;
+  vfxKind?: SlashEffect['kind'];
+  bossId?: string;
+  pullStrength?: number;
+  lifestealPct?: number;
+  knockback?: number;
+  chargeToEnd?: boolean;
 }
 
 export interface SpeechBubble {
@@ -627,7 +649,9 @@ export interface SlashEffect {
     | 'arrow_barrage'
     | 'laser_beam'
     | 'plasma_mine'
-    | 'orbital_laser';
+    | 'orbital_laser'
+    | 'corpse_nova'
+    | 'soul_ring';
   tx?: number;
   ty?: number;
 }
@@ -655,7 +679,7 @@ export interface Projectile {
   radius: number;
   fromPet?: boolean;
   aoeRadius?: number;
-  kind?: 'orb' | 'arrow' | 'bullet' | 'bat';
+  kind?: 'orb' | 'arrow' | 'bullet' | 'bat' | 'soul' | 'scythe';
   lifestealPct?: number;
   knockback?: number;
   frostNova?: boolean;
@@ -664,7 +688,84 @@ export interface Projectile {
   vx?: number;
   vy?: number;
   isMagic?: boolean;
+  raiseSkeletonOnKill?: boolean;
+  skillTag?: string;
   life: number;
+}
+
+export interface SummonEntity {
+  id: string;
+  kind: 'skeleton' | 'bone_mage' | 'reaper';
+  name: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  radius: number;
+  speed: number;
+  attackRange: number;
+  attackCd: number;
+  facing: number;
+  animPhase: number;
+  hurtFlash: number;
+  life: number;
+  maxLife: number;
+  frenzyUntil: number;
+  color: string;
+}
+
+export interface CorpseNode {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  power: number;
+  life: number;
+  maxLife: number;
+  bossCorpse?: boolean;
+}
+
+export interface CombatRecap {
+  totalDamage: number;
+  dps: number;
+  basicDamage: number;
+  skillDamage: number;
+  xpDamage: number;
+  petDamage: number;
+  uniqueDamage: number;
+  maxSingleHit: number;
+  maxSingleHitLabel: string;
+  critRatePct: number;
+  damageTaken: number;
+  healed: number;
+  topSkillName: string;
+  topSkillDamage: number;
+  uniqueProcs: number;
+}
+
+export interface WorldInteractable {
+  id: string;
+  kind: 'shrine_fury' | 'shrine_spring' | 'chest_secret';
+  x: number;
+  y: number;
+  name: string;
+  used: boolean;
+}
+
+export interface ActiveBuffSnapshot {
+  id: string;
+  icon: string;
+  label: string;
+  color: string;
+  detail: string;
+  remainSec?: number;
+}
+
+export interface LoadoutPreset {
+  name: string;
+  itemUids: Partial<Record<EquipSlot, string>>;
+  talents: number[];
 }
 
 export interface ChatMessage {
@@ -766,6 +867,9 @@ export interface UiSnapshot {
     isBoss: boolean;
     bossTier?: BossTier;
     enraged?: boolean;
+    stagger?: number;
+    maxStagger?: number;
+    broken?: boolean;
     isTreasureGoblin?: boolean;
     escapeTimer?: number;
     heroDamageShare?: number;
@@ -798,4 +902,11 @@ export interface UiSnapshot {
   minimapRivals: Array<{ x: number; y: number; hostile: boolean }>;
   minimapPets: Array<{ x: number; y: number }>;
   minimapLootCount: number;
+  heroWard?: number;
+  activeSkinId?: string;
+  summonCount?: number;
+  corpseCount?: number;
+  xpDurationMs?: number;
+  activeBuffs?: ActiveBuffSnapshot[];
+  towerRecap?: { floor: number; isFirst: boolean; rewards: string; recap: CombatRecap } | null;
 }

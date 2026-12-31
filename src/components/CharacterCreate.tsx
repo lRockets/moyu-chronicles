@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, NOBILITY_TIERS } from '../game/data';
+import { getActiveSkin } from '../game/skins';
 import { CharacterSlotSummary, HeroClassId } from '../game/types';
 
 interface Props {
@@ -11,13 +12,14 @@ interface Props {
   onDeleteSlot: (slotIndex: number) => void;
 }
 
-const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'vampire', 'archer', 'gunner'];
+const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'vampire', 'archer', 'gunner', 'necromancer'];
 const DEFAULT_NAMES: Record<HeroClassId, string> = {
   warrior: '亚特战神',
   mage: '星陨法神',
   vampire: '猩红血皇',
   archer: '苍穹箭神',
   gunner: '暗夜枪神',
+  necromancer: '冥渊死神',
 };
 
 export const CharacterCreate: React.FC<Props> = ({
@@ -161,7 +163,7 @@ export const CharacterCreate: React.FC<Props> = ({
               }}
             >
               <img
-                src={cDef.portrait}
+                src={getActiveSkin(slot.classId, slot.skinId).portrait}
                 alt={slot.name}
                 style={{
                   width: compactLandscape ? 32 : 46,
@@ -248,13 +250,13 @@ export const CharacterCreate: React.FC<Props> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: compactLandscape ? 4 : 10 }}>
           {!compactLandscape && (
             <div style={{ fontSize: 12.5, color: '#d4a44e', fontWeight: 700, letterSpacing: '0.08em' }}>
-              ✦ 新建角色至【槽位 {targetSlot + 1}】· 选择五大经典职业（支持 3 槽独立存档！）
+              ✦ 新建角色至【槽位 {targetSlot + 1}】· 选择六大经典职业（支持 3 槽独立存档！）
             </div>
           )}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: compactLandscape || compactPortrait ? 'repeat(5, 1fr)' : 'repeat(3, 1fr)',
+              gridTemplateColumns: compactLandscape || compactPortrait ? 'repeat(6, 1fr)' : 'repeat(3, 1fr)',
               gap: compactLandscape || compactPortrait ? 5 : 9,
               alignItems: 'start',
             }}

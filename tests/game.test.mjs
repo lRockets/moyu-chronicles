@@ -110,17 +110,29 @@ test('批量孵化和收取各提交一次，旧 HUD 快照不受后续修改影
   assert.equal(restore().eudemons.length, 8);
 });
 
+test('战斗关卡不刷新非怪兽的 AI 冒险者与 NPC，仅主城保留安全区氛围', () => {
+  const e = fresh();
+  assert.ok(e.rivals.length > 0, '主城安全区可保留巡游冒险者');
+  for (const [mapId, mapDef] of Object.entries(MAPS)) {
+    if (mapDef.isSafeZone) continue;
+    e.enterMap(mapId);
+    assert.equal(e.rivals.length, 0, `${mapId} 关卡不应出现 AI 冒险者角色`);
+    assert.equal(mapDef.npcs.length, 0, `${mapId} 关卡不应出现 NPC 角色`);
+  }
+});
+
 test('AI 独自击杀小怪计入清关，玩家参与才结算奖励', () => {
   const e = fresh();
   e.enterMap('treeheart');
+  const mockRival = { id: 'rival_mock_1', name: '测试对手' };
   const [first, second] = e.monsters;
-  e.applyRivalDamageToMonster(e.rivals[0], first, first.hp);
+  e.applyRivalDamageToMonster(mockRival, first, first.hp);
   assert.equal(e.hero.kills, 0);
   assert.equal(e.hero.exp, 0);
   assert.equal(e.groundLoot.length, 0);
   assert.equal(e.stage.left, 27);
   e.applyDamageToMonster(second, 10, false);
-  e.applyRivalDamageToMonster(e.rivals[0], second, second.hp);
+  e.applyRivalDamageToMonster(mockRival, second, second.hp);
   assert.equal(e.hero.kills, 1);
   assert.ok(e.groundLoot.length > 0);
 });
@@ -129,7 +141,8 @@ test('BOSS 按个人实际伤害判归属，重载与传送都不能复活已击
   const e = fresh();
   e.enterMap('treeheart');
   const b = e.monsters.find(m => m.isBoss);
-  const [a, c] = e.rivals;
+  const a = { id: 'rival_mock_a', name: '血刃狂魔' };
+  const c = { id: 'rival_mock_c', name: '冰月法神' };
   const first = Math.round(b.maxHp * 0.35);
   e.applyDamageToMonster(b, Math.round(b.maxHp * 0.4), false);
   e.applyRivalDamageToMonster(a, b, first);
@@ -1093,7 +1106,7 @@ test('五职业自动依序推完十关，每关限时 300 秒，结算停机',t
   Math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
   Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
   Date.now=()=>1800000000000+now;
-  for(const job of ['warrior','mage','vampire','archer','gunner']){
+  for(const job of ['warrior','mage','vampire','archer','gunner','necromancer']){
     seed=1;now=0;
     const e=new Game(job,'测试');
     for(const map of campaign){
@@ -1106,6 +1119,7 @@ test('五职业自动依序推完十关，每关限时 300 秒，结算停机',t
       assert.equal(e.monsters.length,0);
       assert.equal(e.autoBattle,false);
       assert.ok(e.result.stars>=1);
+      assert.ok(e.result.recap && e.result.recap.totalDamage > 0, job+' '+map+' recap');
       act(e,'best');
     }
   }
@@ -1195,4 +1209,321 @@ test('怪物脱战回位无抽搐、同点怪群自动分离且攻击姿态稳�
   assert.equal(a.aiState,'attack');
   assert.equal(a.isMoving,false);
   assert.equal(a.attackAnimTimer,0,'挥击动画结束后应归零不滞留');
+});
+
+test('关卡 BOSS 三段大招轮换：安全内环、引力漩涡、蓄力冲锋、瞬移与汲血均生效',()=>{
+  const e=fresh();
+  // 1) Barlog: step 0 dual-ring (circle + donut), step 1 chargeToEnd line dash, step 2 meteor rain
+  e.enterMap('gobi');
+  const barlog=e.monsters.find(m=>m.templateId==='boss_barlog');
+  assert.ok(barlog);
+  barlog.x=1000;barlog.y=700;
+  e.hero.x=1180;e.hero.y=700;
+  e.castBossTelegraph(barlog);
+  const donut=e.telegraphs.find(t=>t.kind==='donut');
+  assert.ok(donut,'巴洛克一招应包含内外双环安全区预警');
+  assert.equal(e.isPointInsideTelegraph(donut.x,donut.y,donut),false,'环形安全内圈不应吃伤');
+  assert.equal(e.isPointInsideTelegraph(donut.x+(donut.innerRadius+25),donut.y,donut),true,'危险外环内应命中');
+  assert.equal(e.isPointInsideTelegraph(donut.x+donut.radius+25,donut.y,donut),false,'外环之外不应吃伤');
+  e.telegraphs=[];
+
+  const startX=barlog.x;
+  e.castBossTelegraph(barlog);
+  const charge=e.telegraphs.find(t=>t.chargeToEnd);
+  assert.ok(charge,'巴洛克二招应为蓄力冲锋');
+  e.updateTelegraphs(charge.duration+0.05);
+  assert.ok(Math.hypot(barlog.x-startX,barlog.y-700)>120,'冲锋引爆时 BOSS 应实际突进位移');
+
+  // 2) Dracula: step 0 lifesteal blood moon, step 1 cross, step 2 blink + vortex donut
+  e.enterMap('citadel');
+  const dracula=e.monsters.find(m=>m.templateId==='boss_dracula');
+  assert.ok(dracula);
+  dracula.x=1000;dracula.y=700;
+  dracula.hp=Math.round(dracula.maxHp*0.6);
+  e.hero.x=1060;e.hero.y=700;
+  e.hero.invincibleUntil=0;
+  e.castBossTelegraph(dracula);
+  const blood=e.telegraphs.find(t=>t.lifestealPct);
+  assert.ok(blood,'德古拉一招应附带汲血特效');
+  const beforeBossHp=dracula.hp;
+  e.updateTelegraphs(blood.duration+0.05);
+  assert.ok(dracula.hp>beforeBossHp,'德古拉大招命中玩家后应汲血回复生命');
+
+  e.telegraphs=[];
+  e.castBossTelegraph(dracula); // step 1: blood cross
+  assert.ok(e.telegraphs.some(t=>t.vfxKind==='blood_cross'));
+  e.telegraphs=[];
+  const preBlinkX=dracula.x;
+  e.hero.x=1400;e.hero.y=760;
+  e.castBossTelegraph(dracula); // step 2: shadow blink + pull donut
+  assert.ok(Math.hypot(dracula.x-preBlinkX,dracula.y-700)>80,'德古拉三招应瞬移贴近目标');
+  const pullTg=e.telegraphs.find(t=>t.pullStrength);
+  assert.ok(pullTg,'三招应带引力漩涡牵引');
+  e.hero.x=pullTg.x+170;e.hero.y=pullTg.y;
+  const distBefore=Math.hypot(e.hero.x-pullTg.x,e.hero.y-pullTg.y);
+  e.updateTelegraphs(0.25);
+  const distAfter=Math.hypot(e.hero.x-pullTg.x,e.hero.y-pullTg.y);
+  assert.ok(distAfter<distBefore-8,'引力漩涡蓄力期间应持续牵引玩家向中心移动');
+
+  // 3) Ice Dragon step 1 grants ward shield + frost_ring donut
+  e.enterMap('icefield');
+  const dragon=e.monsters.find(m=>m.templateId==='boss_ice_dragon');
+  assert.ok(dragon);
+  dragon.bossSkillStep=1;
+  e.castBossTelegraph(dragon);
+  assert.ok((dragon.ward??0)>0,'冰霜巨龙二招应开启冰晶龙鳞护盾');
+  assert.ok(e.telegraphs.some(t=>t.kind==='donut'&&t.vfxKind==='frost_ring'));
+});
+
+test('第六职业死灵师：召唤军团、残骸连锁尸爆、XP深渊死神与跨存档生效',()=>{
+  const e=new Game('necromancer','冥渊死神');
+  assert.equal(e.hero.classId,'necromancer');
+  e.enterMap('treeheart');
+  // 1) Skill 1 raises undead minions even before targeting
+  assert.ok(e.castSkill(0));
+  assert.equal(e.summons.length,2,'骸骨召唤应唤出 2 名亡灵随从');
+  // 2) Killing mobs creates glowing corpses, Skill 2 detonates multiple corpses
+  const mobs=e.monsters.filter(m=>!m.isBoss).slice(0,3);
+  e.monsters=[...mobs];
+  mobs[0].x=e.hero.x+90;mobs[0].y=e.hero.y;
+  mobs[1].x=e.hero.x+110;mobs[1].y=e.hero.y+10;
+  mobs[2].x=e.hero.x+120;mobs[2].y=e.hero.y-10;
+  mobs[2].hp=mobs[2].maxHp=50000;
+  e.applyDamageToMonster(mobs[0],1e7,false);
+  e.applyDamageToMonster(mobs[1],1e7,false);
+  assert.ok(e.corpses.length>=2,'击杀怪物后死灵师应在地面留下可引爆残骸');
+  const hpBefore=mobs[2].hp;
+  e.selectedTargetId=mobs[2].id;
+  assert.ok(e.castSkill(1));
+  assert.equal(e.corpses.length,0,'连锁尸爆应消耗区域内残骸');
+  assert.ok(mobs[2].hp<hpBefore,'连锁尸爆应对周边敌怪造成伤害');
+  // 3) Solo target fallback with 0 corpses still detonates and spawns 1 corpse
+  e.hero.skillCds={};
+  assert.ok(e.castSkill(1));
+  assert.equal(e.corpses.length,1,'无残骸时尸爆应保底凝骸留下一具残骸');
+  // 4) XP Ultimate summons Doom Reaper and fills undead army
+  e.hero.xpEnergy=100;
+  e.hero.skillCds={};
+  assert.ok(e.castSkill(3));
+  assert.ok(e.summons.some(s=>s.kind==='reaper'),'XP 亡灵天灾应唤出深渊死神');
+  // 5) Save & restore Necromancer cleanly
+  e.saveGame();
+  const loaded=restore();
+  assert.equal(loaded.hero.classId,'necromancer');
+});
+
+test('精品/神器装备唯一机制特效：升品觉醒、重铸切换、战斗触发与存档校验',()=>{
+  const e=fresh();
+  e.hero.gold=50000;
+  e.addItemToBag('soul_stone',10);
+  // Upgrade weapon good -> superior -> elite (auto-awakens unique effect!)
+  assert.ok(e.forgeEquipment('weapon','quality').ok);
+  assert.ok(e.forgeEquipment('weapon','quality').ok);
+  assert.equal(e.hero.equipment.weapon.quality,'elite');
+  const firstUid=e.hero.equipment.weapon.uniqueEffect;
+  assert.ok(firstUid,'升品至精品应自动觉醒唯一特效');
+  // Reforge unique switches to the other slot unique
+  const rf=e.forgeEquipment('weapon','reforge_unique');
+  assert.ok(rf.ok);
+  assert.notEqual(e.hero.equipment.weapon.uniqueEffect,firstUid,'重铸唯一特效应切换为同部位另一特效');
+
+  // Equip specific uniques and verify actual combat triggers!
+  e.hero.equipment.armor.quality='divine';
+  e.hero.equipment.armor.uniqueEffect='immortal_aegis';
+  e.hero.equipment.helmet.quality='divine';
+  e.hero.equipment.helmet.uniqueEffect='soul_harvest';
+  e.hero.equipment.boots.quality='elite';
+  e.hero.equipment.boots.uniqueEffect='phantom_stride';
+  e.recalcHeroStats();
+  e.enterMap('treeheart');
+
+  // 1) immortal_aegis triggers ward when HP drops below 32%
+  e.hero.hp=Math.round(e.hero.maxHp*0.35);
+  e.hero.invincibleUntil=0;
+  e.applyDamageToHero(Math.round(e.hero.maxHp*0.18),e.hero.battlePower,{source:'测试首领'});
+  assert.ok(e.heroWard>0,'不灭圣盾在低血受击时应自动触发护盾');
+  const wardBefore=e.heroWard;
+  const hpBeforeWard=e.hero.hp;
+  e.applyDamageToHero(50,e.hero.battlePower,{source:'测试小怪'});
+  assert.ok(e.heroWard<wardBefore,'后续受击应优先由圣盾吸收');
+  assert.equal(e.hero.hp,hpBeforeWard,'圣盾充足时主角不应扣血');
+
+  // 2) phantom_stride shortens dash CD and blasts nearby mob at origin
+  const mob=e.monsters[0];
+  mob.x=e.hero.x+40;mob.y=e.hero.y;
+  const mobHpBefore=mob.hp;
+  const t0=e.now();
+  assert.ok(e.performDash());
+  assert.ok(e.hero.dashCdUntil-t0<1600,'幻影疾风靴应缩短冲刺冷却');
+  assert.ok(mob.hp<mobHpBefore,'幻影疾风靴冲刺应在起点引爆残影伤害');
+
+  // 3) soul_harvest refunds MP and cuts skill CD on kill
+  e.hero.mp=50;
+  const skId='w_whirl';
+  e.hero.skillCds[skId]=e.now()+5000;
+  const targetMob=e.monsters.find(m=>!m.isBoss&&m.hp>0);
+  e.applyDamageToMonster(targetMob,1e7,false);
+  assert.ok(e.hero.mp>50,'噬魂贤者冕击杀应回复魔力');
+  assert.ok(e.hero.skillCds[skId]<e.now()+4500,'噬魂贤者冕击杀应缩减技能冷却');
+
+  // 4) Persists across save/parse and rejects tampered uniqueEffect
+  e.saveGame();
+  const loaded=restore();
+  assert.equal(loaded.hero.equipment.armor.uniqueEffect,'immortal_aegis');
+  const tampered=JSON.parse(e.exportSaveJson());
+  tampered.hero.equipment.armor.uniqueEffect='hacked_effect';
+  assert.equal(parseSave(JSON.stringify(tampered)),null);
+});
+
+test('BOSS 击杀子弹时间慢镜触发与衰减，及角色皮肤幻化解锁与存档持久化',()=>{
+  const e=new Game('warrior','战神测试');
+  e.enterMap('treeheart');
+  const boss=e.monsters.find(m=>m.isBoss);
+  assert.ok(boss);
+  e.applyDamageToMonster(boss,1e8,true);
+  assert.ok(e.slowMoTimer>1.0,'击杀 BOSS 应触发子弹时间慢镜');
+  assert.ok(e.slowMoScale<0.5,'慢镜初始时间缩放应显著放慢');
+  assert.ok(e.slowMoFocus&&e.slowMoFocus.name===boss.name);
+  // Advance real time until slow-mo finishes cleanly
+  for(let i=0;i<35;i++)e.update(0.05,1082,500);
+  assert.equal(e.slowMoTimer,0,'子弹时间应在 1.35s 后自然恢复');
+  assert.equal(e.slowMoScale,1);
+
+  // Skin Transmog: warrior_c unlocks for free once bossKills >= 1!
+  assert.ok(e.hero.bossKills>=1);
+  const eqC=e.equipOrUnlockSkin('warrior_c');
+  assert.ok(eqC.ok,'击杀 BOSS 后应可免费幻化深渊战魔皮肤');
+  assert.equal(e.journal.skinId,'warrior_c');
+
+  // Locked skin warrior_d fails if Magic Stones insufficient, succeeds when sufficient
+  e.hero.magicStones=50;
+  e.hero.battlePower=40;
+  const failD=e.equipOrUnlockSkin('warrior_d');
+  assert.equal(failD.ok,false,'魔石与里程碑均不足时不应解锁神话幻化');
+  e.hero.magicStones=350;
+  const okD=e.equipOrUnlockSkin('warrior_d');
+  assert.ok(okD.ok,'魔石充足时应可提前解锁并穿戴');
+  assert.equal(e.journal.skinId,'warrior_d');
+  assert.equal(e.hero.magicStones,70);
+
+  // Persists across save slots and rejects invalid skinId
+  e.saveGame();
+  const slot=Game.getSaveSlots()[0];
+  assert.equal(slot.skinId,'warrior_d');
+  const loaded=restore();
+  assert.equal(loaded.journal.skinId,'warrior_d');
+  const bad=JSON.parse(e.exportSaveJson());
+  bad.journal.skinId='non_existent_skin';
+  assert.equal(parseSave(JSON.stringify(bad)),null);
+});
+
+test('死灵师智能挂机、BOSS 韧性破防打断、野外神龛宝箱与魔塔/试炼复盘均生效',()=>{
+  // 1) Necromancer smart auto-battle prioritizes Summon (<2) and Corpse Blast (>=2 corpses)
+  const n=new Game('necromancer','智能死灵');
+  n.enterMap('treeheart');
+  const m=n.monsters.find(x=>!x.isBoss);
+  const boss=n.monsters.find(x=>x.isBoss);
+  assert.ok(m && boss && boss.maxStagger===100);
+  m.hp=m.maxHp=50000;
+  m.x=n.hero.x+160;m.y=n.hero.y;
+  boss.hp=boss.maxHp=100000;
+  boss.x=n.hero.x+850;boss.y=n.hero.y;
+  n.monsters=[m,boss];
+  n.selectedTargetId=m.id;
+  n.autoBattle=true;
+  n.runAutoBattleTick(n.now());
+  assert.ok(n.summons.length>=2,'死灵挂机亡灵不足 2 名时应优先施放骸骨召唤');
+  n.hero.skillCds={};
+  n.corpses=[];
+  n.spawnCorpse(m.x+15,m.y);
+  n.spawnCorpse(m.x-15,m.y);
+  const hpBeforeBlast=m.hp;
+  n.runAutoBattleTick(n.now());
+  assert.equal(n.corpses.length,0,'地面存在 >=2 残骸时挂机应优先触发连锁尸爆');
+  assert.ok(m.hp<hpBeforeBlast);
+
+  // 2) Interactive Field Shrines & Secret Chest spawn on wild stage and activate cleanly
+  assert.equal(n.worldInteractables.length,2,'野外关卡应刷新 1 座神龛与 1 个秘藏宝箱');
+  const shrine=n.worldInteractables.find(i=>i.kind!=='chest_secret');
+  const chest=n.worldInteractables.find(i=>i.kind==='chest_secret');
+  assert.ok(shrine && chest);
+  shrine.kind='shrine_fury';
+  const goldBeforeChest=n.hero.gold;
+  const gearBeforeChest=n.journal.gear.length;
+  assert.ok(n.activateInteractable(shrine));
+  assert.ok(n.getActiveBuffs().some(b=>b.id==='shrine_fury'),'激活狂怒祭坛应显示实时神龛 Buff');
+  assert.ok(n.activateInteractable(chest));
+  assert.ok(n.hero.gold>goldBeforeChest && n.journal.gear.length>gearBeforeChest,'秘藏宝箱应奖励金币与装备');
+
+  // 3) BOSS Stagger / Break bar interrupts telegraph, stuns boss, and grants +35% damage vulnerability
+  boss.stagger=92;
+  n.telegraphs.push({id:999,kind:'circle',x:boss.x,y:boss.y,angle:0,radius:120,elapsed:0.3,duration:1.5,damage:100,attackerBp:boss.battlePower,bossId:boss.id,label:'测试大招',color:'#ef4444'});
+  n.applyDamageToMonster(boss,200,true);
+  assert.ok(boss.brokenUntil>n.now(),'韧性打满后 BOSS 应进入破防虚弱状态');
+  assert.equal(n.telegraphs.length,0,'破防应立即打断 BOSS 当前蓄力红圈');
+  const hpBeforeBrokenHit=boss.hp;
+  n.applyDamageToMonster(boss,1000,false);
+  assert.equal(hpBeforeBrokenHit-boss.hp,1350,'破防虚弱期间应受到 +35% 易伤加成');
+
+  // 4) Magic Tower & Trial generate CombatRecap cleanly
+  n.enterMagicTower(1);
+  for(const tm of [...n.monsters])n.applyDamageToMonster(tm,1e8,true);
+  assert.ok(n.towerClearRecap && n.towerClearRecap.recap.totalDamage>0,'魔塔通关应生成本层伤害复盘');
+  n.startTrial(0);
+  for(const trm of [...n.monsters])n.applyDamageToMonster(trm,1e8,false);
+  assert.ok(n.trial.finished && n.trial.recap && n.trial.recap.totalDamage>0,'限时试炼结算应生成伤害复盘');
+});
+
+test('双流派配装预设无损切换、秘匣一键全开、黑市赌装保底与 XP 动态时长',()=>{
+  const e=new Game('warrior','配装测试');
+  e.hero.gold=200000;
+  e.hero.level=25;
+  e.journal.talents=[3,2,0];
+  // Equip xp_overdrive necklace -> XP duration extends to 17000ms on divine!
+  e.hero.equipment.necklace.quality='divine';
+  e.hero.equipment.necklace.uniqueEffect='xp_overdrive';
+  e.recalcHeroStats();
+  e.enterMap('treeheart');
+  e.hero.xpEnergy=100;
+  assert.ok(e.castSkill(3));
+  assert.equal(e.xpDurationMs,17000,'星辉充能链极品神器应将 XP 总时长同步更新为 17000ms');
+  assert.ok(e.getActiveBuffs().some(b=>b.id==='xp_awaken'));
+
+  // Save Preset 0, gamble a new weapon on Black Market, equip it, save Preset 1, then switch back to Preset 0!
+  const origWeaponName=e.hero.equipment.weapon.name;
+  assert.ok(e.saveLoadoutPreset(0).ok);
+  const g1=e.gambleBlackMarketGear('weapon');
+  assert.ok(g1.ok && g1.item);
+  // Equip gambled weapon from warehouse
+  const idx=e.journal.gear.indexOf(g1.item);
+  assert.ok(idx>=0);
+  act(e,'equip',idx);
+  assert.equal(e.hero.equipment.weapon.name,g1.item.name);
+  e.journal.talents=[0,5,0];
+  assert.ok(e.saveLoadoutPreset(1).ok);
+
+  // Switch back to Preset 0 -> restores original weapon & talents with zero item loss!
+  const totalItemsBefore=e.journal.gear.length+6;
+  assert.ok(e.applyLoadoutPreset(0).ok);
+  assert.equal(e.hero.equipment.weapon.name,origWeaponName);
+  assert.deepEqual(e.journal.talents,[3,2,0]);
+  assert.equal(e.journal.gear.length+6,totalItemsBefore,'配装预设切换不得复制或丢失装备');
+
+  // Black Market daily limits (3 soul stones, 1 BP gem) + 5-pull pity!
+  for(let i=0;i<3;i++)assert.ok(e.buyBlackMarketItem('soul_stone').ok);
+  assert.equal(e.buyBlackMarketItem('soul_stone').ok,false,'每日灵魂晶石限购 3 颗');
+  assert.ok(e.buyBlackMarketItem('bp_gem').ok);
+  assert.equal(e.buyBlackMarketItem('bp_gem').ok,false,'每日战力宝石限购 1 颗');
+
+  // Batch open gear boxes
+  e.addItemToBag('gear_box',3);
+  const batch=e.openAllGearBoxes();
+  assert.ok(batch.ok && batch.opened===3,'批量开匣应一次性开启全部 3 个神装秘匣');
+  assert.equal(e.getItemCount('gear_box'),0);
+
+  // Persists cleanly through save/parse
+  e.saveGame();
+  const loaded=restore();
+  assert.equal(loaded.journal.presets.length,2);
+  assert.equal(loaded.journal.blackMarketSoulBuys,3);
 });

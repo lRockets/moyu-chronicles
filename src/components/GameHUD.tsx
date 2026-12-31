@@ -3,6 +3,7 @@ import '../styles/combat-bar.css';
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
+import { getActiveSkin } from '../game/skins';
 import { toStageLocal, type OrientationMode, type StageRotation } from '../game/orientation';
 import { UiSnapshot } from '../game/types';
 import { MobileSkillCluster, MobileUtilityDock, VirtualJoystick } from './MobileControls';
@@ -33,6 +34,7 @@ interface Props extends SkillInput {
   onBook: (page: number) => void;
   onHome: () => void;
   onPause: () => void;
+  onOpenHotkeys: () => void;
   hasReward: boolean;
   stats: string;
   onDeployPet: (id: string) => void;
@@ -68,7 +70,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
   onToggleMute,
   onToggleBgm,
   onToggleFullscreen,
-  onExitGame, onBook, onHome, onPause, hasReward, stats,
+  onExitGame, onBook, onHome, onPause, onOpenHotkeys, hasReward, stats,
   onDeployPet,
   onFusePet,
   onRecallPet,
@@ -78,7 +80,8 @@ export const GameHUD: React.FC<Props> = React.memo(({
   onMinimapClick,
 }) => {
   const cfg = snap.settings;
-  const [panel, setPanel] = useState<'profile' | 'menu' | 'map' | null>(null);
+  const [panel, setPanel] = useState<'menu' | 'map' | null>(null);
+  const [leftExpanded, setLeftExpanded] = useState(true);
   const expanded = panel === 'map';
   const simple = cfg.simple;
   const closePanel = () => setPanel(null);
@@ -101,6 +104,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
   }, [panel]);
   const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, stageGuide, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
+  const activeSkin = getActiveSkin(hero.classId, snap.activeSkinId);
   const mapDef = MAPS[mapId];
   const nobTier = NOBILITY_TIERS[hero.nobilityRank || 0] || NOBILITY_TIERS[0];
   const comboColor =
@@ -451,6 +455,26 @@ export const GameHUD: React.FC<Props> = React.memo(({
             {Math.ceil(selectedTarget.hp).toLocaleString()} / {selectedTarget.maxHp.toLocaleString()}
           </span>
         </div>
+        {selectedTarget.isBoss && selectedTarget.maxStagger ? (
+          <div style={{ marginTop: 3 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 8.5, fontWeight: 800, color: selectedTarget.broken ? '#fde047' : '#fbbf24' }}>
+              <span>{selectedTarget.broken ? '💥 韧性击破 · 易伤 +35%!' : '🛡 首领韧性条'}</span>
+              <span>{selectedTarget.broken ? '破防中' : `${Math.round(selectedTarget.stagger || 0)}/${selectedTarget.maxStagger}`}</span>
+            </div>
+            <div style={{ height: 4, background: '#0c0812', borderRadius: 2, overflow: 'hidden', marginTop: 1.5 }}>
+              <div
+                style={{
+                  width: selectedTarget.broken ? '100%' : `${Math.min(100, ((selectedTarget.stagger || 0) / selectedTarget.maxStagger) * 100)}%`,
+                  height: '100%',
+                  background: selectedTarget.broken
+                    ? 'linear-gradient(90deg, #fde047, #ffffff, #f59e0b)'
+                    : 'linear-gradient(90deg, #b45309, #f59e0b, #fde047)',
+                  transition: 'width 0.1s',
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         {selectedTarget.isBoss && selectedTarget.heroDamageShare !== undefined && (
           <div
             style={{
@@ -536,18 +560,192 @@ export const GameHUD: React.FC<Props> = React.memo(({
   const combatBar = (
     <div ref={barRef} className="combat-bar">
       {detail}
-      <button type="button" className="combat-vitals" aria-expanded={panel === 'profile'}
-        aria-label={`角色、幻兽和任务，生命 ${Math.ceil(hero.hp)}/${hero.maxHp}，魔力 ${Math.ceil(hero.mp)}/${hero.maxMp}`}
-        onClick={()=>setPanel(panel === 'profile' ? null : 'profile')}>
-        <img src={classDef.portrait} alt="" />
-        <span className="combat-meters">
-          <span><b>Lv.{hero.level}</b> {Math.ceil(hero.hp)}/{hero.maxHp}</span>
-          <i><i style={{width: `${hpPct}%`}} /></i>
-          <i><i style={{width: `${mpPct}%`}} /></i>
-        </span>
-        <ChevronDown size={13}/>
-        {activeQuest?.completed && <i className="hb-dot"/>}
-      </button>
+      <aside className={`combat-left-stack${leftExpanded ? '' : ' is-collapsed'}`} aria-label="角色状态与任务">
+        {/* Always-Visible Hero Identity, Vitals, Nobility & Currency Card */}
+        <section className="combat-hero-card">
+          <div className="combat-hero-top">
+            <div
+              className="combat-hero-avatar"
+              role="button"
+              tabIndex={0}
+              title={leftExpanded ? '点击收起左侧详情' : '点击展开左侧详情'}
+              onClick={() => setLeftExpanded((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setLeftExpanded((v) => !v);
+                }
+              }}
+            >
+              <img src={activeSkin.portrait} alt={hero.name} />
+              <span className="combat-hero-lv">{hero.level}</span>
+              {!leftExpanded && activeQuest?.completed && <i className="hb-dot" />}
+            </div>
+
+            <div className="combat-hero-meta">
+              <div className="combat-hero-row1">
+                <span className="combat-hero-name" title={hero.name}>{hero.name}</span>
+                <span className="combat-hero-bp">战力 {hero.battlePower}</span>
+                <button
+                  type="button"
+                  className="combat-left-toggle"
+                  title="打开角色皮肤幻化衣橱"
+                  onClick={() => { closePanel(); onBook(15); }}
+                  style={{ fontSize: 10, padding: '0 5px', width: 'auto', color: '#fde047' }}
+                >
+                  幻化
+                </button>
+                <button
+                  type="button"
+                  className="combat-left-toggle"
+                  aria-expanded={leftExpanded}
+                  aria-label={leftExpanded ? '收起左侧面板' : '展开左侧面板'}
+                  title={leftExpanded ? '收起左侧详情' : '展开左侧详情'}
+                  onClick={() => setLeftExpanded((v) => !v)}
+                >
+                  <ChevronDown size={13} />
+                </button>
+              </div>
+
+              <div className="combat-hero-row2">
+                <button
+                  type="button"
+                  className="combat-nobility-btn"
+                  onClick={() => { closePanel(); onOpenModal('nobility'); }}
+                  title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
+                  style={{ borderColor: `${nobTier.color}66`, color: nobTier.color }}
+                >
+                  {nobTier.badge} {hero.nobilityTitle} ▸
+                </button>
+                <span className="combat-currency-ms" title="魔石">◈ {hero.magicStones}</span>
+                <span className="combat-currency-gold" title="金币">🪙 {hero.gold.toLocaleString()}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="combat-hero-bars">
+            <div className="combat-bar-meter combat-bar-hp">
+              <div className="combat-bar-fill" style={{ width: `${hpPct}%` }} />
+              <span>
+                生命 {Math.ceil(hero.hp)} / {hero.maxHp}
+                {snap.heroWard ? ` (+🛡${snap.heroWard})` : ''}
+              </span>
+            </div>
+            <div className="combat-bar-subrow">
+              <div className="combat-bar-meter combat-bar-mp">
+                <div className="combat-bar-fill" style={{ width: `${mpPct}%` }} />
+                <span>魔力 {Math.ceil(hero.mp)}/{hero.maxMp}</span>
+              </div>
+              <div className="combat-bar-meter combat-bar-exp">
+                <div className="combat-bar-fill" style={{ width: `${expPct}%` }} />
+                <span>经验 {expPct.toFixed(0)}%</span>
+              </div>
+            </div>
+            {hero.classId === 'necromancer' && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  color: '#5eead4',
+                  padding: '2px 4px 0',
+                }}
+              >
+                <span>💀 亡灵军团：{snap.summonCount || 0} / {isXpActive ? 6 : 4}</span>
+                <span style={{ color: '#c084fc' }}>☠ 可引爆残骸：{snap.corpseCount || 0}</span>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {leftExpanded && (
+          <div className="combat-left-details">
+            {/* Always-Visible Active Eudemons Quick-Control Strip */}
+            <div className="combat-pets-stack">
+              {Array.from({ length: hero.maxDeployCount }).map((_, idx) => {
+                const pet = activePets[idx];
+                if (!pet) {
+                  return (
+                    <button
+                      type="button"
+                      key={`empty_${idx}`}
+                      onClick={() => { closePanel(); onOpenModal('eudemon'); }}
+                      className="combat-pet-empty"
+                    >
+                      <span>✦ 幻兽位 {idx + 1}（空闲）</span>
+                      <b>点击出征 →</b>
+                    </button>
+                  );
+                }
+
+                const sp = EUDEMON_SPECIES[pet.speciesId];
+                const petHpPct = Math.max(0, Math.min(100, (pet.hp / Math.max(1, pet.maxHp)) * 100));
+                const isFused = pet.state === 'fused';
+
+                return (
+                  <div key={pet.id} className={`combat-pet-card${isFused ? ' is-fused' : ''}`}>
+                    <div className="combat-pet-avatar">
+                      <img src={sp?.portrait} alt={pet.name} />
+                      <span>{isFused ? '合体' : '出征'}</span>
+                    </div>
+                    <div className="combat-pet-body">
+                      <div className="combat-pet-head">
+                        <span className="combat-pet-name">{pet.name}</span>
+                        <span className="combat-pet-star">{pet.stars.toFixed(1)}★{pet.isThunder ? '⚡' : ''}</span>
+                      </div>
+                      <div className="combat-pet-hpbar">
+                        <div style={{ width: `${petHpPct}%` }} />
+                      </div>
+                      <div className="combat-pet-foot">
+                        <span>Lv.{pet.level} · F{idx + 1}</span>
+                        <div className="combat-pet-btns">
+                          {isFused ? (
+                            <button type="button" className="gothic-btn" onClick={() => onDeployPet(pet.id)}>解体</button>
+                          ) : (
+                            <button type="button" className="gothic-btn gothic-btn-arcane" onClick={() => onFusePet(pet.id)}>合体</button>
+                          )}
+                          <button type="button" className="gothic-btn" onClick={() => onRecallPet(pet.id)}>召回</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Always-Visible Main Quest Tracker */}
+            {activeQuest && (
+              <button
+                type="button"
+                onClick={() => { closePanel(); onQuestClick(); }}
+                className={`combat-quest-card${activeQuest.completed ? ' is-done' : ''}`}
+              >
+                <div className="combat-quest-head">
+                  <span>📜 主线 · {activeQuest.def.title}</span>
+                  <b>{activeQuest.completed ? '✦ 点击领奖' : activeQuest.progressText}</b>
+                </div>
+                <div className="combat-quest-desc">{activeQuest.def.description}</div>
+                <div className="combat-quest-reward">
+                  奖励：◈ {activeQuest.def.rewardMs} 魔石 {activeQuest.def.rewardItems ? '+ 珍稀道具' : ''}
+                </div>
+              </button>
+            )}
+
+            {/* Always-Visible Semi-Transparent Live Combat & Loot Log (Desktop, click-through) */}
+            {!simple && !isMobile && chatLog.length > 0 && (
+              <div className="combat-live-log" aria-label="实时战报">
+                {chatLog.slice(-6).map((msg) => (
+                  <div key={msg.id} style={{ color: channelColor[msg.channel] || '#e8d9b8' }}>
+                    <span>[{msg.time}]</span>
+                    {msg.text}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
       <div className="combat-actions">
         <button type="button" aria-label="打开小地图" title="小地图与自动寻路" onClick={()=>setPanel('map')}>
           <MapIcon size={16}/><span>{tower?.trial || mapDef.name}{progress && <small>{progress}</small>}</span>
@@ -555,12 +753,18 @@ export const GameHUD: React.FC<Props> = React.memo(({
         <button type="button" aria-label="暂停" title="暂停" onClick={()=>{closePanel();onPause()}}>
           <Pause size={16} fill="currentColor"/>
         </button>
+        {!isMobile && (
+          <button type="button" aria-label="快捷键图鉴" title="快捷键图鉴 [? / K]" onClick={()=>{closePanel();onOpenHotkeys()}}>
+            <span style={{ fontWeight: 900, fontSize: 13 }}>?</span>
+          </button>
+        )}
         <button type="button" aria-expanded={panel === 'menu'} onClick={()=>setPanel(panel === 'menu' ? null : 'menu')}>
           {panel === 'menu' ? <X size={17}/> : <Menu size={17}/>}菜单
           {(hasReward || readyEggsCount>0) && <i className="hb-dot"/>}
         </button>
       </div>
       <div className="combat-target">
+        {renderStageGuideBar()}
         {renderTargetBar()}
         {renderTowerHud()}
         {bossBanner && <div className="boss-banner" style={{color:bossBanner.color}}>{bossBanner.text}</div>}
@@ -607,7 +811,6 @@ export const GameHUD: React.FC<Props> = React.memo(({
       </div>
       {panel === 'menu' && <section className="combat-drawer combat-menu gothic-panel" aria-label="游戏菜单">
         {renderStageStepper()}
-        {renderStageGuideBar()}
         <div>
           {action('关卡 / 魔塔',()=>onOpenModal('map'))}
           {action('幻兽',()=>onOpenModal('eudemon'),readyEggsCount>0)}
@@ -627,243 +830,6 @@ export const GameHUD: React.FC<Props> = React.memo(({
           {rotation!==0 && onFlipSoftRotation && action('翻转横屏',onFlipSoftRotation)}
           {action('退出游戏',onExitGame)}
         </div>
-      </section>}
-      {panel === 'profile' && <section className="combat-drawer combat-profile gothic-panel" aria-label="角色详情">
-        <div className="gothic-panel" style={{ padding: '9px 11px', display: 'flex', gap: 10, alignItems: 'center' }}>
-          <div style={{ position: 'relative', flexShrink: 0 }}>
-            <img
-              src={classDef.portrait}
-              alt={hero.name}
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: '50%',
-                objectFit: 'cover',
-                border: '2px solid #eab308',
-                boxShadow: '0 0 12px rgba(251,191,36,0.4)',
-              }}
-            />
-            <div
-              style={{
-                position: 'absolute',
-                bottom: -3,
-                right: -3,
-                background: '#7f1d1d',
-                border: '1px solid #fde047',
-                borderRadius: 10,
-                padding: '0 6px',
-                fontSize: 11,
-                fontWeight: 900,
-                color: '#fef08a',
-              }}
-            >
-              {hero.level}
-            </div>
-          </div>
-
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-              <span style={{ fontSize: 14, fontWeight: 900, color: '#fffbeb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {hero.name}
-              </span>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 900,
-                  color: '#fde047',
-                  background: 'linear-gradient(90deg, rgba(153,27,27,0.85), rgba(120,53,15,0.85))',
-                  border: '1px solid #fbbf24',
-                  borderRadius: 4,
-                  padding: '1px 7px',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                战力 {hero.battlePower}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {closePanel(); onOpenModal('nobility')}}
-              title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
-              style={{
-                background: 'rgba(120,53,15,0.28)',
-                border: `1px solid ${nobTier.color}66`,
-                borderRadius: 4,
-                padding: '1px 6px',
-                fontSize: 10.5,
-                fontWeight: 800,
-                color: nobTier.color,
-                marginTop: 3,
-                cursor: 'pointer',
-              }}
-            >
-              {nobTier.badge} {hero.nobilityTitle} ▸
-            </button>
-            <div style={{fontSize: 11,marginTop: 4}}>魔力 {Math.ceil(hero.mp)}/{hero.maxMp} · 经验 {expPct.toFixed(0)}%</div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 5, fontSize: 11, fontWeight: 700 }}>
-              <span style={{ color: '#fbbf24' }}>◈ {hero.magicStones} 魔石</span>
-              <span style={{ color: '#e5d4a1' }}>🪙 {hero.gold.toLocaleString()}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Active Eudemon Quick-Control Slots */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {Array.from({ length: hero.maxDeployCount }).map((_, idx) => {
-            const pet = activePets[idx];
-            if (!pet) {
-              return (
-                <button
-                  key={`empty_${idx}`}
-                  onClick={() => {closePanel(); onOpenModal('eudemon')}}
-                  className="gothic-card"
-                  style={{
-                    padding: '6px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    color: '#9e8f75',
-                    fontSize: 11.5,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <span>✦ 幻兽契约位 {idx + 1}（空闲）</span>
-                  <span style={{ color: '#fbbf24', fontWeight: 700 }}>点击出征 →</span>
-                </button>
-              );
-            }
-
-            const sp = EUDEMON_SPECIES[pet.speciesId];
-            const petHpPct = Math.max(0, Math.min(100, (pet.hp / Math.max(1, pet.maxHp)) * 100));
-            const isFused = pet.state === 'fused';
-
-            return (
-              <div
-                key={pet.id}
-                className="gothic-card"
-                style={{
-                  padding: '6px 8px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  borderColor: isFused ? '#38bdf8' : 'rgba(212,164,78,0.55)',
-                  boxShadow: isFused ? '0 0 12px rgba(56,189,248,0.28)' : undefined,
-                }}
-              >
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <img
-                    src={sp?.portrait}
-                    alt={pet.name}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 5,
-                      objectFit: 'cover',
-                      border: `1.5px solid ${isFused ? '#38bdf8' : '#fbbf24'}`,
-                    }}
-                  />
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: -4,
-                      left: -4,
-                      fontSize: 9,
-                      fontWeight: 900,
-                      padding: '0 4px',
-                      borderRadius: 3,
-                      background: isFused ? '#0284c7' : '#b45309',
-                      color: '#fff',
-                      border: '1px solid rgba(255,255,255,0.45)',
-                    }}
-                  >
-                    {isFused ? '合体' : '出征'}
-                  </span>
-                </div>
-
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
-                    <span style={{ fontWeight: 800, color: '#fef08a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {pet.name}
-                    </span>
-                    <span style={{ color: '#fbbf24', fontWeight: 800, fontSize: 11 }}>
-                      {pet.stars.toFixed(1)}★{pet.isThunder ? '⚡' : ''}
-                    </span>
-                  </div>
-
-                  <div style={{ height: 6.5, background: '#09060d', border: '1px solid rgba(212,164,78,0.35)', borderRadius: 3, overflow: 'hidden', marginTop: 3 }}>
-                    <div
-                      style={{
-                        width: `${petHpPct}%`,
-                        height: '100%',
-                        background: isFused ? 'linear-gradient(90deg, #0284c7, #38bdf8)' : 'linear-gradient(90deg, #16a34a, #4ade80)',
-                      }}
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 3 }}>
-                    <span style={{ fontSize: 10, color: '#9e8f75' }}>Lv.{pet.level} · F{idx + 1}</span>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {isFused ? (
-                        <button className="gothic-btn" style={{ padding: '1px 6px', fontSize: 10 }} onClick={() => onDeployPet(pet.id)}>
-                          解体
-                        </button>
-                      ) : (
-                        <button className="gothic-btn gothic-btn-arcane" style={{ padding: '1px 6px', fontSize: 10 }} onClick={() => onFusePet(pet.id)}>
-                          合体
-                        </button>
-                      )}
-                      <button className="gothic-btn" style={{ padding: '1px 5px', fontSize: 10 }} onClick={() => onRecallPet(pet.id)}>
-                        召回
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Main Quest Tracker Card */}
-        {activeQuest && (
-          <button
-            type="button"
-            onClick={()=>{closePanel();onQuestClick()}}
-            className={`gothic-card ${activeQuest.completed ? 'gothic-card-active' : ''}`}
-            style={{
-              padding: '8px 10px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              background: activeQuest.completed
-                ? 'linear-gradient(90deg, rgba(120,53,15,0.72), rgba(153,27,27,0.55))'
-                : 'rgba(14,10,20,0.86)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 11.5, fontWeight: 900, color: activeQuest.completed ? '#fde047' : '#fbbf24' }}>
-                📜 主线 · {activeQuest.def.title}
-              </span>
-              <span style={{ fontSize: 11, fontWeight: 900, color: activeQuest.completed ? '#4ade80' : '#7dd3fc' }}>
-                {activeQuest.completed ? '✦ 点击领奖' : activeQuest.progressText}
-              </span>
-            </div>
-            <div style={{ fontSize: 11, color: '#dfd2b5', marginTop: 3, lineHeight: 1.35 }}>
-              {activeQuest.def.description}
-            </div>
-            <div style={{ fontSize: 10, color: '#facc15', marginTop: 3 }}>
-              奖励：◈ {activeQuest.def.rewardMs} 魔石 {activeQuest.def.rewardItems ? '+ 珍稀道具' : ''}
-            </div>
-          </button>
-        )}
-
-        {!simple && <div className="combat-log">
-        {chatLog.slice(-10).map((msg) => (
-          <div key={msg.id} style={{ fontSize: 11, lineHeight: 1.4, color: channelColor[msg.channel] || '#e8d9b8' }}>
-            <span style={{ color: '#786c5a', marginRight: 5 }}>[{msg.time}]</span>
-            {msg.text}
-          </div>
-        ))}
-
-        </div>}
       </section>}
     </div>
   );
@@ -944,19 +910,36 @@ export const GameHUD: React.FC<Props> = React.memo(({
   return (
     <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
       {combatBar}
-      {/* BOTTOM-CENTER: CLASSIC DUAL-ORB 魔域 HUD */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 10,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          alignItems: 'flex-end',
-          gap: 0,
-          pointerEvents: 'auto',
-        }}
-      >
+      {/* BOTTOM-CENTER: CLASSIC DUAL-ORB 魔域 HUD + LIVE BUFF STRIP */}
+      <div className="combat-bottom-dock">
+        {snap.activeBuffs && snap.activeBuffs.length > 0 && (
+          <div className="combat-buff-strip" aria-label="当前生效增益">
+            {snap.activeBuffs.map((b) => (
+              <div key={b.id} className="gothic-skill-wrap">
+                <span className="combat-buff-pill" style={{ borderColor: `${b.color}99`, color: b.color }}>
+                  <span>{b.icon}</span>
+                  <span>{b.label}</span>
+                  {b.remainSec !== undefined && <span style={{ color: '#fef08a' }}>{b.remainSec}s</span>}
+                </span>
+                <div className="gothic-tooltip-pop">
+                  <div className="gothic-tooltip-title" style={{ color: b.color }}>
+                    <span>{b.icon} {b.label}</span>
+                    {b.remainSec !== undefined && <span>剩余 {b.remainSec}s</span>}
+                  </div>
+                  <div className="gothic-tooltip-desc">{b.detail}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-end',
+            gap: 0,
+            pointerEvents: 'auto',
+          }}
+        >
         <div className="orb-shell" style={{ zIndex: 3, marginRight: -12 }}>
           <div className="orb-glass">
             <div className="orb-liquid orb-liquid-hp" style={{ height: `${hpPct}%` }} />
@@ -987,7 +970,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
             <div style={{ flex: 1, height: 9, background: '#08050b', border: '1px solid #9a7432', borderRadius: 4, overflow: 'hidden' }}>
               <div
                 style={{
-                  width: `${isXpActive ? ((hero.xpActiveUntil - now) / 12000) * 100 : hero.xpEnergy}%`,
+                  width: `${Math.max(0, Math.min(100, isXpActive ? ((hero.xpActiveUntil - now) / Math.max(12000, snap.xpDurationMs || 12000)) * 100 : hero.xpEnergy))}%`,
                   height: '100%',
                   background: isXpActive ? 'linear-gradient(90deg, #f59e0b, #fef08a, #ef4444)' : 'linear-gradient(90deg, #991b1b, #ef4444, #fbbf24)',
                   transition: 'width 0.12s',
@@ -1004,82 +987,109 @@ export const GameHUD: React.FC<Props> = React.memo(({
               const cdRemain = Math.max(0, ((hero.skillCds[sk.id] || 0) - now) / 1000);
               const disabled = sk.isXp ? !xpReady : cdRemain > 0 || hero.mp < sk.mpCost;
               return (
-                <button
-                  key={sk.id}
-                  {...gesture(idx)}
-                  title={`${sk.name} (${sk.description})`}
-                  className={`gothic-btn ${sk.isXp && xpReady ? 'xp-ready-btn gothic-btn-crimson' : ''}`}
-                  style={{
-                    width: sk.isXp ? 60 : 52,
-                    height: 50,
-                    padding: 2,
-                    flexDirection: 'column',
-                    gap: 2,
-                    position: 'relative',
-                    overflow: 'hidden',
-                    borderColor: sk.isXp ? '#fbbf24' : sk.color,
-                    opacity: disabled && !sk.isXp ? 0.65 : 1,
-                  }}
-                >
-                  <span style={{ position: 'absolute', top: 2, left: 4, fontSize: 9, color: '#e5d4b0', opacity: 0.85 }}>{sk.key}</span>
-                  <span style={{ fontSize: 11.5, fontWeight: 900, color: sk.isXp ? '#fef08a' : sk.color, marginTop: 6 }}>{sk.shortName}</span>
-                  <span style={{ fontSize: 8.5, color: idx === 2 && hero.skillMastery > 0 ? '#fde047' : '#b8a88a' }}>
-                    {sk.isXp ? 'XP满释放' : idx === 2 && hero.skillMastery > 0 ? `奥义Lv.${hero.skillMastery}` : `${sk.mpCost}MP`}
-                  </span>
-                  {cdRemain > 0 && (
-                    <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13.5, fontWeight: 900, color: '#fef08a' }}>
-                      {cdRemain.toFixed(1)}
+                <div key={sk.id} className="gothic-skill-wrap">
+                  <button
+                    {...gesture(idx)}
+                    className={`gothic-btn ${sk.isXp && xpReady ? 'xp-ready-btn gothic-btn-crimson' : ''}`}
+                    style={{
+                      width: sk.isXp ? 60 : 52,
+                      height: 50,
+                      padding: 2,
+                      flexDirection: 'column',
+                      gap: 2,
+                      position: 'relative',
+                      overflow: 'hidden',
+                      borderColor: sk.isXp ? '#fbbf24' : sk.color,
+                      opacity: disabled && !sk.isXp ? 0.65 : 1,
+                    }}
+                  >
+                    <span style={{ position: 'absolute', top: 2, left: 4, fontSize: 9, color: '#e5d4b0', opacity: 0.85 }}>{sk.key}</span>
+                    <span style={{ fontSize: 11.5, fontWeight: 900, color: sk.isXp ? '#fef08a' : sk.color, marginTop: 6 }}>{sk.shortName}</span>
+                    <span style={{ fontSize: 8.5, color: idx === 2 && hero.skillMastery > 0 ? '#fde047' : '#b8a88a' }}>
+                      {sk.isXp ? 'XP满释放' : idx === 2 && hero.skillMastery > 0 ? `奥义Lv.${hero.skillMastery}` : `${sk.mpCost}MP`}
+                    </span>
+                    {cdRemain > 0 && (
+                      <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13.5, fontWeight: 900, color: '#fef08a' }}>
+                        {cdRemain.toFixed(1)}
+                      </div>
+                    )}
+                  </button>
+                  <div className="gothic-tooltip-pop">
+                    <div className="gothic-tooltip-title" style={{ color: sk.color }}>
+                      <span>{sk.name}</span>
+                      <span style={{ fontSize: 10.5, color: '#fde68a' }}>[{sk.key}]</span>
                     </div>
-                  )}
-                </button>
+                    <div className="gothic-tooltip-meta">
+                      {sk.isXp ? '消耗：100% XP 怒气' : `魔力 ${sk.mpCost} · 冷却 ${sk.cooldown}s`}
+                      {idx === 2 && hero.skillMastery > 0 ? ` · 奥义 Lv.${hero.skillMastery}` : ''}
+                    </div>
+                    <div className="gothic-tooltip-desc">{sk.description}</div>
+                  </div>
+                </div>
               );
             })}
 
             {snap.petSynergy && (
+              <div className="gothic-skill-wrap">
+                <button
+                  onClick={onCastPetSynergy}
+                  className={`gothic-btn ${snap.petSynergy.cdRemain <= 0 ? 'gothic-btn-gold' : ''}`}
+                  style={{
+                    width: 56,
+                    height: 50,
+                    padding: 2,
+                    flexDirection: 'column',
+                    gap: 1,
+                    position: 'relative',
+                    overflow: 'hidden',
+                    borderColor: snap.petSynergy.skill.color,
+                    opacity: snap.petSynergy.cdRemain > 0 ? 0.65 : 1,
+                  }}
+                >
+                  <span style={{ position: 'absolute', top: 1, left: 4, fontSize: 8.5, color: '#fde68a' }}>V</span>
+                  <span style={{ fontSize: 10.5, fontWeight: 900, color: snap.petSynergy.skill.color, marginTop: 6 }}>
+                    {snap.petSynergy.skill.shortName}
+                  </span>
+                  <span style={{ fontSize: 8.5, color: '#fef08a' }}>🐉协战技</span>
+                  {snap.petSynergy.cdRemain > 0 && (
+                    <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 900, color: '#fde047' }}>
+                      {snap.petSynergy.cdRemain.toFixed(0)}
+                    </div>
+                  )}
+                </button>
+                <div className="gothic-tooltip-pop">
+                  <div className="gothic-tooltip-title" style={{ color: snap.petSynergy.skill.color }}>
+                    <span>🐉 {snap.petSynergy.skill.name}</span>
+                    <span>[V]</span>
+                  </div>
+                  <div className="gothic-tooltip-meta">
+                    {snap.petSynergy.petName} ({snap.petSynergy.petStars.toFixed(1)}★) · 冷却 {snap.petSynergy.skill.cooldown}s
+                  </div>
+                  <div className="gothic-tooltip-desc">{snap.petSynergy.skill.description}</div>
+                </div>
+              </div>
+            )}
+
+            <div className="gothic-skill-wrap">
               <button
-                onClick={onCastPetSynergy}
-                title={`幻兽协战奥义【${snap.petSynergy.skill.name}】(${snap.petSynergy.petName} ${snap.petSynergy.petStars.toFixed(1)}★)：${snap.petSynergy.skill.description} [快捷键 V]`}
-                className={`gothic-btn ${snap.petSynergy.cdRemain <= 0 ? 'gothic-btn-gold' : ''}`}
-                style={{
-                  width: 56,
-                  height: 50,
-                  padding: 2,
-                  flexDirection: 'column',
-                  gap: 1,
-                  position: 'relative',
-                  overflow: 'hidden',
-                  borderColor: snap.petSynergy.skill.color,
-                  opacity: snap.petSynergy.cdRemain > 0 ? 0.65 : 1,
-                }}
+                className="gothic-btn gothic-btn-arcane"
+                onClick={onDash}
+                style={{ width: 46, height: 50, flexDirection: 'column', padding: 2, position: 'relative' }}
               >
-                <span style={{ position: 'absolute', top: 1, left: 4, fontSize: 8.5, color: '#fde68a' }}>V</span>
-                <span style={{ fontSize: 10.5, fontWeight: 900, color: snap.petSynergy.skill.color, marginTop: 6 }}>
-                  {snap.petSynergy.skill.shortName}
-                </span>
-                <span style={{ fontSize: 8.5, color: '#fef08a' }}>🐉协战技</span>
-                {snap.petSynergy.cdRemain > 0 && (
-                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.74)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 900, color: '#fde047' }}>
-                    {snap.petSynergy.cdRemain.toFixed(0)}
+                <span style={{ position: 'absolute', top: 1, left: 3, fontSize: 8, color: '#bae6fd' }}>Shft</span>
+                <span style={{ fontSize: 14, marginTop: 4 }}>💨</span>
+                <span style={{ fontSize: 9.5 }}>闪避</span>
+                {dashCd > 0 && (
+                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 900, color: '#7dd3fc' }}>
+                    {dashCd.toFixed(1)}
                   </div>
                 )}
               </button>
-            )}
-
-            <button
-              className="gothic-btn gothic-btn-arcane"
-              onClick={onDash}
-              style={{ width: 46, height: 50, flexDirection: 'column', padding: 2, position: 'relative' }}
-              title="无敌闪避突进，躲避BOSS红圈大招 (快捷键 Shift)"
-            >
-              <span style={{ position: 'absolute', top: 1, left: 3, fontSize: 8, color: '#bae6fd' }}>Shft</span>
-              <span style={{ fontSize: 14, marginTop: 4 }}>💨</span>
-              <span style={{ fontSize: 9.5 }}>闪避</span>
-              {dashCd > 0 && (
-                <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 900, color: '#7dd3fc' }}>
-                  {dashCd.toFixed(1)}
-                </div>
-              )}
-            </button>
+              <div className="gothic-tooltip-pop">
+                <div className="gothic-tooltip-title"><span>💨 无敌闪避突进</span><span>[Shift]</span></div>
+                <div className="gothic-tooltip-desc">朝当前方向疾速突进并获得 0.3s 无敌帧，成功躲开 BOSS 红圈额外回复 12% XP 怒气。</div>
+              </div>
+            </div>
 
             <div style={{ width: 1, height: 38, background: 'rgba(212,164,78,0.35)', margin: '0 2px' }} />
 
@@ -1143,6 +1153,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
               <span style={{ fontSize: 9.5, opacity: 0.85 }}>/ {hero.maxMp}</span>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

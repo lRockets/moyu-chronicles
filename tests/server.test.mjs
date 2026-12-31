@@ -80,13 +80,21 @@ for(const mode of ['party','world','arena']) test('同屏战斗、冷却、结�
   if(mode==='arena')assert.equal(s.players[0].wins,1);
 });
 
-test('联机大厅支持游侠和枪手职业创建与战斗',()=>{
+test('联机大厅支持游侠、枪手与死灵师职业创建与战斗',()=>{
   const s=initial();
-  s.players=[createPlayer(1,'苍穹箭神','曙光','archer'),createPlayer(2,'暗夜枪神','暮色','gunner')];
+  s.players=[
+    createPlayer(1,'苍穹箭神','曙光','archer'),
+    createPlayer(2,'暗夜枪神','暮色','gunner'),
+    createPlayer(3,'冥渊死神','曙光','necromancer'),
+  ];
   apply(s,1,{op:'join',mode:'arena'},1000);
   apply(s,2,{op:'join',mode:'arena',room:s.rooms[0].id},1000);
   apply(s,1,{op:'hit',room:s.rooms[0].id,skill:'attack'},1000);
   apply(s,2,{op:'hit',room:s.rooms[0].id,skill:'burst'},1000);
   assert.ok(s.rooms[0].team[0].damage>0);
   assert.ok(s.rooms[0].team[1].damage>0);
+  apply(s,3,{op:'join',mode:'world'},1000);
+  const worldRoom=s.rooms.find(r=>r.mode==='world');
+  apply(s,3,{op:'hit',room:worldRoom.id,skill:'burst'},1000);
+  assert.ok(worldRoom.team[0].damage>0);
 });

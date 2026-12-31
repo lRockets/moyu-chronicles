@@ -3,7 +3,9 @@ import type { MoyuGameEngine } from '../game/gameEngine';
 import type { EquipmentItem } from '../game/types';
 import { EQUIP_SLOT_LABELS, QUALITY_META, QUALITY_ORDER } from '../game/data';
 import { gearScore, recyclable, recycle, salvageValue, swapGear } from '../game/equipment/drops';
+import { supportsUniqueEffect, UNIQUE_EFFECTS } from '../game/equipment/uniques';
 import { act } from '../game/quests/journal';
+import { gothicConfirm, GothicSelect } from './GothicControls';
 
 export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string) => void }) {
   const [overflow, toggle] = useState(false),
@@ -44,6 +46,26 @@ export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string)
       <h3>
         已穿戴 · 上品及以上 {e.build.set}/6 <button onClick={() => show(act(e, 'best'))}>一键穿戴最高评分</button>
       </h3>
+      <div className="hb-grid" style={{ marginBottom: 8 }}>
+        {([0, 1] as const).map((idx) => {
+          const preset = e.journal.presets?.[idx];
+          const label = preset?.name || (idx === 0 ? '方案一 · 清图速刷' : '方案二 · BOSS攻坚');
+          return (
+            <article key={idx} className="hb-stack">
+              <div>
+                <b>{label}</b>
+                <p>{preset ? '已保存 6 部位装备与天赋，可一键无损切换' : '尚未保存当前配装'}</p>
+              </div>
+              <div className="hb-actions">
+                <button onClick={() => show(e.saveLoadoutPreset(idx).message)}>保存当前</button>
+                <button className={preset ? 'chosen' : ''} disabled={!preset} onClick={() => show(e.applyLoadoutPreset(idx).message)}>
+                  一键换装
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
       <div className="hb-actions">
         {Object.values(h.equipment).map((q) => (
           <span key={q.slot}>{lock(q, EQUIP_SLOT_LABELS[q.slot] + ' · ')}</span>
@@ -61,14 +83,12 @@ export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string)
         </span>
       </h3>
       <div className="hb-filters">
-        <select aria-label="品质" value={quality} onChange={(ev) => filter(ev.target.value)}>
-          <option value="">全部品质</option>
-          {QUALITY_ORDER.map((q) => (
-            <option key={q} value={q}>
-              {QUALITY_META[q].label}
-            </option>
-          ))}
-        </select>
+        <GothicSelect
+          ariaLabel="品质"
+          value={quality}
+          options={[{ value: '', label: '全部品质' }, ...QUALITY_ORDER.map((q) => ({ value: q, label: QUALITY_META[q].label }))]}
+          onChange={filter}
+        />
         <input
           type="number"
           min="0"
@@ -90,9 +110,14 @@ export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string)
       </label>
       <button
         disabled={!value}
-        onClick={() => {
+        onClick={async () => {
           if (
-            !confirm('分解筛选结果中的 ' + batch.length + ' 件装备，获得 ' + value + ' 魔魂晶石？此操作不可撤销。')
+            !(await gothicConfirm({
+              title: '批量分解装备',
+              message: '分解筛选结果中的 ' + batch.length + ' 件装备，获得 ' + value + ' 魔魂晶石？此操作不可撤销。',
+              confirmText: '确认分解',
+              danger: true,
+            }))
           )
             return;
           const n = recycle(pack, batch);
@@ -120,6 +145,12 @@ export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string)
                 {EQUIP_SLOT_LABELS[item.slot]} 评分 {gearScore(old)} → {gearScore(item)}　{item.affix?.label}　宝石{' '}
                 {item.sockets}/3
               </p>
+              {item.uniqueEffect && supportsUniqueEffect(item.quality) && UNIQUE_EFFECTS[item.uniqueEffect] && (
+                <p style={{ color: UNIQUE_EFFECTS[item.uniqueEffect].color, fontWeight: 700 }}>
+                  {UNIQUE_EFFECTS[item.uniqueEffect].badge} 唯一特效【{UNIQUE_EFFECTS[item.uniqueEffect].name}】：
+                  {UNIQUE_EFFECTS[item.uniqueEffect].shortDesc}
+                </p>
+              )}
               <p>
                 战力 {diff('battlePower')}　物攻 {diff('totalPatk')}　魔攻 {diff('totalMatk')}　物防{' '}
                 {diff('totalPdef')}　魔防 {diff('totalMdef')}　生命 {diff('maxHp')}
@@ -148,8 +179,16 @@ export function Warehouse({ e, show }: { e: MoyuGameEngine; show: (text: string)
               </button>
               <button
                 disabled={item.locked}
-                onClick={() => {
-                  if (!item.locked && confirm('确定分解「' + item.name + '」？该装备及镶嵌宝石将消失。')) {
+                onClick={async () => {
+                  if (
+                    !item.locked &&
+                    (await gothicConfirm({
+                      title: '分解装备',
+                      message: '确定分解「' + item.name + '」？该装备及镶嵌宝石将消失。',
+                      confirmText: '确认分解',
+                      danger: true,
+                    }))
+                  ) {
                     pack.splice(idx, 1);
                     e.addItemToBag('magic_soul_stone', salvageValue(item));
                     commit('装备已分解');

@@ -1,6 +1,8 @@
 import React from 'react';
 import type { MoyuGameEngine } from '../game/gameEngine';
 import { HERO_CLASSES, MAPS } from '../game/data';
+import { getActiveUniques } from '../game/equipment/uniques';
+import { getActiveSkin, getClassSkins, isSkinUnlocked } from '../game/skins';
 import { fields } from '../game/world/stages';
 import {
   type AdventureAction,
@@ -12,6 +14,7 @@ import {
   trials,
   week,
 } from '../game/world/progression';
+import { gothicConfirm, GothicSelect } from './GothicControls';
 
 interface Props {
   e: MoyuGameEngine;
@@ -53,8 +56,16 @@ export function AdventurePanels({ e, tab, close, show }: Props) {
               </div>
               <button
                 disabled={done || !!e.trial}
-                onClick={() => {
-                  if (i === 5 && !confirm('无尽生存会连续开启下一波，随时可回城结束。进入挑战？')) return;
+                onClick={async () => {
+                  if (
+                    i === 5 &&
+                    !(await gothicConfirm({
+                      title: '开启无尽生存',
+                      message: '无尽生存会连续开启下一波，随时可回城结束。确认进入挑战？',
+                      confirmText: '进入无尽',
+                    }))
+                  )
+                    return;
                   const reason = e.startTrial(i);
                   if (reason) show(reason);
                   else close();
@@ -104,18 +115,15 @@ export function AdventurePanels({ e, tab, close, show }: Props) {
               <b>
                 {sk.name} · {p.levels[i]}/5
               </b>
-              <select
-                aria-label={sk.name + '符文'}
-                disabled={!p.levels[i]}
-                value={p.runes[i]}
-                onChange={(ev) => run('rune', i, ev.target.value)}
-              >
-                {runes.map((r, j) => (
-                  <option key={r} value={j}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+              <div style={{ marginTop: 6, maxWidth: 200 }}>
+                <GothicSelect
+                  ariaLabel={sk.name + '符文'}
+                  disabled={!p.levels[i]}
+                  value={p.runes[i]}
+                  options={runes.map((r, j) => ({ value: j, label: r }))}
+                  onChange={(val) => run('rune', i, String(val))}
+                />
+              </div>
             </div>
             <button disabled={p.levels[i] >= 5} onClick={() => run('skill', i)}>
               {p.levels[i] >= 5 ? '已满级' : '升级 · ' + 500 * (1 + p.levels[i]) + ' 金币'}
@@ -174,8 +182,16 @@ export function AdventurePanels({ e, tab, close, show }: Props) {
                 )}
                 {a && (
                   <button
-                    onClick={() => {
-                      if (confirm('遗忘技能将清除等级且不返还金币，继续？')) run('forget', 0, pet.id);
+                    onClick={async () => {
+                      if (
+                        await gothicConfirm({
+                          title: '遗忘幻兽技能',
+                          message: '遗忘技能将清除等级且不返还金币，确认继续？',
+                          confirmText: '确认遗忘',
+                          danger: true,
+                        })
+                      )
+                        run('forget', 0, pet.id);
                     }}
                   >
                     遗忘
@@ -193,6 +209,60 @@ export function AdventurePanels({ e, tab, close, show }: Props) {
         })}
       </>
     );
+  if (tab === 15) {
+    const skins = getClassSkins(h.classId);
+    const activeSkin = getActiveSkin(h.classId, e.journal.skinId);
+    return (
+      <>
+        <h3>
+          {HERO_CLASSES[h.classId].name} · 皮肤幻化衣橱 <small>当前魔石 ◈ {h.magicStones}</small>
+        </h3>
+        <p>切换外观立即同步左侧头像、选角槽立绘、实机战袍染色、光翼与脚下魔法阵！达成里程碑可免费解锁，也可消耗魔石提前解锁。</p>
+        <div className="hb-skin-grid">
+          {skins.map((skin) => {
+            const equipped = activeSkin.id === skin.id;
+            const unlocked = isSkinUnlocked(skin, h, p, e.journal.unlockedSkins);
+            return (
+              <article
+                key={skin.id}
+                className={`hb-skin-card${equipped ? ' is-equipped' : ''}`}
+                style={{ borderColor: equipped ? '#fde047' : `${skin.accentColor}66` }}
+              >
+                <div className="hb-skin-media">
+                  <img src={skin.portrait} alt={skin.name} />
+                  <span className="hb-skin-tag" style={{ background: `${skin.accentColor}cc` }}>
+                    {skin.tag}
+                  </span>
+                  {equipped && <span className="hb-skin-active">已幻化</span>}
+                </div>
+                <div className="hb-skin-body">
+                  <b>{skin.name}</b>
+                  <small style={{ color: skin.accentColor }}>{skin.title}</small>
+                  <div className="hb-skin-swatches">
+                    <span title="主光效" style={{ background: skin.accentColor }} />
+                    <span title="羽翼光色" style={{ background: skin.wingColor }} />
+                    <span title="脚下法阵" style={{ background: skin.auraColor }} />
+                    <span className="hb-skin-unlock">{unlocked ? '已解锁 · 永久可用' : skin.unlockText}</span>
+                  </div>
+                  <button
+                    className={equipped ? 'chosen' : ''}
+                    disabled={equipped}
+                    onClick={() => {
+                      const res = e.equipOrUnlockSkin(skin.id);
+                      show(res.message);
+                    }}
+                  >
+                    {equipped ? '✓ 当前穿戴中' : unlocked ? '✨ 立即幻化' : `◈ ${skin.unlockCostMs} 魔石解锁`}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+  const activeUniques = Object.values(getActiveUniques(h.equipment)).filter(Boolean);
   return (
     <>
       <h3>
@@ -212,6 +282,21 @@ export function AdventurePanels({ e, tab, close, show }: Props) {
           </button>
         </article>
       ))}
+      <h3>生效中的精品/神器唯一特效 · {activeUniques.length}/6</h3>
+      {activeUniques.length === 0 ? (
+        <p>穿戴或锻造升品出【精品】/【极品神器】装备即可激活强力机制特效（雷链、圣盾、斩杀、噬魂回冷等）。</p>
+      ) : (
+        activeUniques.map((u) => (
+          <article key={u!.def.id}>
+            <div>
+              <b style={{ color: u!.def.color }}>
+                {u!.def.badge} {u!.def.name} {u!.divine ? '【极品强化】' : ''}
+              </b>
+              <p>{u!.def.description}</p>
+            </div>
+          </article>
+        ))
+      )}
       <h3>战斗属性 · 战力 {h.battlePower}</h3>
       <p>
         格挡 {build.block}%　闪避 {build.dodge}%　破甲 {build.pierce}%　普攻命中 {Math.min(100, build.hit)}%

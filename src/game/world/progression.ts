@@ -1,4 +1,4 @@
-import type { EquipmentItem, HeroClassId, MapId } from '../types';
+import type { CombatRecap, EquipmentItem, HeroClassId, MapId } from '../types';
 import type { MoyuGameEngine as Engine } from '../gameEngine';
 import { fields, isField } from './stages';
 import { dayId } from '../quests/journal';
@@ -15,13 +15,15 @@ export const specializations: Record<HeroClassId, string[]> = {
   vampire: ['夜刃', '血裔领主'],
   archer: ['追猎者', '风行者'],
   gunner: ['爆破专家', '重装枪骑'],
+  necromancer: ['骨骸君主', '瘟疫死神'],
 };
-export const talentNotes = {
+export const talentNotes: Record<HeroClassId, string[]> = {
   warrior: ['破甲 +3%', '格挡 +3%', '命中 +1%'],
   mage: ['法伤 +3%', '格挡 +2%', '额外减冷却 2%'],
   archer: ['暴击 +1%', '闪避 +1%', '穿甲 +2%'],
   vampire: ['破甲 +2%', '吸血 +1%', '闪避 +1%'],
   gunner: ['命中 +1%', '格挡 +2%', '额外减冷却 1%'],
+  necromancer: ['召唤/幻兽伤 +4%', '格挡 +2%', '额外减冷却 2%'],
 };
 export const clockDay = dayId;
 export const week = () => Math.floor((clockDay() + 3) / 7);
@@ -39,7 +41,7 @@ export const emptyRun = () => ({
   started: false,
 });
 export type Run = ReturnType<typeof emptyRun>;
-export type Summary = Run & { map: string; stars: number; first: boolean; prize: string };
+export type Summary = Run & { map: string; stars: number; first: boolean; prize: string; recap?: CombatRecap };
 export function createProgress() {
   return {
     runs: fields.map(() => emptyRun()),
@@ -275,22 +277,22 @@ export function buildStats(e: Engine) {
   return {
     bond,
     set,
-    block: (j === 'warrior' ? 3 : j === 'mage' || j === 'gunner' ? 2 : 0) * b + art(1) * 2 + (set >= 4 ? 5 : 0),
+    block: (j === 'warrior' ? 3 : j === 'mage' || j === 'gunner' || j === 'necromancer' ? 2 : 0) * b + art(1) * 2 + (set >= 4 ? 5 : 0),
     dodge: (j === 'archer' ? b : j === 'vampire' ? c : 0) + (p.job === 2 ? 5 : 0),
     pierce: (j === 'warrior' ? 3 * a : j === 'archer' ? 2 * c : j === 'vampire' ? 2 * a : 0) + p.artifact,
     hit: 95 + (j === 'warrior' ? c : j === 'gunner' ? a : 0) + p.wings,
     healing: art(2),
-    petDamage: art(0) * 6,
+    petDamage: art(0) * 6 + (j === 'necromancer' ? a * 4 : 0),
     crit: (j === 'archer' ? a : 0) + (set === 6 ? 6 : 0),
     attack:
       (p.job === 1 ? 12 : 0) +
       p.artifact * 2 +
-      (j === 'mage' ? a * 3 : 0) +
+      (j === 'mage' || j === 'necromancer' ? a * 3 : 0) +
       (set >= 2 ? 4 : 0) +
       (bond ? 5 : 0) +
       (p.awake ? 10 : 0),
     hp: (p.job === 2 ? 20 : 0) + p.wings * 2 + (bond ? 5 : 0),
-    cd: (j === 'mage' ? 2 : j === 'gunner' ? 1 : 0) * c,
+    cd: (j === 'mage' || j === 'necromancer' ? 2 : j === 'gunner' ? 1 : 0) * c,
     leech: j === 'vampire' ? b : 0,
   };
 }

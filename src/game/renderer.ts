@@ -1,9 +1,11 @@
 import type { WarriorView } from './render/warrior/view';
 import {drawHeroWeaponMotion} from './render/weapon';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS, QUALITY_META } from './data';
+import { getActiveSkin } from './skins';
 import { MoyuGameEngine } from './gameEngine';
 import {
   BossTelegraph,
+  CorpseNode,
   Eudemon,
   GroundLoot,
   MapNpc,
@@ -15,6 +17,8 @@ import {
   SpeechBubble,
   StageGuidePortalHint,
   StageGuideState,
+  SummonEntity,
+  WorldInteractable,
 } from './types';
 
 // Realistic Painted 2.5D Prop Sprite Table!
@@ -50,6 +54,9 @@ const SPRITE_FILES: Record<string, string> = {
   hero_gunner: './assets/sprites/hero_gunner.webp',
   hero_gunner_walk: './assets/sprites/hero_gunner_walk.webp',
   hero_gunner_atk: './assets/sprites/hero_gunner_atk.webp',
+  hero_necromancer: './assets/sprites/hero_necromancer.webp',
+  hero_necromancer_walk: './assets/sprites/hero_necromancer_walk.webp',
+  hero_necromancer_atk: './assets/sprites/hero_necromancer_atk.webp',
 
   // NPC & Eudemons
   npc_royal: './assets/sprites/npc_royal.webp',
@@ -118,12 +125,15 @@ type DepthDrawEntry =
   | { y: number; kind: 2; ref: MonsterEntity; selected: boolean }
   | { y: number; kind: 3; ref: RivalHeroEntity }
   | { y: number; kind: 4; ref: Eudemon }
-  | { y: number; kind: 5 };
+  | { y: number; kind: 5 }
+  | { y: number; kind: 6; ref: SummonEntity };
 
 export class MoyuRenderer {
   private tileImages: Map<string, HTMLImageElement> = new Map();
   private tintedTiles: Map<string, HTMLCanvasElement> = new Map();
+  private skinnedSprites: Map<string, HTMLCanvasElement> = new Map();
   private glowSprites: Map<string, HTMLCanvasElement> = new Map();
+  private beamSprites: Map<string, HTMLCanvasElement> = new Map();
   private vignetteCache: Map<string, HTMLCanvasElement> = new Map();
   private textWidthCache: Map<string, number> = new Map();
   private sprites: Map<string, HTMLImageElement> = new Map();
@@ -183,6 +193,27 @@ export class MoyuRenderer {
 
   private canUseOffscreen(): boolean {
     return typeof document !== 'undefined' && typeof document.createElement === 'function';
+  }
+
+  private getBeamSprite(color: string): HTMLCanvasElement | null {
+    if (!this.canUseOffscreen()) return null;
+    const cached = this.beamSprites.get(color);
+    if (cached) return cached;
+    const c = document.createElement('canvas');
+    c.width = 24;
+    c.height = 180;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const grad = g.createLinearGradient(0, 180, 0, 0);
+    grad.addColorStop(0, '#ffffffdd');
+    grad.addColorStop(0.16, color + 'dd');
+    grad.addColorStop(0.62, color + '55');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 24, 180);
+    if (this.beamSprites.size > 24) this.beamSprites.clear();
+    this.beamSprites.set(color, c);
+    return c;
   }
 
   private getGlowSprite(color: string): HTMLCanvasElement | null {
@@ -399,9 +430,34 @@ export class MoyuRenderer {
     }
   }
 
+  private getSkinnedSprite(
+    key: string,
+    img: HTMLImageElement | undefined,
+    filter?: string
+  ): HTMLImageElement | HTMLCanvasElement | undefined {
+    if (!img || !filter || !this.canUseOffscreen()) return img;
+    const cacheKey = `${key}|${filter}`;
+    const cached = this.skinnedSprites.get(cacheKey);
+    if (cached) return cached;
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (!w || !h) return img;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    if (!g) return img;
+    g.filter = filter;
+    g.drawImage(img, 0, 0);
+    g.filter = 'none';
+    if (this.skinnedSprites.size > 48) this.skinnedSprites.clear();
+    this.skinnedSprites.set(cacheKey, c);
+    return c;
+  }
+
   private drawAnchoredSprite(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: HTMLImageElement | HTMLCanvasElement,
     targetHeight: number,
     options?: {
       flipX?: boolean;
@@ -416,7 +472,9 @@ export class MoyuRenderer {
       footSink?: number;
     }
   ) {
-    const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+    const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
+    const aspect = iw / Math.max(1, ih);
     const drawH = targetHeight;
     const drawW = targetHeight * aspect;
 
@@ -483,7 +541,25 @@ export class MoyuRenderer {
     ctx.fillStyle = mapDef.fogColor;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.scale(zoom, zoom);
+    // Boss-kill bullet-time smooth dramatic camera punch-in toward boss epicenter!
+    let effectiveZoom = zoom;
+    let focusShiftX = 0;
+    let focusShiftY = 0;
+    if (engine.slowMoTimer > 0 && engine.slowMoDuration > 0 && engine.slowMoFocus) {
+      const p = 1 - engine.slowMoTimer / engine.slowMoDuration;
+      const zoomEase = Math.sin(Math.min(1, p) * Math.PI);
+      const boost = 1 + zoomEase * 0.11;
+      effectiveZoom = zoom * boost;
+      const sx = (engine.slowMoFocus.x - camX) * zoom;
+      const sy = (engine.slowMoFocus.y - camY) * zoom;
+      const cx = Math.max(w * 0.25, Math.min(w * 0.75, sx));
+      const cy = Math.max(h * 0.25, Math.min(h * 0.75, sy));
+      focusShiftX = cx * (1 - boost);
+      focusShiftY = cy * (1 - boost);
+    }
+
+    ctx.translate(focusShiftX, focusShiftY);
+    ctx.scale(effectiveZoom, effectiveZoom);
     ctx.translate(-Math.round(camX + shakeX), -Math.round(camY + shakeY));
 
     // 1. Textured Gothic Ground
@@ -517,10 +593,20 @@ export class MoyuRenderer {
       this.drawGuidePath(ctx, engine.hero.x, engine.hero.y, stageGuide, t);
     }
 
-    // 2.5 Boss Telegraphed Danger Zones (红圈 / 扇形 / 直线预警!)
+    // 2.5 Boss Telegraphed Danger Zones (红圈 / 环形安全区 / 扇形 / 直线预警!)
     for (let i = 0; i < engine.telegraphs.length; i++) {
       const tg = engine.telegraphs[i];
-      if (visible(tg, tg.radius + 80)) this.drawBossTelegraph(ctx, tg);
+      if (visible(tg, tg.radius + 80)) this.drawBossTelegraph(ctx, tg, t);
+    }
+
+    // 2.6 Necromancer Corpse Nodes & Interactive Field Shrines / Secret Chests!
+    for (let i = 0; i < engine.worldInteractables.length; i++) {
+      const inter = engine.worldInteractables[i];
+      if (!inter.used && visible(inter, 160)) this.drawInteractable(ctx, inter, t);
+    }
+    for (let i = 0; i < engine.corpses.length; i++) {
+      const c = engine.corpses[i];
+      if (visible(c, 120)) this.drawCorpse(ctx, c, t);
     }
 
     // 3. Ground Loot + Vertical Light Beams (reusing buffer to avoid per-frame allocations)
@@ -602,6 +688,13 @@ export class MoyuRenderer {
       }
     }
 
+    for (let i = 0; i < engine.summons.length; i++) {
+      const s = engine.summons[i];
+      if (visible(s, 140)) {
+        drawList.push({ y: s.y, kind: 6, ref: s });
+      }
+    }
+
     drawList.push({ y: engine.hero.y, kind: 5 });
 
     drawList.sort((a, b) => {
@@ -615,9 +708,10 @@ export class MoyuRenderer {
       const item = drawList[i];
       if (item.kind === 0) this.drawProp(ctx, item.ref, t);
       else if (item.kind === 1) this.drawNpc(ctx, item.ref, t, item.guided, stageGuide.badge);
-      else if (item.kind === 2) this.drawMonster(ctx, item.ref, item.selected, t);
+      else if (item.kind === 2) this.drawMonster(ctx, item.ref, item.selected, t, clockNow);
       else if (item.kind === 3) this.drawRival(ctx, item.ref, t);
       else if (item.kind === 4) this.drawDeployedPet(ctx, item.ref, t);
+      else if (item.kind === 6) this.drawSummon(ctx, item.ref, t);
       else this.drawHero(ctx, engine, t, warrior);
     }
 
@@ -726,6 +820,48 @@ export class MoyuRenderer {
         ctx.fillStyle = '#fff1f2';
         ctx.beginPath();
         ctx.arc(4, 0, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'scythe') {
+        // Spinning Giant Spectral Bone Scythe Boomerang!
+        ctx.translate(p.x, p.y);
+        ctx.rotate(t * 22 + p.id);
+        const sGlow = this.getGlowSprite('#2dd4bf');
+        if (sGlow) ctx.drawImage(sGlow, -42, -42, 84, 84);
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius * 0.92, -0.4, Math.PI * 1.15);
+        ctx.stroke();
+        ctx.strokeStyle = '#5eead4';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius * 0.98, -0.35, Math.PI * 1.05);
+        ctx.stroke();
+        ctx.fillStyle = '#ecfeff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'soul') {
+        // Ghostly Necromantic Soul Wisp Bolt!
+        const ang = Math.atan2(p.ty - p.y, p.tx - p.x);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+        const tail = ctx.createLinearGradient(-32, 0, 8, 0);
+        tail.addColorStop(0, 'rgba(45,212,191,0)');
+        tail.addColorStop(0.55, p.color + 'cc');
+        tail.addColorStop(1, '#ffffff');
+        ctx.strokeStyle = tail;
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-32, 0);
+        ctx.lineTo(6, 0);
+        ctx.stroke();
+        const sGlow = this.getGlowSprite(p.color);
+        if (sGlow) ctx.drawImage(sGlow, -18, -18, 36, 36);
+        ctx.fillStyle = '#f0fdfa';
+        ctx.beginPath();
+        ctx.arc(4, 0, 4.4, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const orbGlow = this.getGlowSprite(p.color);
@@ -1317,6 +1453,7 @@ export class MoyuRenderer {
   private drawHero(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, t: number, warrior?: WarriorView) {
     const hero = engine.hero;
     const classDef = HERO_CLASSES[hero.classId];
+    const activeSkin = getActiveSkin(hero.classId, engine.journal.skinId);
     const isXp = engine.now() < hero.xpActiveUntil;
     const fusedPets = engine.eudemons.filter((p) => p.state === 'fused' && !p.isDead);
     const maxSoul = Math.max(...Object.values(hero.equipment).map((e) => e.soulLevel));
@@ -1332,9 +1469,12 @@ export class MoyuRenderer {
     const comboStep = hero.attackAnimCombo || 0;
     const strideFrame = hero.isMoving && Math.sin(hero.animPhase) > 0;
 
-    const standSprite = this.sprites.get(`hero_${hero.classId}`);
-    const walkSprite = this.sprites.get(`hero_${hero.classId}_walk`) || standSprite;
-    const atkSprite = this.sprites.get(`hero_${hero.classId}_atk`) || standSprite;
+    const standRaw = this.sprites.get(`hero_${hero.classId}`);
+    const walkRaw = this.sprites.get(`hero_${hero.classId}_walk`) || standRaw;
+    const atkRaw = this.sprites.get(`hero_${hero.classId}_atk`) || standRaw;
+    const standSprite = this.getSkinnedSprite(`hero_${hero.classId}`, standRaw, activeSkin.spriteFilter);
+    const walkSprite = this.getSkinnedSprite(`hero_${hero.classId}_walk`, walkRaw, activeSkin.spriteFilter);
+    const atkSprite = this.getSkinnedSprite(`hero_${hero.classId}_atk`, atkRaw, activeSkin.spriteFilter);
 
     let lungeDist = 0;
     let bodyTilt = 0;
@@ -1629,16 +1769,23 @@ export class MoyuRenderer {
     ctx.globalCompositeOperation = 'lighter';
 
     const auraRadius = isXp ? 66 : maxSoul >= 12 ? 56 : maxSoul >= 9 ? 48 : 42;
-    const auraColor = isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : maxSoul >= 9 ? '#c084fc' : classDef.accentColor;
+    const auraColor = isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : maxSoul >= 9 ? '#c084fc' : activeSkin.auraColor || classDef.accentColor;
 
-    const footGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, auraRadius);
-    footGrad.addColorStop(0, auraColor + '55');
-    footGrad.addColorStop(0.7, auraColor + '22');
-    footGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = footGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, auraRadius, 0, Math.PI * 2);
-    ctx.fill();
+    const footGlow = this.getGlowSprite(auraColor);
+    if (footGlow) {
+      ctx.globalAlpha = 0.42;
+      ctx.drawImage(footGlow, -auraRadius, -auraRadius, auraRadius * 2, auraRadius * 2);
+      ctx.globalAlpha = 1;
+    } else {
+      const footGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, auraRadius);
+      footGrad.addColorStop(0, auraColor + '55');
+      footGrad.addColorStop(0.7, auraColor + '22');
+      footGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = footGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.rotate(t * (isXp ? 2.4 : 1.0));
     ctx.strokeStyle = auraColor;
@@ -1696,7 +1843,7 @@ export class MoyuRenderer {
     const wingTier = isXp || maxSoul >= 10 || hero.battlePower >= 140 ? 3 : maxSoul >= 5 || hero.battlePower >= 45 ? 2 : 1;
     const wingFlare = isAttacking && actionKind === 'xp' ? 1.48 : isAttacking ? 1.14 : 1;
     const flap = Math.sin(t * (isAttacking ? 12.0 : 5.0)) * (isAttacking ? 0.24 : 0.14);
-    const wingColor = engine.progress.wings>=8 ? '#8be9ff' : isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : classDef.wingColor;
+    const wingColor = engine.progress.wings>=8 ? '#8be9ff' : isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : activeSkin.wingColor || classDef.wingColor;
 
     ctx.save();
     ctx.translate(0, -68 - strideBob);
@@ -1795,9 +1942,21 @@ export class MoyuRenderer {
         actionP,
         comboStep,
         faceLeft,
-        classDef.accentColor,
+        activeSkin.accentColor || classDef.accentColor,
         strideBob + mountElevation
       );
+    }
+
+    // 4.5 Immortal Aegis Legendary Golden Shield Dome
+    if (engine.heroWard > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, -56 - strideBob, 42 + Math.sin(t * 7) * 2, 58 + Math.sin(t * 7) * 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 5. Fused Eudemon Orbiting Spirit Orbs
@@ -1852,6 +2011,11 @@ export class MoyuRenderer {
     ctx.fillRect(-barW / 2 - 1, topY + 3, barW + 2, 6);
     ctx.fillStyle = '#dc2626';
     ctx.fillRect(-barW / 2, topY + 4, barW * Math.max(0, hero.hp / hero.maxHp), 4);
+    if (engine.heroWard > 0) {
+      const wardRatio = Math.min(1, engine.heroWard / Math.max(1, hero.maxHp));
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(-barW / 2, topY + 2, barW * wardRatio, 2.5);
+    }
 
     fusedPets.forEach((fp, i) => {
       const y = topY + 10 + i * 4;
@@ -1860,6 +2024,203 @@ export class MoyuRenderer {
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(-barW / 2, y + 0.5, barW * Math.max(0, fp.hp / fp.maxHp), 2.5);
     });
+
+    ctx.restore();
+  }
+
+  private drawInteractable(ctx: CanvasRenderingContext2D, item: WorldInteractable, t: number) {
+    const isChest = item.kind === 'chest_secret';
+    const isFury = item.kind === 'shrine_fury';
+    const color = isChest ? '#fde047' : isFury ? '#f97316' : '#34d399';
+    const pulse = 0.72 + Math.sin(t * 4.5 + item.x) * 0.28;
+    const bob = Math.sin(t * 3.2) * 4;
+
+    ctx.save();
+    ctx.translate(item.x, item.y);
+
+    // Tall vertical beacon beam using cached beam sprite
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.42 * pulse;
+    const beam = this.getBeamSprite(color);
+    if (beam) ctx.drawImage(beam, -16, -150, 32, 150);
+    ctx.restore();
+
+    // Ground rune halo
+    ctx.save();
+    ctx.scale(1, 0.52);
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = this.getGlowSprite(color);
+    if (glow) {
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(glow, -40, -40, 80, 80);
+    }
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.rotate(t * 1.4);
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pedestal / Chest silhouette
+    if (isChest) {
+      ctx.fillStyle = '#5c3317';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-18, -26 + bob * 0.3, 36, 24, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(-18, -16 + bob * 0.3, 36, 4);
+      ctx.fillRect(-4, -19 + bob * 0.3, 8, 9);
+    } else {
+      // Gothic Shrine Obelisk + Levitating Crystal
+      ctx.fillStyle = '#251c33';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(-9, -46);
+      ctx.lineTo(9, -46);
+      ctx.lineTo(14, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, -72 + bob);
+      ctx.lineTo(10, -56 + bob);
+      ctx.lineTo(0, -44 + bob);
+      ctx.lineTo(-10, -56 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Overhead interactive prompt
+    const topY = isChest ? -38 : -84 + bob;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.94)';
+    ctx.font = '800 12px "Noto Serif SC", serif';
+    const label = `${isChest ? '🎁' : '⛩'} ${item.name}`;
+    ctx.strokeText(label, 0, topY);
+    ctx.fillStyle = color;
+    ctx.fillText(label, 0, topY);
+    ctx.font = '700 9.5px "Noto Serif SC", serif';
+    ctx.strokeText('[触碰 / 点击开启]', 0, topY + 13);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText('[触碰 / 点击开启]', 0, topY + 13);
+
+    ctx.restore();
+  }
+
+  private drawCorpse(ctx: CanvasRenderingContext2D, c: CorpseNode, t: number) {
+    const fade = Math.min(1, c.life / 3);
+    const pulse = 0.65 + 0.35 * Math.sin(t * 5.2 + c.x * 0.05);
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.globalAlpha = fade;
+
+    ctx.save();
+    ctx.scale(1, 0.52);
+    ctx.globalCompositeOperation = 'lighter';
+    const r = c.radius * (1.25 + pulse * 0.25);
+    const cGlow = this.getGlowSprite(c.bossCorpse ? '#c084fc' : '#2dd4bf');
+    if (cGlow) {
+      ctx.globalAlpha = fade * 0.6;
+      ctx.drawImage(cGlow, -r, -r, r * 2, r * 2);
+      ctx.globalAlpha = fade;
+    }
+    ctx.strokeStyle = c.bossCorpse ? '#c084fc' : '#2dd4bf';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.ellipse(-4, -1, 7, 3, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(5, 1, 6, 2.5, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(0, -6, c.bossCorpse ? 6.5 : 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#14b8a6';
+    ctx.fillRect(-2.5, -7, 1.8, 1.8);
+    ctx.fillRect(0.9, -7, 1.8, 1.8);
+
+    ctx.globalCompositeOperation = 'lighter';
+    const wy = -14 - Math.sin(t * 4 + c.y) * 5;
+    const wg = this.getGlowSprite(c.bossCorpse ? '#c084fc' : '#2dd4bf');
+    if (wg) ctx.drawImage(wg, -13, wy - 13, 26, 26);
+
+    ctx.restore();
+  }
+
+  private drawSummon(ctx: CanvasRenderingContext2D, s: SummonEntity, t: number) {
+    const faceLeft = this.resolveFaceLeft(s.id, s.facing);
+    const bob = Math.abs(Math.sin(s.animPhase)) * (s.kind === 'bone_mage' ? 6 : 4);
+    const isReaper = s.kind === 'reaper';
+    const isMage = s.kind === 'bone_mage';
+    const sprite = this.sprites.get(isReaper ? 'boss_lich' : 'mob_wraith');
+    const targetH = isReaper ? 114 : isMage ? 76 : 70;
+
+    ctx.save();
+    ctx.translate(s.x, s.y);
+
+    ctx.save();
+    ctx.scale(1, 0.5);
+    ctx.globalCompositeOperation = 'lighter';
+    const r = isReaper ? 34 : 21;
+    ctx.strokeStyle = s.color + 'cc';
+    ctx.lineWidth = isReaper ? 2.4 : 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(0, 3, isReaper ? 22 : 14, isReaper ? 9 : 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (sprite) {
+      const filter = isReaper
+        ? 'hue-rotate(15deg) saturate(1.45) brightness(1.12)'
+        : isMage
+        ? 'hue-rotate(140deg) saturate(1.35) brightness(1.1)'
+        : 'hue-rotate(85deg) saturate(1.3) brightness(1.12)';
+      const skinned = this.getSkinnedSprite(`summon_${s.kind}`, sprite, filter) || sprite;
+      this.drawAnchoredSprite(ctx, skinned, targetH, {
+        flipX: faceLeft,
+        offsetY: -bob - (isMage ? 8 : 0),
+        glowColor: s.color,
+        glowBlur: isReaper ? 18 : 10,
+        alpha: Math.min(0.95, 0.4 + s.life / 3),
+      });
+    }
+
+    const topY = -targetH - bob - 6;
+    ctx.textAlign = 'center';
+    ctx.font = isReaper ? '800 11px "Noto Serif SC", serif' : '700 9.5px "Noto Serif SC", serif';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+    ctx.strokeText(s.name, 0, topY);
+    ctx.fillStyle = s.color;
+    ctx.fillText(s.name, 0, topY);
+
+    const bw = isReaper ? 48 : 32;
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(-bw / 2, topY + 3, bw, 3.5);
+    ctx.fillStyle = s.color;
+    ctx.fillRect(-bw / 2, topY + 3, bw * Math.max(0, Math.min(1, s.life / s.maxLife)), 3.5);
 
     ctx.restore();
   }
@@ -2008,7 +2369,7 @@ export class MoyuRenderer {
       });
     }
     if (isAttacking) {
-      const rKind = r.classId === 'mage' ? 'cast' : r.classId === 'archer' || r.classId === 'gunner' ? 'shoot' : 'slash';
+      const rKind = r.classId === 'mage' || r.classId === 'necromancer' ? 'cast' : r.classId === 'archer' || r.classId === 'gunner' ? 'shoot' : 'slash';
       drawHeroWeaponMotion(
         ctx,
         r.classId,
@@ -2048,7 +2409,7 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
-  private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity, selected: boolean, t: number) {
+  private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity, selected: boolean, t: number, clockNow = 0) {
     const faceLeft = this.resolveFaceLeft('mob:' + m.id, m.facing);
     const isMoving = Boolean(m.isMoving);
     const bob = isMoving ? Math.abs(Math.sin(m.animPhase)) * (m.isBoss ? 5 : 4) : Math.sin(m.animPhase * 0.45) * 1.4;
@@ -2087,15 +2448,19 @@ export class MoyuRenderer {
       ctx.lineWidth = selected ? 3.2 : 2.5;
       if (m.isBoss) {
         ctx.globalCompositeOperation = 'lighter';
-        const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, m.radius + 30);
-        aura.addColorStop(0, m.color + '55');
-        aura.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = aura;
-        ctx.beginPath();
-        ctx.arc(0, 0, m.radius + 30, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.rotate(-t * 1.1);
+        const bossBroken = Boolean(m.brokenUntil && clockNow < m.brokenUntil);
+        const auraR = m.radius + 30;
+        const bossGlow = this.getGlowSprite(bossBroken ? '#fde047' : m.color);
+        if (bossGlow) {
+          ctx.globalAlpha = bossBroken ? 0.68 : 0.44;
+          ctx.drawImage(bossGlow, -auraR, -auraR, auraR * 2, auraR * 2);
+          ctx.globalAlpha = 1;
+        }
+        if (bossBroken) {
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 3.6;
+        }
+        ctx.rotate(-t * (bossBroken ? 3.2 : 1.1));
         ctx.setLineDash([18, 9]);
       }
       ctx.beginPath();
@@ -2206,8 +2571,9 @@ export class MoyuRenderer {
     ctx.font = m.isBoss ? '900 14.5px "Noto Serif SC", serif' : '700 11.5px "Noto Serif SC", serif';
     ctx.lineWidth = 3.2;
     ctx.strokeStyle = 'rgba(0,0,0,0.95)';
-    if(m.ward||m.effect){
-      const status=[m.ward?'盾 '+Math.ceil(m.ward):'',m.effect?.name].filter(Boolean).join(' · ');
+    const bossBrokenNow = Boolean(m.isBoss && m.brokenUntil && clockNow < m.brokenUntil);
+    if(m.ward||m.effect||bossBrokenNow){
+      const status=[bossBrokenNow?'💥 破防虚弱 +35%':'',m.ward?'盾 '+Math.ceil(m.ward):'',m.effect?.name].filter(Boolean).join(' · ');
       const y=topY-(m.isBoss?34:15);
       ctx.strokeText(status,0,y);
       ctx.fillStyle='#9feaff';ctx.fillText(status,0,y);
@@ -2240,14 +2606,10 @@ export class MoyuRenderer {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const glowColor = loot.category === 'ms' ? '#fbbf24' : '#fde047';
-      const mg = ctx.createRadialGradient(0, -arcZ - 6, 1, 0, -arcZ - 6, 18);
-      mg.addColorStop(0, '#ffffff');
-      mg.addColorStop(0.45, glowColor + 'cc');
-      mg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = mg;
-      ctx.beginPath();
-      ctx.arc(0, -arcZ - 6, 18, 0, Math.PI * 2);
-      ctx.fill();
+      const mgSprite = this.getGlowSprite(glowColor);
+      if (mgSprite) {
+        ctx.drawImage(mgSprite, -20, -arcZ - 26, 40, 40);
+      }
       ctx.restore();
     }
 
@@ -2259,14 +2621,19 @@ export class MoyuRenderer {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const pulse = 0.8 + Math.sin(t * 6 + loot.x) * 0.2;
-      const grad = ctx.createLinearGradient(0, 0, 0, -beamH);
-      grad.addColorStop(0, '#ffffffdd');
-      grad.addColorStop(0.15, qMeta.color + 'dd');
-      grad.addColorStop(0.6, qMeta.color + '55');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = pulse;
-      ctx.fillStyle = grad;
-      ctx.fillRect(-beamW / 2, -beamH, beamW, beamH);
+      const cachedBeam = this.getBeamSprite(qMeta.color);
+      if (cachedBeam) {
+        ctx.drawImage(cachedBeam, -beamW / 2, -beamH, beamW, beamH);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 0, -beamH);
+        grad.addColorStop(0, '#ffffffdd');
+        grad.addColorStop(0.15, qMeta.color + 'dd');
+        grad.addColorStop(0.6, qMeta.color + '55');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-beamW / 2, -beamH, beamW, beamH);
+      }
 
       ctx.scale(1, 0.55);
       const rgSprite = this.getGlowSprite(qMeta.color);
@@ -2989,6 +3356,55 @@ export class MoyuRenderer {
       ctx.arc(0, 0, s.radius * (0.28 + progress * 0.85), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    } else if (s.kind === 'corpse_nova') {
+      ctx.save();
+      ctx.scale(1, 0.58);
+      const r = s.radius * (0.25 + progress * 0.92);
+      const cGlow = this.getGlowSprite(s.color);
+      if (cGlow) {
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.drawImage(cGlow, -r, -r, r * 2, r * 2);
+      }
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 10 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 4.5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.76, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8 + progress * 1.4;
+        const d1 = r * 0.4;
+        const d2 = r * 1.04;
+        ctx.strokeStyle = i % 2 === 0 ? '#e2e8f0' : s.color;
+        ctx.lineWidth = 3 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * d1, Math.sin(a) * d1);
+        ctx.lineTo(Math.cos(a) * d2, Math.sin(a) * d2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (s.kind === 'soul_ring') {
+      ctx.save();
+      ctx.scale(1, 0.56);
+      const r = s.radius * (0.3 + progress * 0.85);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 5.5 * alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = s.secondaryColor;
+      ctx.lineWidth = 2.6 * alpha;
+      ctx.setLineDash([12, 8]);
+      ctx.rotate(progress * 3.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     } else if (s.kind === 'ring') {
       ctx.scale(1, 0.6);
       const r = s.radius * (0.3 + progress * 0.85);
@@ -3114,12 +3530,70 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
-  private drawBossTelegraph(ctx: CanvasRenderingContext2D, tg: BossTelegraph) {
+  private drawBossTelegraph(ctx: CanvasRenderingContext2D, tg: BossTelegraph, t: number) {
     const pct = Math.min(1, tg.elapsed / Math.max(0.01, tg.duration));
     ctx.save();
     ctx.translate(tg.x, tg.y);
 
-    if (tg.kind === 'circle') {
+    if (tg.kind === 'donut') {
+      const inner = tg.innerRadius ?? tg.radius * 0.42;
+      const curR = inner + (tg.radius - inner) * pct;
+
+      // Danger ring fill (evenodd annulus leaves safe eye clean)
+      ctx.fillStyle = tg.color + '28';
+      ctx.beginPath();
+      ctx.arc(0, 0, tg.radius, 0, Math.PI * 2);
+      ctx.arc(0, 0, inner, 0, Math.PI * 2, true);
+      ctx.fill('evenodd');
+
+      // Expanding detonation progress ring
+      ctx.fillStyle = tg.color + '5a';
+      ctx.beginPath();
+      ctx.arc(0, 0, curR, 0, Math.PI * 2);
+      ctx.arc(0, 0, inner, 0, Math.PI * 2, true);
+      ctx.fill('evenodd');
+
+      // Outer danger border
+      ctx.strokeStyle = tg.color;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, tg.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner safe-eye dashed green-cyan ring
+      ctx.save();
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, inner, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Optional inward vortex streaks if pullStrength active
+      if (tg.pullStrength) {
+        ctx.strokeStyle = '#fef08a99';
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 6; i++) {
+          const a = t * 3.2 + (i * Math.PI) / 3;
+          const rStart = tg.radius * (0.95 - ((t * 0.9 + i * 0.17) % 0.65));
+          const rEnd = Math.max(inner * 0.5, rStart - 42);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * rStart, Math.sin(a) * rStart);
+          ctx.lineTo(Math.cos(a + 0.25) * rEnd, Math.sin(a + 0.25) * rEnd);
+          ctx.stroke();
+        }
+      }
+
+      ctx.font = '900 11.5px "Noto Serif SC", serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      const ringText = `⚠ ${tg.label}（贴内圈安全）`;
+      ctx.strokeText(ringText, 0, -inner - 10);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(ringText, 0, -inner - 10);
+    } else if (tg.kind === 'circle') {
       // Outer danger ring
       ctx.fillStyle = tg.color + '24';
       ctx.strokeStyle = tg.color;
@@ -3135,14 +3609,30 @@ export class MoyuRenderer {
       ctx.arc(0, 0, tg.radius * pct, 0, Math.PI * 2);
       ctx.fill();
 
+      // Rotating vortex gravity streams when pulling
+      if (tg.pullStrength) {
+        ctx.strokeStyle = '#fef08acc';
+        ctx.lineWidth = 1.8;
+        for (let i = 0; i < 6; i++) {
+          const a = t * 4.0 + (i * Math.PI) / 3;
+          const r1 = tg.radius * (0.96 - ((t * 1.1 + i * 0.16) % 0.72));
+          const r2 = Math.max(12, r1 - 38);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+          ctx.lineTo(Math.cos(a + 0.32) * r2, Math.sin(a + 0.32) * r2);
+          ctx.stroke();
+        }
+      }
+
       // Warning text
       ctx.font = '900 12px "Noto Serif SC", serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-      ctx.strokeText(`⚠ ${tg.label}`, 0, 4);
+      const tag = tg.pullStrength ? `🌀 ${tg.label}` : `⚠ ${tg.label}`;
+      ctx.strokeText(tag, 0, 4);
       ctx.fillStyle = '#fef08a';
-      ctx.fillText(`⚠ ${tg.label}`, 0, 4);
+      ctx.fillText(tag, 0, 4);
     } else if (tg.kind === 'cone') {
       const half = tg.coneHalfAngle ?? 0.6;
       ctx.fillStyle = tg.color + '26';
@@ -3161,8 +3651,18 @@ export class MoyuRenderer {
       ctx.arc(0, 0, tg.radius * pct, tg.angle - half, tg.angle + half);
       ctx.closePath();
       ctx.fill();
+
+      const lx = Math.cos(tg.angle) * (tg.radius * 0.56);
+      const ly = Math.sin(tg.angle) * (tg.radius * 0.56);
+      ctx.font = '900 11.5px "Noto Serif SC", serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.strokeText(`⚠ ${tg.label}`, lx, ly);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(`⚠ ${tg.label}`, lx, ly);
     } else {
-      // Line beam telegraph
+      // Line beam / charge-slam telegraph
       const halfW = (tg.width ?? 86) / 2;
       ctx.rotate(tg.angle);
       ctx.fillStyle = tg.color + '26';
@@ -3173,6 +3673,20 @@ export class MoyuRenderer {
 
       ctx.fillStyle = tg.color + '58';
       ctx.fillRect(0, -halfW, tg.radius * pct, halfW * 2);
+
+      // Animated directional chevrons for boss charge-slam telegraphs
+      if (tg.chargeToEnd) {
+        ctx.strokeStyle = '#fef08add';
+        ctx.lineWidth = 2.6;
+        const offset = (t * 240) % 52;
+        for (let cx = 24 + offset; cx < tg.radius - 20; cx += 52) {
+          ctx.beginPath();
+          ctx.moveTo(cx - 12, -halfW * 0.48);
+          ctx.lineTo(cx + 6, 0);
+          ctx.lineTo(cx - 12, halfW * 0.48);
+          ctx.stroke();
+        }
+      }
     }
 
     ctx.restore();
@@ -3252,6 +3766,40 @@ export class MoyuRenderer {
         ctx.save();
         ctx.globalAlpha = isXpActive ? pulse + 0.06 : pulse;
         ctx.drawImage(xpVig, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
+
+    if (engine.slowMoTimer > 0 && engine.slowMoDuration > 0 && !engine.death) {
+      const p = 1 - engine.slowMoTimer / engine.slowMoDuration;
+      const intensity = Math.sin(Math.min(1, p) * Math.PI);
+      const vig = this.getVignetteCanvas('slowmo_vig', 0.34, 'rgba(251, 191, 36, 0.65)', 'rgba(15, 6, 22, 0.78)');
+      if (vig) {
+        ctx.save();
+        ctx.globalAlpha = 0.78 * intensity;
+        ctx.drawImage(vig, 0, 0, w, h);
+        ctx.restore();
+      }
+      const barH = Math.round(Math.min(34, h * 0.055) * intensity);
+      if (barH > 0) {
+        ctx.fillStyle = 'rgba(5, 3, 10, 0.92)';
+        ctx.fillRect(0, 0, w, barH);
+        ctx.fillRect(0, h - barH, w, barH);
+        ctx.fillStyle = `rgba(253, 224, 71, ${(0.55 * intensity).toFixed(3)})`;
+        ctx.fillRect(0, barH, w, 1.5);
+        ctx.fillRect(0, h - barH - 1.5, w, 1.5);
+      }
+      if (engine.slowMoFocus) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, intensity * 1.4);
+        ctx.textAlign = 'center';
+        ctx.font = '900 18px "Noto Serif SC", "Cinzel", serif';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+        const caption = `✦ 终结斩杀 · ${engine.slowMoFocus.name} ✦`;
+        ctx.strokeText(caption, w / 2, barH + 34);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(caption, w / 2, barH + 34);
         ctx.restore();
       }
     }

@@ -485,6 +485,97 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
       },
     ],
   },
+  necromancer: {
+    id: 'necromancer',
+    name: '死灵师',
+    title: '冥渊唤魔',
+    subtitle: '骸骨军团 · 连锁尸爆',
+    description:
+      '执掌卡诺萨冥界禁术的亡灵君主。可召唤骸骨战士与骨法师组成不死大军冲锋围剿，更可将战死魔怪的残骸连环引爆，清屏爆发与BOSS持续压制兼具。',
+    portrait: './assets/hero_necromancer.webp',
+    accentColor: '#2dd4bf',
+    wingColor: '#a855f7',
+    baseHp: 800,
+    baseMp: 540,
+    basePatk: 45,
+    baseMatk: 108,
+    basePdef: 38,
+    baseMdef: 54,
+    attackRange: 255,
+    moveSpeed: 238,
+    starterEudemonId: 'shadow_dragon',
+    masteryTitle: '冥界亡灵天灾',
+    skills: [
+      {
+        id: 'n_summon',
+        key: '1',
+        name: '骸骨大军召唤',
+        shortName: '骸骨召唤',
+        description: '从冥界唤起 2 名骸骨战士/骨法师并肩作战（上限 4 名，XP觉醒 6 名）；满编时触发 5 秒亡灵狂暴并释放冥火新星！',
+        mpCost: 18,
+        cooldown: 3.2,
+        range: 260,
+        damageMult: 1.28,
+        hits: 2,
+        aoeRadius: 155,
+        isXp: false,
+        color: '#2dd4bf',
+        secondaryColor: '#a855f7',
+        visual: 'necro_summon',
+      },
+      {
+        id: 'n_corpse_blast',
+        key: '2',
+        name: '连锁骸骨尸爆',
+        shortName: '连锁尸爆',
+        description: '引爆目标区域最多 5 具敌人残骸引发连环幽冥爆破（每具 2.35 倍范围伤）；若无残骸则直接凝结幽冥魂核爆裂并生成残骸！',
+        mpCost: 28,
+        cooldown: 3.4,
+        range: 320,
+        damageMult: 2.35,
+        hits: 3,
+        aoeRadius: 175,
+        isXp: false,
+        color: '#a855f7',
+        secondaryColor: '#2dd4bf',
+        visual: 'corpse_blast',
+      },
+      {
+        id: 'n_soul_scythe',
+        key: '3',
+        name: '噬魂回旋骨镰',
+        shortName: '噬魂骨镰',
+        description: '掷出巨型幽绿骨镰贯穿直列敌阵并聚拢强敌，附带 20% 魂力吸血，死于骨镰的敌人直接化作骸骨战士！',
+        mpCost: 42,
+        cooldown: 5.2,
+        range: 340,
+        damageMult: 3.25,
+        hits: 2,
+        aoeRadius: 120,
+        isXp: false,
+        color: '#14b8a6',
+        secondaryColor: '#c084fc',
+        visual: 'soul_scythe',
+      },
+      {
+        id: 'n_xp',
+        key: 'Space',
+        name: 'XP · 亡灵天灾',
+        shortName: 'XP天灾',
+        description: '展开冥渊召唤法阵补满骸骨军团并唤出「深渊死神收割者」助战 16 秒，同时对全屏敌军降下灵魂风暴与连锁尸爆！',
+        mpCost: 0,
+        cooldown: 3.0,
+        range: 460,
+        damageMult: 4.35,
+        hits: 3,
+        aoeRadius: 460,
+        isXp: true,
+        color: '#2dd4bf',
+        secondaryColor: '#a855f7',
+        visual: 'xp_necro',
+      },
+    ],
+  },
 };
 
 export const EUDEMON_SPECIES: Record<string, EudemonSpecies> = {
@@ -852,6 +943,8 @@ export function createStarterEquipment(classId: HeroClassId): Record<EquipSlot, 
       ? '苍穹逐风长弓'
       : classId === 'gunner'
       ? '双子魔导左轮'
+      : classId === 'necromancer'
+      ? '冥河骸骨魔镰'
       : '暗夜绯红魔爪';
   const armorName =
     classId === 'warrior'
@@ -862,6 +955,8 @@ export function createStarterEquipment(classId: HeroClassId): Record<EquipSlot, 
       ? '翡翠圣羽猎装'
       : classId === 'gunner'
       ? '暗夜猎魔风衣'
+      : classId === 'necromancer'
+      ? '亡灵君王长袍'
       : '血族伯爵礼甲';
 
   return {
@@ -3002,6 +3097,7 @@ export const RIVAL_PROFILES: RivalProfile[] = [
   { name: '暗夜血姬', classId: 'vampire', nobilityRank: 3, petSpeciesId: 'shuangfang', petName: '圣盾·双防' },
   { name: '苍穹逐风', classId: 'archer', nobilityRank: 4, petSpeciesId: 'kailong', petName: '圣骑·凯隆' },
   { name: '黑曜枪皇', classId: 'gunner', nobilityRank: 5, petSpeciesId: 'shadow_dragon', petName: '魅影冥龙' },
+  { name: '冥河唤魔', classId: 'necromancer', nobilityRank: 5, petSpeciesId: 'shadow_dragon', petName: '魅影冥龙', isRedName: true },
 ];
 
 export const RIVAL_SANCTUARY_QUOTES = [

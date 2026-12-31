@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getNobilityTierByScore, NOBILITY_TIERS } from '../game/data';
 import { UiSnapshot } from '../game/types';
+import { GothicToast } from './GothicControls';
 
 interface Props {
   snap: UiSnapshot;
@@ -10,6 +11,11 @@ interface Props {
 
 export const NobilityModal: React.FC<Props> = ({ snap, onDonate, onClose }) => {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2800);
+    return () => clearTimeout(t);
+  }, [notice]);
   const score = snap.hero.nobilityScore || 0;
   const currentTier = getNobilityTierByScore(score);
   const nextTier = NOBILITY_TIERS.find((t) => t.rank === currentTier.rank + 1) || null;
@@ -63,21 +69,7 @@ export const NobilityModal: React.FC<Props> = ({ snap, onDonate, onClose }) => {
           </button>
         </div>
 
-        {notice && (
-          <div
-            style={{
-              padding: '7px 14px',
-              background: notice.ok ? 'rgba(22,101,52,0.45)' : 'rgba(153,27,27,0.5)',
-              borderBottom: `1px solid ${notice.ok ? '#4ade80' : '#f87171'}`,
-              fontSize: 12.5,
-              fontWeight: 700,
-              color: notice.ok ? '#bbf7d0' : '#fecaca',
-            }}
-          >
-            {notice.ok ? '✦ ' : '⚠ '}
-            {notice.text}
-          </div>
-        )}
+        <GothicToast text={notice?.text} ok={notice?.ok} onDismiss={() => setNotice(null)} top={54} />
 
         <div className="gothic-scroll" style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Current Status Card */}

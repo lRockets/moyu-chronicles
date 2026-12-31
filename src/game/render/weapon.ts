@@ -191,8 +191,9 @@ export function drawHeroWeaponMotion(
     return;
   }
 
-  // 4. MAGE STYLE A (星穹奥术): Counter-rotating golden astrolabe + cyan-violet star crystal flare
-  if (classId === 'mage') {
+  // 4. MAGE & NECROMANCER: Rotating Arcane Astrolabe / Spectral Soul Sigil & Scythe Wave
+  if (classId === 'mage' || classId === 'necromancer') {
+    const isNecro = classId === 'necromancer';
     const tipX = dir * (20 + Math.sin(p * Math.PI) * 18);
     const tipY = -28 - Math.sin(p * Math.PI) * 16;
     const pulse = Math.sin(p * Math.PI);
@@ -200,10 +201,10 @@ export function drawHeroWeaponMotion(
     ctx.translate(tipX, tipY);
     ctx.globalAlpha = Math.max(0, pulse * 0.96);
 
-    // Outer gilded astrolabe ring
+    // Outer gilded astrolabe / violet necromancy sigil ring
     ctx.save();
     ctx.rotate(-p * Math.PI * 2.2 * dir);
-    ctx.strokeStyle = '#fbbf24';
+    ctx.strokeStyle = isNecro ? '#a855f7' : '#fbbf24';
     ctx.lineWidth = 1.8;
     ctx.setLineDash([10, 5]);
     ctx.beginPath();
@@ -211,10 +212,10 @@ export function drawHeroWeaponMotion(
     ctx.stroke();
     ctx.restore();
 
-    // Inner cyan-violet arcane sigil ring
+    // Inner cyan-violet arcane / emerald spectral sigil ring
     ctx.save();
     ctx.rotate(p * Math.PI * 3.4 * dir);
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = isNecro ? '#2dd4bf' : '#38bdf8';
     ctx.lineWidth = 2.2;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -222,10 +223,10 @@ export function drawHeroWeaponMotion(
     ctx.stroke();
     ctx.restore();
 
-    // Star-crystal 4-point gleam + radial bloom
+    // Star-crystal / soul-flame bloom
     const flare = ctx.createRadialGradient(0, 0, 2, 0, 0, 26 * pulse + 4);
     flare.addColorStop(0, '#ffffff');
-    flare.addColorStop(0.4, '#38bdf8');
+    flare.addColorStop(0.4, isNecro ? '#2dd4bf' : '#38bdf8');
     flare.addColorStop(0.75, '#a855f7');
     flare.addColorStop(1, 'rgba(56,189,248,0)');
     ctx.fillStyle = flare;

@@ -35,7 +35,14 @@ export default defineConfig({
   plugins: [react(), offlineGame()],
   build: {
     rollupOptions: {
-      output: { manualChunks: { react: ['react','react-dom'], updates: ['./src/updates.ts'] } },
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          updates: ['./src/updates.ts'],
+          'game-data': ['./src/game/data.ts', './src/game/skins.ts', './src/game/equipment/uniques.ts'],
+          'game-renderer': ['./src/game/renderer.ts', './src/game/render/weapon.ts'],
+        },
+      },
     },
   },
   server: {

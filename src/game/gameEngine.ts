@@ -8,6 +8,8 @@ import { computeStageGuide } from './world/guidance';
 import { createJournal, refreshDay, eventId, medals, type Journal } from './quests/journal';
 import { clearHistory, writeSlot } from './save/backups';
 import { rollGear, salvageValue } from './equipment/drops';
+import { getActiveUniques, rollUniqueEffect, supportsUniqueEffect, UNIQUE_EFFECTS, type EquipUniqueId } from './equipment/uniques';
+import { getActiveSkin, isSkinUnlocked, SKIN_BY_ID } from './skins';
 import { Navigation } from './world/navigation';
 import { ParticlePool } from './core/particles';
 import { BattleMeter, makeElite } from './combat/encounters';
@@ -44,6 +46,7 @@ import {
   recalcEudemonStats,
 } from './eudemonSystem';
 import {
+  ActiveBuffSnapshot,
   ActiveQuestSnapshot,
   Afterimage,
   BagItem,
@@ -52,6 +55,8 @@ import {
   BossTelegraph,
   CharacterSlotSummary,
   ChatMessage,
+  CombatRecap,
+  CorpseNode,
   EquipmentItem, EquipSlot,
   Eudemon,
   EvolutionResult,
@@ -73,7 +78,9 @@ import {
   SkillDef,
   SlashEffect,
   SpeechBubble,
+  SummonEntity,
   UiSnapshot,
+  WorldInteractable,
 } from './types';
 
 const LEGACY_SAVE_KEY = 'moyu_chronicles_save_v1';
@@ -105,6 +112,10 @@ const HERO_DEATH_EPITAPHS: Record<HeroClassId, string[]> = {
     '枪膛余温犹在暗夜，硝烟散尽必将重鸣。',
     '弹尽炮冷犹立战阵，猎魔枪魂永不熄灭。',
   ],
+  necromancer: [
+    '骸骨暂归沉寂冥土，亡灵君王必将再度复苏。',
+    '灵魂之火虽黯未灭，幽冥大军仍候主宰号令。',
+  ],
 };
 
 const NPC_QUOTES: Record<string, string[]> = {
@@ -130,6 +141,38 @@ export class MoyuGameEngine {
   public speechBubbles: SpeechBubble[] = [];
   public groundLoot: GroundLoot[] = [];
   public projectiles: Projectile[] = [];
+  public summons: SummonEntity[] = [];
+  public corpses: CorpseNode[] = [];
+  public worldInteractables: WorldInteractable[] = [];
+  public heroWard = 0;
+  public xpDurationMs = 12000;
+  public shrineFuryUntil = 0;
+  public towerClearRecap: { floor: number; isFirst: boolean; rewards: string; recap: CombatRecap } | null = null;
+  public slowMoTimer = 0;
+  public slowMoDuration = 0;
+  public slowMoScale = 1;
+  public slowMoFocus: { x: number; y: number; name: string } | null = null;
+  private uniqueCds: Partial<Record<EquipUniqueId, number>> = {};
+  private arcaneSurgeUntil = 0;
+  private warpathMoveTime = 0;
+  private warpathReady = false;
+  private necroBasicHits = 0;
+  private currentSkillTag: string | null = null;
+  private recapStats = {
+    basicDamage: 0,
+    skillDamage: 0,
+    xpDamage: 0,
+    petDamage: 0,
+    uniqueDamage: 0,
+    bySkill: {} as Record<string, number>,
+    maxSingleHit: 0,
+    maxSingleHitLabel: '普攻',
+    hits: 0,
+    crits: 0,
+    damageTaken: 0,
+    healed: 0,
+    uniqueProcs: 0,
+  };
   private pool = new ParticlePool();
   public particles = this.pool.active;
   public journal: Journal;
@@ -142,6 +185,7 @@ export class MoyuGameEngine {
     limit: number;
     finished: boolean;
     message: string;
+    recap?: CombatRecap;
   } | null = null;
   public hits: { at: number; source: string; damage: number }[] = [];
   public build!: ReturnType<typeof buildStats>;
@@ -403,6 +447,7 @@ export class MoyuGameEngine {
           slotIndex: i,
           name: payload.hero.name,
           classId: payload.hero.classId,
+          skinId: payload.journal?.skinId,
           level: payload.hero.level,
           battlePower: payload.hero.battlePower,
           nobilityTitle: payload.hero.nobilityTitle || '◇ 见习骑士 ◇',
@@ -844,6 +889,11 @@ export class MoyuGameEngine {
     af.patkPct+=build.attack;
     af.matkPct+=build.attack;
     if(this.hero.classId==='mage'){af.matkPct+=12;af.hpPct+=8;}
+    if(this.hero.classId==='necromancer'){af.matkPct+=10;af.hpPct+=6;}
+    const uniques = getActiveUniques(this.hero.equipment);
+    if (uniques.warpath_momentum) {
+      af.speedPct += uniques.warpath_momentum.divine ? 20 : 14;
+    }
     af.bp+=this.progress.artifact+this.progress.wings+this.progress.mount+this.progress.relics.length*2;
     af.bp += this.journal.known.length * 2;
     this.affixStats = af;
@@ -966,13 +1016,30 @@ export class MoyuGameEngine {
     this.speechBubbles = [];
     if (!keep) this.groundLoot = [];
     this.projectiles = [];
+    this.summons = [];
+    this.corpses = [];
+    this.worldInteractables = [];
+    this.heroWard = 0;
+    this.shrineFuryUntil = 0;
+    this.towerClearRecap = null;
+    this.slowMoTimer = 0;
+    this.slowMoDuration = 0;
+    this.slowMoScale = 1;
+    this.slowMoFocus = null;
+    this.uniqueCds = {};
+    this.arcaneSurgeUntil = 0;
+    this.warpathMoveTime = 0;
+    this.warpathReady = false;
     this.slashes = [];
     this.pool.reset();
     this.floatingTexts = [];
     this.bossBanner = null;
     this.afterimages = [];
     this.comboQueue = [];
-    if (!keep) this.meter = new BattleMeter();
+    if (!keep) {
+      this.meter = new BattleMeter();
+      this.resetRecap();
+    }
 
     let deployIdx = 0;
     this.eudemons.forEach((pet) => {
@@ -1013,13 +1080,645 @@ export class MoyuGameEngine {
 
   private updateDynamicBgm() {
     if (MAPS[this.mapId].isSafeZone) {
-      sound.setBgmTrack('sanctuary');
+      sound.setBgmContext({ track: 'sanctuary', inCombat: false, bossEnraged: false });
       return;
     }
-    const nearBoss = this.monsters.some(
-      (m) => m.isBoss && Math.hypot(m.x - this.hero.x, m.y - this.hero.y) < 460
+    const boss = this.monsters.find(
+      (m) => m.isBoss && Math.hypot(m.x - this.hero.x, m.y - this.hero.y) < 480
     );
-    sound.setBgmTrack(nearBoss ? 'boss' : 'wild');
+    const inCombat = this.now() - this.lastCombatAt < 4500 || this.monsters.some((m) => m.aiState === 'chase');
+    sound.setBgmContext({
+      track: boss ? 'boss' : 'wild',
+      inCombat,
+      bossEnraged: Boolean(boss?.enraged),
+    });
+  }
+
+  public dismissTowerRecap() {
+    this.towerClearRecap = null;
+    this.emitUiSnapshot(true);
+  }
+
+  public getActiveBuffs(now = this.now()): ActiveBuffSnapshot[] {
+    const buffs: ActiveBuffSnapshot[] = [];
+    if (now < this.hero.xpActiveUntil) {
+      buffs.push({
+        id: 'xp_awaken',
+        icon: '🔥',
+        label: 'XP觉醒',
+        color: '#fde047',
+        detail: '全攻击 +65%、攻速/移速/冷却全面爆发',
+        remainSec: Math.ceil((this.hero.xpActiveUntil - now) / 1000),
+      });
+    }
+    if (now < this.shrineFuryUntil) {
+      buffs.push({
+        id: 'shrine_fury',
+        icon: '⛩',
+        label: '狂怒祭坛',
+        color: '#f97316',
+        detail: '神龛祝福：全伤害 +28%、暴击率 +18%',
+        remainSec: Math.ceil((this.shrineFuryUntil - now) / 1000),
+      });
+    }
+    if (this.heroWard > 0) {
+      buffs.push({
+        id: 'hero_ward',
+        icon: '🛡',
+        label: `圣盾 ${Math.round(this.heroWard)}`,
+        color: '#fde047',
+        detail: '不灭圣盾吸收后续受到的所有伤害',
+      });
+    }
+    const uniques = getActiveUniques(this.hero.equipment);
+    if (uniques.arcane_surge && now < this.arcaneSurgeUntil) {
+      buffs.push({
+        id: 'arcane_surge',
+        icon: '✨',
+        label: '下击必暴',
+        color: '#60a5fa',
+        detail: `秘法涌动：下一次攻击必定暴击并附带 +${uniques.arcane_surge.divine ? 28 : 18}% 爆伤`,
+        remainSec: Math.ceil((this.arcaneSurgeUntil - now) / 1000),
+      });
+    }
+    if (uniques.warpath_momentum && this.warpathReady && now >= (this.uniqueCds.warpath_momentum || 0)) {
+      buffs.push({
+        id: 'warpath_ready',
+        icon: '🔥',
+        label: '踏焰就绪',
+        color: '#fb923c',
+        detail: '踏焰冲锋靴：下一次命中将引爆烈焰范围冲击波',
+      });
+    }
+    if (uniques.blood_frenzy) {
+      const th = uniques.blood_frenzy.divine ? 10 : 15;
+      if ((this.hero.comboCount || 0) >= th) {
+        buffs.push({
+          id: 'blood_frenzy',
+          icon: '🩸',
+          label: '嗜血狂热',
+          color: '#ef4444',
+          detail: `狂战嗜血冠：暴击 +${uniques.blood_frenzy.divine ? 18 : 14}%、伤害 +${uniques.blood_frenzy.divine ? 18 : 12}%`,
+        });
+      }
+    }
+    return buffs;
+  }
+
+  private ensureItemUid(eq: EquipmentItem): string {
+    if (!eq.uid) {
+      eq.uid = `eq_${Date.now().toString(36)}_${(this.idCounter++).toString(36)}`;
+    }
+    return eq.uid;
+  }
+
+  public saveLoadoutPreset(idx: 0 | 1, customName?: string): { ok: boolean; message: string } {
+    const presets = [...(this.journal.presets || [null, null])];
+    while (presets.length < 2) presets.push(null);
+    const defaultName = idx === 0 ? '方案一 · 清图速刷' : '方案二 · BOSS攻坚';
+    const itemUids: Partial<Record<EquipSlot, string>> = {};
+    for (const [slot, eq] of Object.entries(this.hero.equipment) as Array<[EquipSlot, EquipmentItem]>) {
+      itemUids[slot] = this.ensureItemUid(eq);
+    }
+    presets[idx] = {
+      name: (customName || presets[idx]?.name || defaultName).slice(0, 24),
+      itemUids,
+      talents: [...this.journal.talents],
+    };
+    this.journal.presets = presets;
+    sound.playFuse();
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return { ok: true, message: `已保存【${presets[idx]!.name}】（6 件装备与天赋分配）` };
+  }
+
+  public applyLoadoutPreset(idx: 0 | 1): { ok: boolean; message: string } {
+    const preset = this.journal.presets?.[idx];
+    if (!preset) {
+      sound.playError();
+      return { ok: false, message: '该预设槽尚未保存配装方案' };
+    }
+    let swapped = 0;
+    let missing = 0;
+    for (const [slot, targetUid] of Object.entries(preset.itemUids) as Array<[EquipSlot, string]>) {
+      if (!targetUid) continue;
+      if (this.hero.equipment[slot]?.uid === targetUid) continue;
+      const gearIdx = this.journal.gear.findIndex((it) => it.uid === targetUid && it.slot === slot);
+      if (gearIdx >= 0) {
+        const nextItem = this.journal.gear[gearIdx];
+        this.journal.gear[gearIdx] = this.hero.equipment[slot];
+        this.hero.equipment[slot] = nextItem;
+        swapped++;
+        continue;
+      }
+      const resIdx = this.progress.reserve.findIndex((it) => it.uid === targetUid && it.slot === slot);
+      if (resIdx >= 0) {
+        const nextItem = this.progress.reserve[resIdx];
+        this.progress.reserve[resIdx] = this.hero.equipment[slot];
+        this.hero.equipment[slot] = nextItem;
+        swapped++;
+        continue;
+      }
+      missing++;
+    }
+    const maxPts = Math.min(15, 3 + Math.floor(Math.max(0, this.hero.level - 10) / 3));
+    if (preset.talents.reduce((a, b) => a + b, 0) <= maxPts) {
+      this.journal.talents = [...preset.talents];
+    }
+    this.recalcHeroStats();
+    sound.playEvolutionSuccess();
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return {
+      ok: true,
+      message: `已切换至【${preset.name}】（替换 ${swapped} 件${missing ? `，${missing} 件已分解跳过` : ''}）`,
+    };
+  }
+
+  public openAllGearBoxes(): { ok: boolean; message: string; opened: number } {
+    if (this.death) return { ok: false, message: '请先复活', opened: 0 };
+    const total = this.getItemCount('gear_box');
+    if (total <= 0) {
+      sound.playError();
+      return { ok: false, message: '背包中没有【神装秘匣】', opened: 0 };
+    }
+    let opened = 0;
+    let upgradedCount = 0;
+    let uniqueAwakened = 0;
+    for (let i = 0; i < total; i++) {
+      const slots = Object.keys(this.hero.equipment) as EquipSlot[];
+      const upgradable = slots.filter((s) => {
+        const eq = this.hero.equipment[s];
+        return !eq.locked && (eq.quality !== 'divine' || eq.soulLevel < 12);
+      });
+      if (!upgradable.length) break;
+      this.consumeItemFromBag('gear_box', 1);
+      const pick = upgradable[Math.floor(Math.random() * upgradable.length)];
+      const eq = { ...this.hero.equipment[pick] };
+      this.hero.equipment[pick] = eq;
+      const qIdx = QUALITY_ORDER.indexOf(eq.quality);
+      if (qIdx < QUALITY_ORDER.length - 1) eq.quality = QUALITY_ORDER[qIdx + 1];
+      if (supportsUniqueEffect(eq.quality) && !eq.uniqueEffect) {
+        eq.uniqueEffect = rollUniqueEffect(pick);
+        uniqueAwakened++;
+      }
+      eq.soulLevel = Math.min(12, eq.soulLevel + (Math.random() < 0.5 ? 2 : 1));
+      opened++;
+      upgradedCount++;
+    }
+    if (!opened) {
+      sound.playError();
+      return { ok: false, message: '当前装备均已锁定或满级，无法继续开匣', opened: 0 };
+    }
+    this.recalcHeroStats();
+    sound.playEvolutionSuccess();
+    const msg = `批量开启 ${opened} 个神装秘匣：强化晋升 ${upgradedCount} 次${uniqueAwakened ? `，觉醒 ${uniqueAwakened} 条唯一机制特效！` : '！'}`;
+    this.pushChat('loot', `【批量开匣】${msg}`);
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return { ok: true, message: msg, opened };
+  }
+
+  public getBlackMarketStatus() {
+    const today = clockDay();
+    const sameDay = this.journal.blackMarketDay === today;
+    return {
+      soulRemain: 3 - (sameDay ? this.journal.blackMarketSoulBuys || 0 : 0),
+      gemRemain: 1 - (sameDay ? this.journal.blackMarketGemBuys || 0 : 0),
+      pity: this.journal.blackMarketPity || 0,
+    };
+  }
+
+  public gambleBlackMarketGear(slot: EquipSlot): { ok: boolean; message: string; item?: EquipmentItem } {
+    if (this.death) return { ok: false, message: '请先复活' };
+    const cost = 6000;
+    if (this.hero.gold < cost) {
+      sound.playError();
+      return { ok: false, message: `金币不足！黑市盲盒赌装需 ${cost.toLocaleString()} 金币` };
+    }
+    this.hero.gold -= cost;
+    const pity = this.journal.blackMarketPity || 0;
+    const r = Math.random();
+    const rank = pity >= 4 ? (r < 0.35 ? 4 : 3) : r < 0.12 ? 4 : r < 0.5 ? 3 : 2;
+    this.journal.blackMarketPity = rank >= 3 ? 0 : pity + 1;
+
+    const starter = createStarterEquipment(this.hero.classId)[slot];
+    const scale = 0.96 + Math.random() * 0.32 + rank * 0.1;
+    const item: EquipmentItem = {
+      ...starter,
+      uid: `bm_${Date.now().toString(36)}_${(this.idCounter++).toString(36)}`,
+      level: Math.min(120, Math.max(10, this.hero.level + 2)),
+      name: (rank === 4 ? '黑市永夜' : rank === 3 ? '黑市黎明' : '黑市星火') + '·' + starter.name,
+      quality: QUALITY_ORDER[rank],
+      soulLevel: rank === 4 ? 3 : rank === 3 ? 1 : 0,
+      baseAtk: Math.round(starter.baseAtk * scale),
+      baseDef: Math.round(starter.baseDef * scale),
+      baseHp: Math.round(starter.baseHp * scale),
+      affix: rollEquipmentAffix(),
+      uniqueEffect: rank >= 3 ? rollUniqueEffect(slot) : undefined,
+    };
+    const dest = this.journal.gear.length < 60 ? this.journal.gear : this.progress.reserve;
+    dest.push(item);
+    sound.playLootDrop(item.quality);
+    const uTag = item.uniqueEffect ? ` · ${UNIQUE_EFFECTS[item.uniqueEffect].badge}${UNIQUE_EFFECTS[item.uniqueEffect].name}` : '';
+    const msg = `黑市开出【${QUALITY_META[item.quality].label}】${item.name}${uTag}（已放入${dest === this.journal.gear ? '装备仓库' : '临时仓'}）`;
+    this.pushChat('loot', `【神秘黑市】${msg}`);
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return { ok: true, message: msg, item };
+  }
+
+  public buyBlackMarketItem(kind: 'soul_stone' | 'bp_gem'): { ok: boolean; message: string } {
+    if (this.death) return { ok: false, message: '请先复活' };
+    const today = clockDay();
+    if (this.journal.blackMarketDay !== today) {
+      this.journal.blackMarketDay = today;
+      this.journal.blackMarketSoulBuys = 0;
+      this.journal.blackMarketGemBuys = 0;
+    }
+    if (kind === 'soul_stone') {
+      const bought = this.journal.blackMarketSoulBuys || 0;
+      if (bought >= 3) {
+        sound.playError();
+        return { ok: false, message: '今日黑市灵魂晶石已售罄（明日零点补货）' };
+      }
+      if (this.hero.gold < 8000) {
+        sound.playError();
+        return { ok: false, message: '金币不足！需 8,000 金币' };
+      }
+      this.hero.gold -= 8000;
+      this.journal.blackMarketSoulBuys = bought + 1;
+      this.addItemToBag('soul_stone', 1);
+      sound.playLootDrop('elite');
+      this.saveGame();
+      this.emitUiSnapshot(true);
+      return { ok: true, message: `购得【灵魂晶石】×1（今日剩余 ${3 - this.journal.blackMarketSoulBuys}/3）` };
+    }
+    const boughtGem = this.journal.blackMarketGemBuys || 0;
+    if (boughtGem >= 1) {
+      sound.playError();
+      return { ok: false, message: '今日黑市战力宝石已售罄（明日零点补货）' };
+    }
+    if (this.hero.gold < 18000) {
+      sound.playError();
+      return { ok: false, message: '金币不足！需 18,000 金币' };
+    }
+    this.hero.gold -= 18000;
+    this.journal.blackMarketGemBuys = 1;
+    this.addItemToBag('bp_gem', 1);
+    sound.playLootDrop('divine');
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return { ok: true, message: '购得【高级战斗力宝石】×1！' };
+  }
+
+  private spawnStageInteractables(mapId: MapId) {
+    this.worldInteractables = [];
+    if (!isField(mapId)) return;
+    const mapDef = MAPS[mapId];
+    const shrineKind = Math.random() < 0.55 ? 'shrine_fury' : 'shrine_spring';
+    const sx = Math.round(mapDef.width * 0.38);
+    const sy = Math.round(mapDef.height * 0.44);
+    const cx = Math.round(mapDef.width * 0.66);
+    const cy = Math.round(mapDef.height * 0.58);
+    const shrine: WorldInteractable = {
+      id: `inter_${this.idCounter++}`,
+      kind: shrineKind,
+      x: sx,
+      y: sy,
+      name: shrineKind === 'shrine_fury' ? '狂怒祭坛' : '圣光疗泉',
+      used: false,
+    };
+    const chest: WorldInteractable = {
+      id: `inter_${this.idCounter++}`,
+      kind: 'chest_secret',
+      x: cx,
+      y: cy,
+      name: '秘藏宝箱',
+      used: false,
+    };
+    this.resolvePropCollisions(shrine, 24);
+    this.resolvePropCollisions(chest, 24);
+    this.worldInteractables.push(shrine, chest);
+  }
+
+  public activateInteractable(item: WorldInteractable): boolean {
+    if (item.used || this.death) return false;
+    item.used = true;
+    sound.playShrineActivate();
+    const now = this.now();
+    if (item.kind === 'shrine_fury') {
+      this.shrineFuryUntil = now + 20000;
+      this.slashes.push({
+        x: item.x,
+        y: item.y,
+        angle: 0,
+        radius: 135,
+        color: '#f97316',
+        secondaryColor: '#fde047',
+        life: 0.65,
+        maxLife: 0.65,
+        kind: 'soul_ring',
+      });
+      this.addFloatingText(this.hero.x, this.hero.y - 92, '⛩ 狂怒神龛 · 伤+28% 暴+18% (20s)', '#fb923c', 17, true);
+      this.pushChat('system', '【神龛祝福】激活了【狂怒祭坛】，20 秒内全伤害 +28%、暴击率 +18%！');
+    } else if (item.kind === 'shrine_spring') {
+      const healHp = Math.round(this.hero.maxHp * 0.6);
+      const healMp = Math.round(this.hero.maxMp * 0.6);
+      this.healHeroAndFused(healHp);
+      this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + healMp);
+      this.slashes.push({
+        x: item.x,
+        y: item.y,
+        angle: 0,
+        radius: 135,
+        color: '#34d399',
+        secondaryColor: '#bae6fd',
+        life: 0.65,
+        maxLife: 0.65,
+        kind: 'soul_ring',
+      });
+      this.addFloatingText(this.hero.x, this.hero.y - 92, '⛩ 圣光疗泉 · 血蓝大幅恢复!', '#4ade80', 17, true);
+      this.pushChat('system', '【神龛祝福】沐浴【圣光疗泉】，生命与魔力大幅恢复！');
+    } else {
+      const idx = Math.max(0, indexOfField(this.mapId));
+      const gold = 800 + idx * 350;
+      this.hero.gold += gold;
+      if (this.run) this.run.gold += gold;
+      this.addItemToBag('magic_soul_stone', 2);
+      const gotSoul = Math.random() < 0.45;
+      if (gotSoul) this.addItemToBag('soul_stone', 1);
+      const slotPool: EquipSlot[] = ['weapon', 'armor', 'helmet', 'necklace', 'bracelet', 'boots'];
+      const slot = slotPool[Math.floor(Math.random() * slotPool.length)];
+      const starter = createStarterEquipment(this.hero.classId)[slot];
+      const rank = Math.random() < 0.35 ? 3 : 2;
+      const bonusGear: EquipmentItem = {
+        ...starter,
+        level: Math.min(120, Math.max(8, this.hero.level)),
+        name: (rank === 3 ? '秘藏黎明' : '秘藏星火') + '·' + starter.name,
+        quality: QUALITY_ORDER[rank],
+        soulLevel: 0,
+        affix: rollEquipmentAffix(),
+        uniqueEffect: rank >= 3 ? rollUniqueEffect(slot) : undefined,
+      };
+      (this.journal.gear.length < 60 ? this.journal.gear : this.progress.reserve).push(bonusGear);
+      sound.playLootDrop(bonusGear.quality);
+      this.slashes.push({
+        x: item.x,
+        y: item.y,
+        angle: 0,
+        radius: 140,
+        color: '#fde047',
+        secondaryColor: '#c084fc',
+        life: 0.65,
+        maxLife: 0.65,
+        kind: 'ring',
+      });
+      this.addFloatingText(item.x, item.y - 72, `🎁 秘藏宝箱 · +${gold}金 · ${bonusGear.name}`, '#fde047', 16, true);
+      this.pushChat(
+        'loot',
+        `【秘藏宝箱】开启野外秘藏宝箱，获得 ${gold} 金币、魔魂晶石×2${gotSoul ? '、灵魂晶石×1' : ''} 及【${QUALITY_META[bonusGear.quality].label}】${bonusGear.name}！`
+      );
+    }
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return true;
+  }
+
+  public equipOrUnlockSkin(skinId: string): { ok: boolean; message: string } {
+    const skin = SKIN_BY_ID[skinId];
+    if (!skin || skin.classId !== this.hero.classId) {
+      return { ok: false, message: '该幻化皮肤不属于当前职业' };
+    }
+    const unlocked = isSkinUnlocked(skin, this.hero, this.progress, this.journal.unlockedSkins);
+    if (!unlocked) {
+      if (this.hero.magicStones < skin.unlockCostMs) {
+        sound.playError();
+        return { ok: false, message: `魔石不足！提前解锁需 ${skin.unlockCostMs} 魔石，或达成条件免费解锁` };
+      }
+      this.hero.magicStones -= skin.unlockCostMs;
+      this.journal.unlockedSkins = [...new Set([...(this.journal.unlockedSkins || []), skin.id])];
+      sound.playEvolutionSuccess();
+      this.pushChat('system', `【外观幻化】消耗 ${skin.unlockCostMs} 魔石解锁并穿戴【${skin.name}】！`);
+    } else {
+      sound.playFuse();
+    }
+    this.journal.skinId = skin.id;
+    this.slashes.push({
+      x: this.hero.x,
+      y: this.hero.y,
+      angle: 0,
+      radius: 86,
+      color: skin.accentColor,
+      secondaryColor: skin.wingColor,
+      life: 0.55,
+      maxLife: 0.55,
+      kind: 'soul_ring',
+    });
+    this.spawnBurstParticles(this.hero.x, this.hero.y - 24, skin.accentColor, 22, 165);
+    this.saveGame();
+    this.emitUiSnapshot(true);
+    return { ok: true, message: `已幻化穿戴【${skin.name}】` };
+  }
+
+  private resetRecap() {
+    this.recapStats = {
+      basicDamage: 0,
+      skillDamage: 0,
+      xpDamage: 0,
+      petDamage: 0,
+      uniqueDamage: 0,
+      bySkill: {},
+      maxSingleHit: 0,
+      maxSingleHitLabel: '普攻',
+      hits: 0,
+      crits: 0,
+      damageTaken: 0,
+      healed: 0,
+      uniqueProcs: 0,
+    };
+  }
+
+  public buildRecap(elapsedSeconds?: number): CombatRecap {
+    const s = this.recapStats;
+    const totalDamage = s.basicDamage + s.skillDamage + s.xpDamage + s.petDamage + s.uniqueDamage;
+    const secs = Math.max(1, elapsedSeconds ?? this.run?.seconds ?? this.meter.seconds ?? 1);
+    let topSkillName = '普攻';
+    let topSkillDamage = s.basicDamage;
+    for (const [name, dmg] of Object.entries(s.bySkill)) {
+      if (dmg > topSkillDamage) {
+        topSkillDamage = dmg;
+        topSkillName = name;
+      }
+    }
+    if (s.petDamage > topSkillDamage) {
+      topSkillDamage = s.petDamage;
+      topSkillName = this.hero.classId === 'necromancer' ? '亡灵军团 & 幻兽' : '出征幻兽';
+    }
+    return {
+      totalDamage,
+      dps: Math.round(totalDamage / secs),
+      basicDamage: s.basicDamage,
+      skillDamage: s.skillDamage,
+      xpDamage: s.xpDamage,
+      petDamage: s.petDamage,
+      uniqueDamage: s.uniqueDamage,
+      maxSingleHit: s.maxSingleHit,
+      maxSingleHitLabel: s.maxSingleHitLabel,
+      critRatePct: s.hits > 0 ? Math.round((s.crits / s.hits) * 100) : 0,
+      damageTaken: Math.round(s.damageTaken),
+      healed: Math.round(s.healed),
+      topSkillName,
+      topSkillDamage,
+      uniqueProcs: s.uniqueProcs,
+    };
+  }
+
+  public spawnCorpse(x: number, y: number, bossCorpse = false) {
+    if (this.hero.classId !== 'necromancer') return;
+    if (this.corpses.length >= 16) this.corpses.shift();
+    this.corpses.push({
+      id: `corpse_${this.idCounter++}`,
+      x,
+      y,
+      radius: bossCorpse ? 24 : 16,
+      power: bossCorpse ? 1.45 : 1.0,
+      life: 18,
+      maxLife: 18,
+      bossCorpse,
+    });
+  }
+
+  public spawnNecroSummon(kind: SummonEntity['kind'], x: number, y: number): SummonEntity {
+    const isReaper = kind === 'reaper';
+    const isMage = kind === 'bone_mage';
+    const maxCap = this.now() < this.hero.xpActiveUntil ? 6 : 4;
+    if (!isReaper && this.summons.filter((s) => s.kind !== 'reaper').length >= maxCap) {
+      const oldestIdx = this.summons.findIndex((s) => s.kind !== 'reaper');
+      if (oldestIdx >= 0) this.summons.splice(oldestIdx, 1);
+    }
+    const baseAtk = Math.max(this.hero.totalMatk, this.hero.totalPatk);
+    const summon: SummonEntity = {
+      id: `summon_${this.idCounter++}`,
+      kind,
+      name: isReaper ? '深渊死神' : isMage ? '幽冥骨法' : '骸骨战士',
+      x,
+      y,
+      hp: Math.round(this.hero.maxHp * (isReaper ? 1.4 : isMage ? 0.55 : 0.78)),
+      maxHp: Math.round(this.hero.maxHp * (isReaper ? 1.4 : isMage ? 0.55 : 0.78)),
+      atk: Math.round(baseAtk * (isReaper ? 1.18 : isMage ? 0.62 : 0.58)),
+      radius: isReaper ? 24 : 15,
+      speed: isReaper ? 285 : isMage ? 245 : 275,
+      attackRange: isMage ? 220 : isReaper ? 92 : 68,
+      attackCd: 0.25,
+      facing: this.hero.facing,
+      animPhase: Math.random() * 6,
+      hurtFlash: 0,
+      life: isReaper ? 16 : 26,
+      maxLife: isReaper ? 16 : 26,
+      frenzyUntil: 0,
+      color: isReaper ? '#c084fc' : isMage ? '#38bdf8' : '#2dd4bf',
+    };
+    this.resolvePropCollisions(summon, summon.radius);
+    this.summons.push(summon);
+    this.spawnBurstParticles(summon.x, summon.y - 10, summon.color, isReaper ? 24 : 12, 130);
+    return summon;
+  }
+
+  private updateCorpses(dt: number) {
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      this.corpses[i].life -= dt;
+      if (this.corpses[i].life <= 0) this.corpses.splice(i, 1);
+    }
+  }
+
+  private updateSummons(dt: number, now: number) {
+    if (this.summons.length === 0) return;
+    const safe = MAPS[this.mapId].isSafeZone;
+    const uniques = getActiveUniques(this.hero.equipment);
+    const petResCrit = uniques.pet_resonance ? (uniques.pet_resonance.divine ? 0.22 : 0.15) : 0;
+
+    for (let i = this.summons.length - 1; i >= 0; i--) {
+      const s = this.summons[i];
+      s.life -= dt;
+      if (s.life <= 0 || s.hp <= 0) {
+        this.spawnBurstParticles(s.x, s.y - 10, s.color, 10, 95);
+        this.summons.splice(i, 1);
+        continue;
+      }
+      s.animPhase += dt * 7.5;
+      if (s.attackCd > 0) s.attackCd = Math.max(0, s.attackCd - dt);
+      if (s.hurtFlash > 0) s.hurtFlash = Math.max(0, s.hurtFlash - dt);
+
+      const target = safe ? null : this.findNearestMonster(this.hero.x, this.hero.y, 480);
+      if (target) {
+        const dx = target.x - s.x;
+        const dy = target.y - s.y;
+        const dist = Math.hypot(dx, dy);
+        s.facing = Math.atan2(dy, dx);
+        const reach = s.attackRange + target.radius;
+        if (dist > reach) {
+          s.x += (dx / dist) * s.speed * dt;
+          s.y += (dy / dist) * s.speed * dt;
+          this.resolvePropCollisions(s, s.radius);
+        } else if (s.attackCd <= 0) {
+          const frenzied = now < s.frenzyUntil || now < this.hero.xpActiveUntil;
+          s.attackCd = (s.kind === 'reaper' ? 0.68 : s.kind === 'bone_mage' ? 0.92 : 0.78) * (frenzied ? 0.7 : 1);
+          const isCrit = Math.random() < 0.16 + petResCrit;
+          const dmg = Math.max(12, Math.round(s.atk * (isCrit ? 1.65 : 1) * (0.9 + Math.random() * 0.2)));
+          if (s.kind === 'bone_mage') {
+            this.projectiles.push({
+              id: this.idCounter++,
+              x: s.x,
+              y: s.y - 16,
+              tx: target.x,
+              ty: target.y,
+              targetMonsterId: target.id,
+              speed: 580,
+              damage: dmg,
+              isCrit,
+              color: '#38bdf8',
+              radius: 7,
+              kind: 'soul',
+              fromPet: true,
+              isMagic: true,
+              life: 0.9,
+            });
+          } else {
+            this.slashes.push({
+              x: target.x,
+              y: target.y,
+              angle: s.facing,
+              radius: s.kind === 'reaper' ? 88 : 54,
+              color: s.color,
+              secondaryColor: '#ffffff',
+              life: 0.24,
+              maxLife: 0.24,
+              kind: s.kind === 'reaper' ? 'cross_slash' : 'claw',
+            });
+            if (s.kind === 'reaper') {
+              for (const m of [...this.monsters]) {
+                if (Math.hypot(m.x - target.x, m.y - target.y) <= 95 + m.radius) {
+                  this.applyDamageToMonster(m, dmg, isCrit, false, false, true, true);
+                }
+              }
+            } else {
+              this.applyDamageToMonster(target, dmg, isCrit, false, false, true, true);
+            }
+          }
+        }
+      } else {
+        const ang = this.hero.facing + Math.PI + ((i - (this.summons.length - 1) / 2) * 0.75);
+        const fx = this.hero.x + Math.cos(ang) * (58 + (i % 2) * 18);
+        const fy = this.hero.y + Math.sin(ang) * (44 + (i % 2) * 14);
+        const d = Math.hypot(fx - s.x, fy - s.y);
+        if (d > 14) {
+          s.facing = Math.atan2(fy - s.y, fx - s.x);
+          s.x += ((fx - s.x) / d) * Math.min(d, s.speed * dt);
+          s.y += ((fy - s.y) / d) * Math.min(d, s.speed * dt);
+        }
+      }
+    }
   }
 
   private spawnMonstersForMap(mapId: MapId) {
@@ -1039,30 +1738,26 @@ export class MoyuGameEngine {
         m.aiState = 'chase';
       }
     });
+    this.spawnStageInteractables(mapId);
   }
 
   // ==================== AI RIVAL ADVENTURERS (主城活人感 + 野外抢BOSS) ====================
 
   private spawnRivalsForMap(mapId: MapId) {
     this.rivals = [];
-    if (mapId === 'tower') return;
-
     const mapDef = MAPS[mapId];
+    // 关卡/魔塔/试炼只保留怪物，不刷新 AI 冒险者角色；仅主城安全区保留巡游活人氛围
+    if (!mapDef.isSafeZone) return;
+
     const shuffled = [...RIVAL_PROFILES].sort(() => Math.random() - 0.5);
-    const count = mapId === 'cronus' ? 3 : 2;
+    const count = 3;
     const baseBp = Math.max(22, mapDef.recommendedBp || 35);
 
     for (let i = 0; i < count; i++) {
       const prof = shuffled[i % shuffled.length];
       const tier = NOBILITY_TIERS[prof.nobilityRank] || NOBILITY_TIERS[1];
-      const sx =
-        mapId === 'cronus'
-          ? 560 + i * 240 + (Math.random() - 0.5) * 90
-          : 520 + i * 480 + (Math.random() - 0.5) * 140;
-      const sy =
-        mapId === 'cronus'
-          ? 520 + (i % 2 === 0 ? -90 : 120)
-          : 460 + i * 260;
+      const sx = 560 + i * 240 + (Math.random() - 0.5) * 90;
+      const sy = 520 + (i % 2 === 0 ? -90 : 120);
 
       const maxHp = Math.round(900 + baseBp * 22);
       this.rivals.push({
@@ -1220,7 +1915,7 @@ export class MoyuGameEngine {
 
       if (targetMob) {
         const dist = Math.hypot(targetMob.x - r.x, targetMob.y - r.y);
-        const range = (r.classId === 'archer' ? 235 : r.classId === 'gunner' ? 225 : r.classId === 'mage' ? 210 : 88) + targetMob.radius;
+        const range = (r.classId === 'archer' ? 235 : r.classId === 'gunner' ? 225 : r.classId === 'mage' || r.classId === 'necromancer' ? 210 : 88) + targetMob.radius;
         r.facing = Math.atan2(targetMob.y - r.y, targetMob.x - r.x);
 
         if (dist > range) {
@@ -1574,6 +2269,7 @@ export class MoyuGameEngine {
       return;
     }
     t.finished = true;
+    t.recap = this.buildRecap(t.seconds);
     this.autoBattle = false;
     this.monsters = [];
     t.message = '时间耗尽，回城后可重新挑战';
@@ -1764,6 +2460,12 @@ export class MoyuGameEngine {
       'boss',
       `【无限魔塔】成功通关第 ${floor} 层（${tag}）！获得 ${msReward} 魔石、${goldReward} 金币、+${nobGain} 爵位值、${bonusItems.join('、')}！`
     );
+    this.towerClearRecap = {
+      floor,
+      isFirst: isFirstClear,
+      rewards: `+${msReward} 魔石 · +${goldReward} 金币 · +${nobGain} 爵位值 · ${bonusItems.join('、')}`,
+      recap: this.buildRecap(),
+    };
     this.saveGame();
     this.emitUiSnapshot(true);
   }
@@ -1888,6 +2590,8 @@ export class MoyuGameEngine {
       radius: tpl.radius,
       isBoss: tpl.isBoss,
       bossTier: tpl.bossTier,
+      stagger: tpl.isBoss ? 0 : undefined,
+      maxStagger: tpl.isBoss ? 100 : undefined,
       color: tpl.color,
       accentColor: tpl.accentColor,
       shape: tpl.shape,
@@ -1959,6 +2663,18 @@ export class MoyuGameEngine {
         this.selectedTargetId = null;
         this.hero.targetX = portal.x;
         this.hero.targetY = portal.y;
+        return;
+      }
+    }
+
+    for (const inter of this.worldInteractables) {
+      if (!inter.used && Math.hypot(worldX - inter.x, worldY - inter.y) <= 44) {
+        if (Math.hypot(this.hero.x - inter.x, this.hero.y - inter.y) <= 88) {
+          this.activateInteractable(inter);
+          return;
+        }
+        this.hero.targetX = inter.x;
+        this.hero.targetY = inter.y;
         return;
       }
     }
@@ -2093,9 +2809,43 @@ export class MoyuGameEngine {
     this.hero.facing = Math.atan2(ny, nx);
     this.hero.targetX = null;
     this.hero.targetY = null;
-    this.hero.dashCdUntil = now + 2200;
+    const uniques = getActiveUniques(this.hero.equipment);
+    const dashCdMs = uniques.phantom_stride
+      ? Math.round(2200 * (uniques.phantom_stride.divine ? 0.55 : 0.65))
+      : 2200;
+    this.hero.dashCdUntil = now + dashCdMs;
     this.hero.invincibleUntil = now + 300;
     sound.playDash();
+
+    if (uniques.phantom_stride && !MAPS[this.mapId].isSafeZone) {
+      const mult = uniques.phantom_stride.divine ? 2.2 : 1.6;
+      const baseAtk = this.hero.classId === 'mage' || this.hero.classId === 'necromancer'
+        ? this.hero.totalMatk : this.hero.totalPatk;
+      const blastDmg = Math.max(20, Math.round(baseAtk * mult));
+      this.slashes.push({
+        x: startX,
+        y: startY,
+        angle: 0,
+        radius: 135,
+        color: '#38bdf8',
+        secondaryColor: '#c084fc',
+        life: 0.45,
+        maxLife: 0.45,
+        kind: 'frost_ring',
+      });
+      this.spawnBurstParticles(startX, startY - 12, '#38bdf8', 22, 185);
+      let hitAny = false;
+      for (const m of [...this.monsters]) {
+        if (Math.hypot(m.x - startX, m.y - startY) <= 135 + m.radius) {
+          this.applyDamageToMonster(m, blastDmg, true, false, false, false, true, true, '幻影疾风残影');
+          hitAny = true;
+        }
+      }
+      if (hitAny) {
+        sound.playUniqueProc('burst');
+        this.addFloatingText(startX, startY - 68, '💨 幻影残影爆!', '#38bdf8', 15, true);
+      }
+    }
 
     const nowSafe = !this.telegraphs.some((tg) => this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg));
     if (wasInDanger && nowSafe) {
@@ -2191,7 +2941,7 @@ export class MoyuGameEngine {
       if (this.hero.attackCd <= 0) {
         this.hero.attackCd = 0.42;
         const basicKind: HeroActionKind =
-          this.hero.classId === 'mage'
+          this.hero.classId === 'mage' || this.hero.classId === 'necromancer'
             ? 'cast'
             : this.hero.classId === 'archer' || this.hero.classId === 'gunner'
             ? 'shoot'
@@ -2425,6 +3175,9 @@ export class MoyuGameEngine {
       case 'thunder':
       case 'arrow_rain':
       case 'gun_grenade':
+      case 'necro_summon':
+      case 'corpse_blast':
+      case 'soul_scythe':
         return { kind: 'cast', duration: 0.46 };
       default:
         return { kind: 'slash', duration: 0.42 };
@@ -2479,7 +3232,8 @@ export class MoyuGameEngine {
       this.addFloatingText(this.hero.x, this.hero.y - 64, '方向内没有可连击的目标', '#fde047');
       return false;
     }
-    if (!skill.isXp && target && Math.hypot(target.x - this.hero.x, target.y - this.hero.y) > skill.range + target.radius) {
+    const needsTargetRange = !skill.isXp && skill.visual !== 'necro_summon' && skill.visual !== 'corpse_blast';
+    if (needsTargetRange && target && Math.hypot(target.x - this.hero.x, target.y - this.hero.y) > skill.range + target.radius) {
       this.hero.targetX = target.x;
       this.hero.targetY = target.y;
       return false;
@@ -2488,7 +3242,7 @@ export class MoyuGameEngine {
     const isXpActive = now < this.hero.xpActiveUntil;
     const agility = this.journal.talents[2];
     const cdMult = (isXpActive ? .65 : 1) * (1 - agility * .04 - (agility === 5 ? .05 : 0) - this.build.cd/100) *
-      (this.hero.classId==='mage'?.89:1);
+      (this.hero.classId==='mage'||this.hero.classId==='necromancer'?.89:1);
 
     this.markCombat(now);
     this.lastSkill=skillIndex;this.comboUntil=this.worldTime+2;
@@ -2501,24 +3255,37 @@ export class MoyuGameEngine {
           inflict(m,rune,this.worldTime,Math.max(this.hero.totalPatk,this.hero.totalMatk));
       }
     }
-    if (skill.isXp) {
-      this.hero.xpEnergy = 0;
-      this.hero.xpActiveUntil = now + 12000;
-      this.triggerHeroAction('xp', 0.68, skill.color);
-      this.recalcHeroStats();
-      sound.playXpAwaken();
-      sound.vibrate([12, 24, 18]);
-      this.screenShake = 3.6;
-      this.screenFlashColor = skill.color;
-      this.screenFlashAlpha = 0.28;
-      this.addFloatingText(this.hero.x, this.hero.y - 90, `★ ${skill.name} ★`, skill.color, 24, true);
-      this.pushChat('combat', `【XP觉醒】${this.hero.name} 释放了毁天灭地的【${skill.name}】！`);
-      executeXpUltimate.call(this, skill);
-    } else {
-      this.hero.mp = Math.max(0, this.hero.mp - skill.mpCost);
-      const pose = this.getSkillActionPose(skill);
-      this.triggerHeroAction(pose.kind, pose.duration, pose.kind === 'slash' || pose.kind === 'spin' || pose.kind === 'heavy_shot' ? skill.color : undefined);
-      executeRegularSkill.call(this, skill, target, angle !== undefined);
+    const uniques = getActiveUniques(this.hero.equipment);
+    this.currentSkillTag = skill.name;
+    try {
+      if (skill.isXp) {
+        this.hero.xpEnergy = 0;
+        const xpExtraMs = uniques.xp_overdrive ? (uniques.xp_overdrive.divine ? 5000 : 3000) : 0;
+        this.xpDurationMs = 12000 + xpExtraMs;
+        this.hero.xpActiveUntil = now + this.xpDurationMs;
+        this.triggerHeroAction('xp', 0.68, skill.color);
+        this.recalcHeroStats();
+        sound.playXpAwaken();
+        sound.vibrate([12, 24, 18]);
+        this.screenShake = 3.6;
+        this.screenFlashColor = skill.color;
+        this.screenFlashAlpha = 0.28;
+        this.addFloatingText(this.hero.x, this.hero.y - 90, `★ ${skill.name} ★`, skill.color, 24, true);
+        this.pushChat('combat', `【XP觉醒】${this.hero.name} 释放了毁天灭地的【${skill.name}】！`);
+        executeXpUltimate.call(this, skill);
+      } else {
+        this.hero.mp = Math.max(0, this.hero.mp - skill.mpCost);
+        const pose = this.getSkillActionPose(skill);
+        this.triggerHeroAction(pose.kind, pose.duration, pose.kind === 'slash' || pose.kind === 'spin' || pose.kind === 'heavy_shot' ? skill.color : undefined);
+        executeRegularSkill.call(this, skill, target, angle !== undefined);
+        if (uniques.arcane_surge && now >= (this.uniqueCds.arcane_surge || 0)) {
+          this.arcaneSurgeUntil = now + 4000;
+          this.uniqueCds.arcane_surge = now + (uniques.arcane_surge.divine ? 3800 : 5500);
+          this.addFloatingText(this.hero.x, this.hero.y - 76, '✨ 秘法涌动 · 下击必暴', '#60a5fa', 13);
+        }
+      }
+    } finally {
+      this.currentSkillTag = null;
     }
 
     this.hero.skillCds[skill.id] = now + skill.cooldown * 1000 * cdMult;
@@ -2575,7 +3342,7 @@ export class MoyuGameEngine {
 
       const finalMult = isFinal ? step.skill.damageMult * 1.65 : step.skill.damageMult;
       const { damage, isCrit } = this.calcHeroDamage(finalMult, target, 0.22);
-      const actualDamage = this.applyDamageToMonster(target, damage, isCrit);
+      const actualDamage = this.applyDamageToMonster(target, damage, isCrit, false, false, false, false, false, step.skill.name);
 
       if (this.hero.classId === 'vampire') {
         this.lifeSteal(Math.round(actualDamage * (0.14 + (this.hero.skillMastery || 0) * 0.02)));
@@ -2597,7 +3364,10 @@ export class MoyuGameEngine {
     target: MonsterEntity | null,
     extraCritChance = 0
   ): { damage: number; isCrit: boolean; suppressed: boolean; dominating: boolean } {
-    const baseAtk = this.hero.classId === 'mage' ? this.hero.totalMatk : this.hero.totalPatk;
+    const baseAtk =
+      this.hero.classId === 'mage' || this.hero.classId === 'necromancer'
+        ? this.hero.totalMatk
+        : this.hero.totalPatk;
     const def = target ? target.def*(1-this.build.pierce/100) : 10;
 
     const bpDiff = target ? this.hero.battlePower - target.battlePower : 0;
@@ -2613,22 +3383,58 @@ export class MoyuGameEngine {
       suppressed = true;
     }
 
+    const uniques = getActiveUniques(this.hero.equipment);
     const combo = this.getComboBonuses();
+    let uniqueDmgMult = 1.0;
+    let uniqueCritBonus = 0;
+
+    if (uniques.blood_frenzy) {
+      const threshold = uniques.blood_frenzy.divine ? 10 : 15;
+      if ((this.hero.comboCount || 0) >= threshold) {
+        uniqueCritBonus += uniques.blood_frenzy.divine ? 0.18 : 0.14;
+        uniqueDmgMult *= uniques.blood_frenzy.divine ? 1.18 : 1.12;
+      }
+    }
+    if (uniques.executioner_edge && target && target.maxHp > 0) {
+      const hpRatio = target.hp / target.maxHp;
+      const line = uniques.executioner_edge.divine ? 0.42 : 0.35;
+      if (hpRatio <= line) {
+        uniqueDmgMult *= uniques.executioner_edge.divine ? 1.52 : 1.38;
+      }
+    }
+
+    const now = this.now();
+    if (now < this.shrineFuryUntil) {
+      uniqueDmgMult *= 1.28;
+      uniqueCritBonus += 0.18;
+    }
+    const surgeActive = Boolean(uniques.arcane_surge && now < this.arcaneSurgeUntil);
+    if (surgeActive) {
+      this.arcaneSurgeUntil = 0;
+      this.recapStats.uniqueProcs += 1;
+    }
+
     const critChance = Math.min(
-      0.85,
+      0.92,
       0.16 +
         (this.hero.classId === 'archer' ? 0.08 : 0) +
         extraCritChance +
         combo.critBonus +
+        uniqueCritBonus +
         (this.affixStats.critPct + this.resonanceCritPct) / 100 +
         (dominating ? 0.12 : 0)
     );
-    const isCrit = Math.random() < critChance;
-    const critMult = isCrit ? 1.75 : 1.0;
+    const isCrit = surgeActive || Math.random() < critChance;
+    const critMult = isCrit
+      ? 1.75 + (surgeActive ? (uniques.arcane_surge?.divine ? 0.28 : 0.18) : 0)
+      : 1.0;
     const variance = 0.92 + Math.random() * 0.16;
 
     const raw = Math.max(baseAtk * 0.25, baseAtk - def * 0.45);
-    const damage = Math.max(8, Math.round(raw * skillMult * bpMult * combo.dmgMult * critMult * variance * (this.run?.event===1?1.08:1)));
+    const damage = Math.max(
+      8,
+      Math.round(raw * skillMult * bpMult * combo.dmgMult * uniqueDmgMult * critMult * variance * (this.run?.event===1?1.08:1))
+    );
     return { damage, isCrit, suppressed, dominating };
   }
 
@@ -2660,15 +3466,26 @@ export class MoyuGameEngine {
     fromXp = false,
     suppressed = false,
     fromPet = false,
-    isMagic?: boolean
+    isMagic?: boolean,
+    fromUnique = false,
+    skillTagOverride?: string
   ) {
     if (monster.hp <= 0 || !this.monsters.includes(monster)) return 0;
-    if(fromPet)damage=Math.round(damage*(1+this.build.petDamage/100));
+    const uniques = getActiveUniques(this.hero.equipment);
+    if (fromPet) {
+      const petResBonus = uniques.pet_resonance ? (uniques.pet_resonance.divine ? 42 : 28) : 0;
+      damage = Math.round(damage * (1 + (this.build.petDamage + petResBonus) / 100));
+    }
     if(monster.ward){
       const absorbed=Math.min(monster.ward,damage);
       monster.ward-=absorbed; damage-=absorbed;
       this.addFloatingText(monster.x,monster.y-70,'护盾 -'+absorbed,'#7dd3fc');
       if(!damage)return 0;
+    }
+    const hitNow = this.now();
+    const bossBroken = Boolean(monster.isBoss && monster.brokenUntil && hitNow < monster.brokenUntil);
+    if (bossBroken) {
+      damage = Math.round(damage * 1.35);
     }
     const dealt = Math.min(monster.hp, damage);
     this.meter.hit(monster, dealt, fromPet, this.worldTime);
@@ -2677,7 +3494,37 @@ export class MoyuGameEngine {
     monster.hurtFlash = 0.16;
     monster.aiState = 'chase';
 
-    const magicHit = isMagic ?? (this.hero.classId === 'mage' && !fromPet);
+    // Record detailed combat breakdown for stage/boss clear recap!
+    const activeTag = skillTagOverride ?? this.currentSkillTag;
+    if (fromUnique) {
+      this.recapStats.uniqueDamage += dealt;
+      this.recapStats.uniqueProcs += 1;
+    } else if (fromXp) {
+      this.recapStats.xpDamage += dealt;
+    } else if (fromPet) {
+      this.recapStats.petDamage += dealt;
+    } else if (activeTag) {
+      this.recapStats.skillDamage += dealt;
+      this.recapStats.bySkill[activeTag] = (this.recapStats.bySkill[activeTag] || 0) + dealt;
+    } else {
+      this.recapStats.basicDamage += dealt;
+    }
+    if (!fromPet && !fromUnique) {
+      this.recapStats.hits += 1;
+      if (isCrit) this.recapStats.crits += 1;
+    }
+    if (dealt > this.recapStats.maxSingleHit) {
+      this.recapStats.maxSingleHit = dealt;
+      this.recapStats.maxSingleHitLabel = fromUnique
+        ? activeTag || '神器特效'
+        : fromXp
+        ? activeTag || 'XP奥义'
+        : fromPet
+        ? this.hero.classId === 'necromancer' ? '亡灵/幻兽' : '出征幻兽'
+        : activeTag || '普通攻击';
+    }
+
+    const magicHit = isMagic ?? ((this.hero.classId === 'mage' || this.hero.classId === 'necromancer') && !fromPet);
 
     // Crisp impact sparks
     this.spawnBurstParticles(
@@ -2719,17 +3566,57 @@ export class MoyuGameEngine {
       }
     }
 
+    // Boss Stagger / Break bar progression (interrupts active telegraphs & grants 2.6s +35% vulnerability!)
+    if (
+      monster.isBoss &&
+      monster.hp > 0 &&
+      monster.maxStagger &&
+      !bossBroken &&
+      (!monster.breakImmuneUntil || hitNow >= monster.breakImmuneUntil)
+    ) {
+      const chip =
+        (fromXp ? 24 : activeTag ? 14 : fromPet ? 4 : 6) *
+        (isCrit ? 1.5 : 1) *
+        (1 + this.build.pierce / 100);
+      monster.stagger = Math.min(monster.maxStagger, (monster.stagger || 0) + chip);
+      if (monster.stagger >= monster.maxStagger) {
+        monster.stagger = 0;
+        monster.brokenUntil = hitNow + 2600;
+        monster.breakImmuneUntil = hitNow + 8600;
+        this.telegraphs = this.telegraphs.filter((tg) => tg.bossId !== monster.id);
+        sound.playBossBreak();
+        this.screenShake = Math.max(this.screenShake, 4.5);
+        this.slashes.push({
+          x: monster.x,
+          y: monster.y,
+          angle: 0,
+          radius: monster.radius + 78,
+          color: '#fde047',
+          secondaryColor: '#ffffff',
+          life: 0.62,
+          maxLife: 0.62,
+          kind: 'shatter',
+        });
+        this.spawnBurstParticles(monster.x, monster.y - 20, '#fde047', 28, 220);
+        this.addFloatingText(monster.x, monster.y - monster.radius - 46, '💥 韧性击破 · 易伤+35%!', '#fde047', 20, true);
+        this.pushChat('boss', `【韧性破防】打断了【${monster.name}】的蓄力架势，2.6 秒内承受伤害 +35%！`);
+      }
+    }
+
     // World BOSS Rage Phase 2 at <= 40% HP!
     if (monster.isBoss && !monster.enraged && monster.hp > 0 && monster.hp <= monster.maxHp * 0.4) {
       this.triggerBossRage(monster);
     }
 
     if (!fromXp && this.now() >= this.hero.xpActiveUntil) {
-      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (fromPet ? 1.4 : 4.2));
+      const xpMult = uniques.xp_overdrive ? (uniques.xp_overdrive.divine ? 1.65 : 1.45) : 1.0;
+      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (fromPet ? 1.4 : 4.2) * xpMult);
     }
 
-    const txt = isCrit ? `暴击 ${damage}!` : `${damage}`;
-    const color = fromXp
+    const txt = fromUnique ? `✦ ${damage}` : isCrit ? `暴击 ${damage}!` : `${damage}`;
+    const color = fromUnique
+      ? '#c084fc'
+      : fromXp
       ? '#fde047'
       : fromPet
       ? '#38bdf8'
@@ -2743,16 +3630,120 @@ export class MoyuGameEngine {
       monster.y - monster.radius - 16,
       txt,
       color,
-      isCrit || fromXp ? 20 : 15,
-      isCrit || fromXp
+      isCrit || fromXp ? 20 : fromUnique ? 17 : 15,
+      isCrit || fromXp || fromUnique
     );
 
     if (suppressed && Math.random() < 0.35) {
       this.addFloatingText(monster.x, monster.y - monster.radius - 38, '战力压制!', '#f87171', 13);
     }
 
-    if (monster.hp <= 0) {
+    const mx = monster.x;
+    const my = monster.y;
+    const killed = monster.hp <= 0;
+    if (killed) {
       this.handleMonsterDeath(monster);
+    }
+
+    // Trigger Legendary/Mythic On-Hit Unique Passives (guarded by !fromUnique to prevent infinite loops!)
+    if (!fromPet && !fromUnique) {
+      const now = this.now();
+      const baseAtk =
+        this.hero.classId === 'mage' || this.hero.classId === 'necromancer'
+          ? this.hero.totalMatk
+          : this.hero.totalPatk;
+
+      // 1. 雷神之怒: Crit releases 2~3 chain lightning jumps!
+      if (isCrit && uniques.chain_thunder && now >= (this.uniqueCds.chain_thunder || 0)) {
+        this.uniqueCds.chain_thunder = now + 1800;
+        const maxJumps = uniques.chain_thunder.divine ? 3 : 2;
+        const boltDmg = Math.max(18, Math.round(baseAtk * (uniques.chain_thunder.divine ? 0.88 : 0.65)));
+        const hitSet = new Set<string>([monster.id]);
+        let cx = mx;
+        let cy = my;
+        let jumped = 0;
+        for (let j = 0; j < maxJumps; j++) {
+          let nextMob: MonsterEntity | null = null;
+          let bestD = 230;
+          for (const cand of this.monsters) {
+            if (cand.hp <= 0 || hitSet.has(cand.id)) continue;
+            const d = Math.hypot(cand.x - cx, cand.y - cy);
+            if (d < bestD) {
+              bestD = d;
+              nextMob = cand;
+            }
+          }
+          if (!nextMob) break;
+          hitSet.add(nextMob.id);
+          this.slashes.push({
+            x: cx,
+            y: cy,
+            tx: nextMob.x,
+            ty: nextMob.y,
+            angle: 0,
+            radius: 30,
+            color: '#38bdf8',
+            secondaryColor: '#fde047',
+            life: 0.36,
+            maxLife: 0.36,
+            kind: 'chain_lightning',
+          });
+          this.applyDamageToMonster(nextMob, boltDmg, false, false, false, false, true, true, '雷神之怒');
+          cx = nextMob.x;
+          cy = nextMob.y;
+          jumped++;
+        }
+        if (jumped > 0) sound.playUniqueProc('lightning');
+      }
+
+      // 2. 回响魔核链: Skill Crit detonates astral echo nova!
+      if (isCrit && (activeTag || fromXp) && uniques.crit_echo && now >= (this.uniqueCds.crit_echo || 0)) {
+        this.uniqueCds.crit_echo = now + 1600;
+        const echoR = uniques.crit_echo.divine ? 140 : 115;
+        const echoDmg = Math.max(18, Math.round(baseAtk * (uniques.crit_echo.divine ? 0.88 : 0.62)));
+        this.slashes.push({
+          x: mx,
+          y: my,
+          angle: 0,
+          radius: echoR,
+          color: '#c084fc',
+          secondaryColor: '#fde047',
+          life: 0.42,
+          maxLife: 0.42,
+          kind: 'soul_ring',
+        });
+        sound.playUniqueProc('burst');
+        for (const m of [...this.monsters]) {
+          if (Math.hypot(m.x - mx, m.y - my) <= echoR + m.radius) {
+            this.applyDamageToMonster(m, echoDmg, false, false, false, false, true, true, '回响魔核');
+          }
+        }
+      }
+
+      // 3. 踏焰冲锋靴: First hit after running >= 0.6s triggers blazing shockwave!
+      if (this.warpathReady && uniques.warpath_momentum && now >= (this.uniqueCds.warpath_momentum || 0)) {
+        this.warpathReady = false;
+        this.warpathMoveTime = 0;
+        this.uniqueCds.warpath_momentum = now + 2500;
+        const waveDmg = Math.max(18, Math.round(baseAtk * (uniques.warpath_momentum.divine ? 1.1 : 0.75)));
+        this.slashes.push({
+          x: mx,
+          y: my,
+          angle: 0,
+          radius: 125,
+          color: '#f97316',
+          secondaryColor: '#fde047',
+          life: 0.4,
+          maxLife: 0.4,
+          kind: 'ring',
+        });
+        sound.playUniqueProc('burst');
+        for (const m of [...this.monsters]) {
+          if (Math.hypot(m.x - mx, m.y - my) <= 125 + m.radius) {
+            this.applyDamageToMonster(m, waveDmg, false, false, false, false, false, true, '踏焰冲击');
+          }
+        }
+      }
     }
     return dealt;
   }
@@ -2801,278 +3792,883 @@ export class MoyuGameEngine {
     this.pushChat('boss', `【BOSS狂暴】${boss.name} 血量跌破 40%，进入狂暴二阶段！请善用闪避躲避连环红圈！`);
   }
 
+  private grantBossWard(boss: MonsterEntity, pct: number, color: string, label: string) {
+    const shield = Math.round(boss.maxHp * pct);
+    boss.ward = Math.max(boss.ward || 0, shield);
+    this.addFloatingText(boss.x, boss.y - 110, `🛡 ${label} +${shield}`, color, 15, true);
+    this.slashes.push({
+      x: boss.x,
+      y: boss.y,
+      angle: 0,
+      radius: boss.radius + 54,
+      color,
+      secondaryColor: '#ffffff',
+      life: 0.52,
+      maxLife: 0.52,
+      kind: 'rune_circle',
+    });
+  }
+
+  private blinkBossNearHero(boss: MonsterEntity, flankDist: number, color: string, vfxKind: SlashEffect['kind']) {
+    const mapDef = MAPS[this.mapId];
+    const oldX = boss.x;
+    const oldY = boss.y;
+    const sideAng = this.hero.facing + Math.PI + (Math.random() - 0.5) * 1.1;
+    const tx = Math.max(90, Math.min(mapDef.width - 90, this.hero.x + Math.cos(sideAng) * flankDist));
+    const ty = Math.max(90, Math.min(mapDef.height - 90, this.hero.y + Math.sin(sideAng) * flankDist));
+
+    this.slashes.push({
+      x: oldX,
+      y: oldY,
+      tx,
+      ty,
+      angle: Math.atan2(ty - oldY, tx - oldX),
+      radius: 90,
+      color,
+      secondaryColor: '#ffffff',
+      life: 0.4,
+      maxLife: 0.4,
+      kind: 'bolt',
+    });
+    this.spawnBurstParticles(oldX, oldY - 30, color, 18, 180);
+
+    boss.x = tx;
+    boss.y = ty;
+    this.resolvePropCollisions(boss, boss.radius * 0.65);
+    boss.facing = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
+
+    this.slashes.push({
+      x: boss.x,
+      y: boss.y,
+      angle: 0,
+      radius: 120,
+      color,
+      secondaryColor: '#fde047',
+      life: 0.48,
+      maxLife: 0.48,
+      kind: vfxKind,
+    });
+    this.spawnBurstParticles(boss.x, boss.y - 30, color, 22, 200);
+  }
+
+  private summonBossMinions(boss: MonsterEntity, templateId: string, count: number, name: string) {
+    const activeSummons = this.monsters.filter((m) => m.summoned).length;
+    const spawnNum = Math.min(count, Math.max(0, 2 - activeSummons));
+    for (let i = 0; i < spawnNum; i++) {
+      const a = (i * Math.PI) + Math.random() * 0.8;
+      const add = this.spawnMonster(templateId, boss.x + Math.cos(a) * 95, boss.y + Math.sin(a) * 75);
+      add.summoned = true;
+      add.name = name;
+      add.aiState = 'chase';
+      add.hp = add.maxHp = Math.round(boss.maxHp * 0.045);
+      add.atk = Math.round(boss.atk * 0.42);
+      add.expReward = 0;
+      add.goldReward = 0;
+      this.spawnBurstParticles(add.x, add.y - 24, boss.accentColor || '#c084fc', 16, 150);
+    }
+  }
+
   private castBossTelegraph(boss: MonsterEntity) {
-    const ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
+    const mapDef = MAPS[this.mapId];
+    const step = (boss.bossSkillStep ?? 0) % 3;
+    boss.bossSkillStep = step + 1;
+
+    let ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
     sound.playBossWarning();
 
-    const rageMult = boss.enraged ? 1.18 : 1.0;
-    const durMult = boss.enraged ? 0.88 : 1.0;
+    const raged = Boolean(boss.enraged);
+    const rageMult = raged ? 1.15 : 1.0;
+    const durMult = raged ? 0.9 : 1.0;
+    const clampX = (x: number) => Math.max(80, Math.min(mapDef.width - 80, x));
+    const clampY = (y: number) => Math.max(80, Math.min(mapDef.height - 80, y));
 
-    const shouts: Record<string, string> = {
-      boss_pumpkin: boss.enraged ? '狂暴南瓜地狱连环爆裂！' : '桀桀桀…尝尝南瓜爆裂震击吧！',
-      boss_lich: boss.enraged ? '深渊亡灵三重死域降临！' : '亡灵死域降临，无处可逃！',
-      boss_spider: boss.enraged ? '狂暴剧毒蛛网·双重封锁！' : '领教蜘蛛王后的剧毒蛛网！',
-      boss_barlog: boss.enraged ? '炎魔狂暴！熔岩地狱双环震裂！' : '蝼蚁，在炼狱熔岩中化为灰烬吧！',
-      boss_ice_dragon: boss.enraged ? '极寒龙息·冰封十字灭绝！' : '接受极寒冰息的永恒冻结吧！',
-      boss_demon_emperor: boss.enraged ? '混沌灭世狂潮·六星陨石雨！' : '跪伏吧！混沌陨石灭世降临！',
-      boss_ignis: boss.enraged ? '炽焰狂暴！炼狱龙息焚尽裂谷！' : '在熔岩炎龙的吐息中融化吧！',
-      boss_frostqueen: boss.enraged ? '永冻极光·绝对零度冰牢！' : '霜魂之令，冰封万物！',
-      boss_dracula: boss.enraged ? '血月降临·猩红死域全开！' : '献上你的鲜血，凡人！',
-      boss_lucifer: boss.enraged ? '炽天审判·星穹十字神罚！' : '感受陨落圣光的制裁吧！',
-      boss_chaos: boss.enraged ? '创世终焉·星陨与神罚齐降！' : '吾即创世与毁灭，臣服吧！',
+    const pushTg = (spec: Omit<BossTelegraph, 'id' | 'elapsed' | 'attackerBp' | 'bossId'>) => {
+      this.telegraphs.push({
+        id: this.idCounter++,
+        elapsed: 0,
+        attackerBp: boss.battlePower,
+        bossId: boss.id,
+        ...spec,
+        x: clampX(spec.x),
+        y: clampY(spec.y),
+      });
     };
 
-    this.addSpeechBubble(boss.x, boss.y - 165, shouts[boss.templateId] || '毁灭降临！', boss.enraged ? '#ef4444' : boss.accentColor, 2.6);
+    const shout = (text: string, color = raged ? '#ef4444' : boss.accentColor) => {
+      this.addSpeechBubble(boss.x, boss.y - 165, text, color, 2.7);
+    };
 
-    if (boss.templateId === 'boss_spider') {
-      const angles = boss.enraged ? [ang - 0.35, ang + 0.35] : [ang];
-      angles.forEach((a, i) => {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'cone',
-          x: boss.x,
-          y: boss.y,
-          angle: a,
-          radius: 260,
-          coneHalfAngle: boss.enraged ? 0.54 : 0.62,
-          elapsed: 0,
-          duration: (1.2 + i * 0.18) * durMult,
-          damage: Math.round(boss.atk * 2.1 * rageMult),
-          attackerBp: boss.battlePower,
-          color: boss.enraged ? '#ec4899' : '#a855f7',
-          label: boss.enraged ? '狂暴毒网' : '剧毒蛛网',
-        });
-      });
-    } else if (boss.templateId === 'boss_ice_dragon') {
-      const angles = boss.enraged ? [ang, ang + Math.PI / 2, ang - Math.PI / 2] : [ang];
-      angles.forEach((a, i) => {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'line',
-          x: boss.x,
-          y: boss.y,
-          angle: a,
-          radius: 350,
-          width: boss.enraged ? 96 : 92,
-          elapsed: 0,
-          duration: (1.25 + i * 0.12) * durMult,
-          damage: Math.round(boss.atk * 2.3 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#38bdf8',
-          label: boss.enraged ? '狂暴极寒龙息' : '极寒冰息',
-        });
-      });
-    } else if (boss.templateId === 'boss_lich') {
-      const count = boss.enraged ? 3 : 2;
-      for (let i = 0; i < count; i++) {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'circle',
-          x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 165),
-          y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 130),
-          angle: 0,
-          radius: 108,
-          elapsed: 0,
-          duration: (1.25 + i * 0.18) * durMult,
-          damage: Math.round(boss.atk * 2.0 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#c084fc',
-          label: boss.enraged ? '狂暴死灵阵' : '死灵暗影阵',
-        });
+    switch (boss.templateId) {
+      case 'boss_pumpkin': {
+        if (step === 0) {
+          shout(raged ? '狂暴南瓜地狱连环爆裂！' : '桀桀桀…尝尝南瓜连环爆裂！');
+          const count = raged ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 260,
+              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 210,
+              angle: 0,
+              radius: i === 0 ? 115 : 105,
+              duration: (1.15 + i * 0.2) * durMult,
+              damage: Math.round(boss.atk * 1.85 * rageMult),
+              color: '#f97316',
+              secondaryColor: '#fde047',
+              label: '南瓜连环爆',
+              vfxKind: 'meteor',
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '鬼火六芒焚焰斩！' : '鬼火十字烈焰，看你往哪逃！');
+          const rays = raged ? 6 : 4;
+          for (let i = 0; i < rays; i++) {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: ang + (i * Math.PI * 2) / rays,
+              radius: 310,
+              width: 74,
+              duration: (1.25 + (i % 2) * 0.14) * durMult,
+              damage: Math.round(boss.atk * 1.9 * rageMult),
+              color: '#fb923c',
+              secondaryColor: '#fef08a',
+              label: '鬼火十字斩',
+              vfxKind: 'cross_slash',
+            });
+          }
+        } else {
+          shout(raged ? '万圣引力灯笼·内外绞杀！' : '被南瓜灯笼吸进来吧！贴近内圈躲避！');
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 96,
+            radius: 260,
+            duration: 1.45 * durMult,
+            damage: Math.round(boss.atk * 2.0 * rageMult),
+            color: '#f59e0b',
+            secondaryColor: '#ef4444',
+            label: '万圣火环',
+            vfxKind: 'vortex',
+            pullStrength: 68,
+            knockback: 140,
+          });
+        }
+        break;
       }
-    } else if (boss.templateId === 'boss_demon_emperor') {
-      const count = boss.enraged ? 6 : 4;
-      for (let i = 0; i < count; i++) {
-        const ox = i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 400;
-        const oy = i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 300;
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'circle',
-          x: ox,
-          y: oy,
-          angle: 0,
-          radius: 118,
-          elapsed: 0,
-          duration: (1.25 + i * 0.14) * durMult,
-          damage: Math.round(boss.atk * 2.4 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#f43f5e',
-          label: boss.enraged ? '灭世狂暴陨石' : '混沌陨石',
-        });
+
+      case 'boss_lich': {
+        if (step === 0) {
+          shout(raged ? '深渊亡灵三重死域降临！' : '亡灵死域降临，无处可逃！');
+          const count = raged ? 4 : 2;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 185),
+              y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 145),
+              angle: 0,
+              radius: 108,
+              duration: (1.22 + i * 0.16) * durMult,
+              damage: Math.round(boss.atk * 1.95 * rageMult),
+              color: '#c084fc',
+              secondaryColor: '#38bdf8',
+              label: '死灵暗影阵',
+              vfxKind: 'rune_circle',
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '蚀魂黑涡·万物归寂！' : '献出灵魂！亡魂吸星漩涡！');
+          pushTg({
+            kind: 'circle',
+            x: this.hero.x,
+            y: this.hero.y,
+            angle: 0,
+            radius: 168,
+            duration: 1.45 * durMult,
+            damage: Math.round(boss.atk * 2.05 * rageMult),
+            color: '#a855f7',
+            secondaryColor: '#f43f5e',
+            label: '吸魂漩涡',
+            vfxKind: 'vortex',
+            pullStrength: 95,
+            lifestealPct: 0.05,
+          });
+        } else {
+          shout(raged ? '白骨结界全开·幽魂听令！' : '骨灵护盾觉醒，亡灵新星爆裂！');
+          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#c084fc', '白骨护盾');
+          this.summonBossMinions(boss, 'shadow_wraith', raged ? 2 : 1, '招魂 · 幽魂');
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 94,
+            radius: 270,
+            duration: 1.38 * durMult,
+            damage: Math.round(boss.atk * 1.95 * rageMult),
+            color: '#a855f7',
+            secondaryColor: '#e879f9',
+            label: '亡灵新星环',
+            vfxKind: 'shatter',
+          });
+        }
+        break;
       }
-    } else if (boss.templateId === 'boss_ignis') {
-      const angles = boss.enraged ? [ang - 0.35, ang, ang + 0.35] : [ang];
-      angles.forEach((a, i) => {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'cone',
-          x: boss.x,
-          y: boss.y,
-          angle: a,
-          radius: 280,
-          coneHalfAngle: 0.52,
-          elapsed: 0,
-          duration: (1.2 + i * 0.14) * durMult,
-          damage: Math.round(boss.atk * 2.2 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#f97316',
-          label: boss.enraged ? '狂暴熔岩吐息' : '熔岩吐息',
-        });
-      });
-    } else if (boss.templateId === 'boss_frostqueen') {
-      const angles = boss.enraged ? [ang, ang + Math.PI / 2, ang - Math.PI / 2, ang + Math.PI] : [ang, ang + Math.PI / 2];
-      angles.forEach((a, i) => {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'line',
-          x: boss.x,
-          y: boss.y,
-          angle: a,
-          radius: 360,
-          width: 90,
-          elapsed: 0,
-          duration: (1.25 + i * 0.1) * durMult,
-          damage: Math.round(boss.atk * 2.3 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#38bdf8',
-          label: boss.enraged ? '绝对零度射线' : '霜魂极光',
-        });
-      });
-    } else if (boss.templateId === 'boss_dracula') {
-      const count = boss.enraged ? 4 : 3;
-      for (let i = 0; i < count; i++) {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'circle',
-          x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 200),
-          y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 160),
-          angle: 0,
-          radius: 112,
-          elapsed: 0,
-          duration: (1.2 + i * 0.15) * durMult,
-          damage: Math.round(boss.atk * 2.25 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#e11d48',
-          label: boss.enraged ? '血月狂潮' : '猩红血阵',
-        });
+
+      case 'boss_spider': {
+        if (step === 0) {
+          shout(raged ? '狂暴剧毒蛛网·三连封锁！' : '领教蜘蛛王后的剧毒蛛网！');
+          const angles = raged ? [ang - 0.48, ang, ang + 0.48] : [ang - 0.25, ang + 0.25];
+          angles.forEach((a, i) => {
+            pushTg({
+              kind: 'cone',
+              x: boss.x,
+              y: boss.y,
+              angle: a,
+              radius: 265,
+              coneHalfAngle: raged ? 0.42 : 0.48,
+              duration: (1.2 + i * 0.16) * durMult,
+              damage: Math.round(boss.atk * 2.0 * rageMult),
+              color: raged ? '#ec4899' : '#a855f7',
+              secondaryColor: '#4ade80',
+              label: '剧毒蛛网',
+              vfxKind: 'shatter',
+            });
+          });
+        } else if (step === 1) {
+          shout(raged ? '万丝囚笼·拖入毒巢！' : '挣扎吧！毒丝牵引捕猎！');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 195,
+            duration: 1.45 * durMult,
+            damage: Math.round(boss.atk * 2.05 * rageMult),
+            color: '#22c55e',
+            secondaryColor: '#a855f7',
+            label: '毒丝漩涡',
+            vfxKind: 'vortex',
+            pullStrength: 92,
+            lifestealPct: 0.04,
+          });
+        } else {
+          shout(raged ? '猎杀时刻·连环毒牙扑袭！' : '锁死猎物！猛毒飞扑突袭！');
+          pushTg({
+            kind: 'line',
+            x: boss.x,
+            y: boss.y,
+            angle: ang,
+            radius: 320,
+            width: 86,
+            duration: 1.15 * durMult,
+            damage: Math.round(boss.atk * 2.15 * rageMult),
+            color: '#d946ef',
+            secondaryColor: '#4ade80',
+            label: '猛毒扑袭',
+            vfxKind: 'claw',
+            chargeToEnd: true,
+            knockback: 160,
+          });
+        }
+        break;
       }
-    } else if (boss.templateId === 'boss_lucifer') {
-      const dirs = boss.enraged ? [ang, ang + Math.PI / 2, ang + Math.PI, ang - Math.PI / 2] : [ang, ang + Math.PI];
-      dirs.forEach((a, i) => {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'line',
-          x: boss.x,
-          y: boss.y,
-          angle: a,
-          radius: 390,
-          width: 94,
-          elapsed: 0,
-          duration: (1.25 + i * 0.1) * durMult,
-          damage: Math.round(boss.atk * 2.35 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#818cf8',
-          label: '星穹神罚',
-        });
-      });
-      this.telegraphs.push({
-        id: this.idCounter++,
-        kind: 'circle',
-        x: this.hero.x,
-        y: this.hero.y,
-        angle: 0,
-        radius: 118,
-        elapsed: 0,
-        duration: 1.35 * durMult,
-        damage: Math.round(boss.atk * 2.3 * rageMult),
-        attackerBp: boss.battlePower,
-        color: '#fde047',
-        label: '圣光陨落',
-      });
-    } else if (boss.templateId === 'boss_chaos') {
-      const count = boss.enraged ? 6 : 4;
-      for (let i = 0; i < count; i++) {
-        const ox = i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 440;
-        const oy = i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 320;
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'circle',
-          x: ox,
-          y: oy,
-          angle: 0,
-          radius: 122,
-          elapsed: 0,
-          duration: (1.25 + i * 0.12) * durMult,
-          damage: Math.round(boss.atk * 2.45 * rageMult),
-          attackerBp: boss.battlePower,
-          color: i % 2 === 0 ? '#fde047' : '#f43f5e',
-          label: boss.enraged ? '创世星陨' : '终焉陨石',
-        });
+
+      case 'boss_barlog': {
+        if (step === 0) {
+          shout(raged ? '炎魔狂暴！内外熔岩双环震裂！' : '蝼蚁，感受内外双环熔岩震裂吧！');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 145,
+            duration: 1.15 * durMult,
+            damage: Math.round(boss.atk * 2.05 * rageMult),
+            color: '#f97316',
+            secondaryColor: '#fde047',
+            label: '熔岩内震',
+            vfxKind: 'meteor',
+            knockback: 150,
+          });
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 130,
+            radius: 295,
+            duration: 1.7 * durMult,
+            damage: Math.round(boss.atk * 2.1 * rageMult),
+            color: '#ef4444',
+            secondaryColor: '#fb923c',
+            label: '熔岩外环波',
+            vfxKind: 'ring',
+            knockback: 170,
+          });
+        } else if (step === 1) {
+          shout(raged ? '炼狱战车·焚焰冲锋践踏！' : '碾碎一切！炎魔烈焰冲锋！');
+          pushTg({
+            kind: 'line',
+            x: boss.x,
+            y: boss.y,
+            angle: ang,
+            radius: 360,
+            width: 102,
+            duration: 1.2 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#f97316',
+            secondaryColor: '#fef08a',
+            label: '炎魔烈焰冲锋',
+            vfxKind: 'tornado',
+            chargeToEnd: true,
+            knockback: 195,
+          });
+        } else {
+          shout(raged ? '赤焰天罚·七星炼狱火雨！' : '天空燃烧吧！地狱火流星雨！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 380,
+              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 280,
+              angle: 0,
+              radius: 112,
+              duration: (1.18 + i * 0.16) * durMult,
+              damage: Math.round(boss.atk * 2.05 * rageMult),
+              color: '#ef4444',
+              secondaryColor: '#fde047',
+              label: '地狱火流星',
+              vfxKind: 'meteor',
+            });
+          }
+        }
+        break;
       }
-      if (boss.enraged) {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'line',
-          x: boss.x,
-          y: boss.y,
-          angle: ang,
-          radius: 420,
-          width: 102,
-          elapsed: 0,
-          duration: 1.35 * durMult,
-          damage: Math.round(boss.atk * 2.5 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#fde047',
-          label: '创世神光',
-        });
+
+      case 'boss_ice_dragon': {
+        if (step === 0) {
+          shout(raged ? '极寒龙息·冰封十字灭绝！' : '接受极寒龙息的永恒冻结吧！');
+          const angles = raged ? [ang, ang + Math.PI / 2, ang - Math.PI / 2, ang + Math.PI] : [ang, ang + Math.PI];
+          angles.forEach((a, i) => {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: a,
+              radius: 370,
+              width: 92,
+              duration: (1.25 + i * 0.1) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#38bdf8',
+              secondaryColor: '#e0f2fe',
+              label: '极寒龙息',
+              vfxKind: 'laser_beam',
+            });
+          });
+        } else if (step === 1) {
+          shout(raged ? '冰龙龙鳞结界·绝对零度冰环！' : '霜鳞护体！贴近龙腹躲避绝对零度环！');
+          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#38bdf8', '冰晶龙鳞盾');
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 108,
+            radius: 315,
+            duration: 1.45 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#0ea5e9',
+            secondaryColor: '#bae6fd',
+            label: '绝对零度冰环',
+            vfxKind: 'frost_ring',
+            knockback: 175,
+          });
+        } else {
+          shout(raged ? '暴风雪灭世·万千冰枪贯天！' : '暴风雪冰枪雨，刺穿大地！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : this.hero.x + (Math.random() - 0.5) * 320,
+              y: i === 0 ? this.hero.y : this.hero.y + (Math.random() - 0.5) * 240,
+              angle: 0,
+              radius: 106,
+              duration: (1.18 + i * 0.15) * durMult,
+              damage: Math.round(boss.atk * 2.1 * rageMult),
+              color: '#38bdf8',
+              secondaryColor: '#ffffff',
+              label: '极寒冰枪',
+              vfxKind: 'shatter',
+            });
+          }
+        }
+        break;
       }
-    } else if (boss.templateId === 'boss_barlog') {
-      this.telegraphs.push({
-        id: this.idCounter++,
-        kind: 'circle',
-        x: boss.x,
-        y: boss.y,
-        angle: 0,
-        radius: 210,
-        elapsed: 0,
-        duration: 1.3 * durMult,
-        damage: Math.round(boss.atk * 2.25 * rageMult),
-        attackerBp: boss.battlePower,
-        color: '#f97316',
-        label: '熔岩地震',
-      });
-      if (boss.enraged) {
-        this.telegraphs.push({
-          id: this.idCounter++,
+
+      case 'boss_demon_emperor': {
+        if (step === 0) {
+          shout(raged ? '混沌灭世狂潮·六星陨石雨！' : '跪伏吧！混沌陨石灭世降临！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 410,
+              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 300,
+              angle: 0,
+              radius: 118,
+              duration: (1.22 + i * 0.14) * durMult,
+              damage: Math.round(boss.atk * 2.2 * rageMult),
+              color: '#f43f5e',
+              secondaryColor: '#a855f7',
+              label: '混沌陨石',
+              vfxKind: 'comet',
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '深渊奇点·吞噬星河的黑洞坍缩！' : '感受引力绝望！深渊黑洞坍缩！');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 235,
+            duration: 1.55 * durMult,
+            damage: Math.round(boss.atk * 2.25 * rageMult),
+            color: '#9333ea',
+            secondaryColor: '#f43f5e',
+            label: '黑洞坍缩',
+            vfxKind: 'vortex',
+            pullStrength: 115,
+            knockback: 210,
+          });
+        } else {
+          shout(raged ? '暗影瞬杀·魔皇灭世八方斩！' : '在你身后！魔皇瞬影十字杀！');
+          this.blinkBossNearHero(boss, 130, '#f43f5e', 'blood_cross');
+          ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
+          const rays = raged ? 6 : 4;
+          for (let i = 0; i < rays; i++) {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: ang + (i * Math.PI * 2) / rays,
+              radius: 380,
+              width: 90,
+              duration: (1.25 + (i % 2) * 0.12) * durMult,
+              damage: Math.round(boss.atk * 2.2 * rageMult),
+              color: '#f43f5e',
+              secondaryColor: '#fde047',
+              label: '瞬影灭世斩',
+              vfxKind: 'cross_slash',
+            });
+          }
+        }
+        break;
+      }
+
+      case 'boss_ignis': {
+        if (step === 0) {
+          shout(raged ? '炽焰狂暴！焚谷三连炼狱龙息！' : '在熔岩炎龙的吐息中融化吧！');
+          const angles = raged ? [ang - 0.44, ang, ang + 0.44] : [ang - 0.22, ang + 0.22];
+          angles.forEach((a, i) => {
+            pushTg({
+              kind: 'cone',
+              x: boss.x,
+              y: boss.y,
+              angle: a,
+              radius: 290,
+              coneHalfAngle: 0.46,
+              duration: (1.2 + i * 0.15) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#f97316',
+              secondaryColor: '#fef08a',
+              label: '炼狱龙息',
+              vfxKind: 'tornado',
+            });
+          });
+        } else if (step === 1) {
+          shout(raged ? '地核喷发·内外熔核双爆波！' : '大地裂开！熔核地裂震荡波！');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 148,
+            duration: 1.15 * durMult,
+            damage: Math.round(boss.atk * 2.1 * rageMult),
+            color: '#fb923c',
+            secondaryColor: '#fde047',
+            label: '熔核内爆',
+            vfxKind: 'meteor',
+          });
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 132,
+            radius: 310,
+            duration: 1.68 * durMult,
+            damage: Math.round(boss.atk * 2.15 * rageMult),
+            color: '#ef4444',
+            secondaryColor: '#fb923c',
+            label: '熔岩外环浪',
+            vfxKind: 'ring',
+            knockback: 185,
+          });
+        } else {
+          shout(raged ? '炎龙俯冲·焚尽炽焰裂谷！' : '迎击炎龙的炙热冲锋吧！');
+          pushTg({
+            kind: 'line',
+            x: boss.x,
+            y: boss.y,
+            angle: ang,
+            radius: 390,
+            width: 106,
+            duration: 1.2 * durMult,
+            damage: Math.round(boss.atk * 2.25 * rageMult),
+            color: '#f97316',
+            secondaryColor: '#fde047',
+            label: '炎龙俯冲',
+            vfxKind: 'laser_beam',
+            chargeToEnd: true,
+            knockback: 200,
+          });
+        }
+        break;
+      }
+
+      case 'boss_frostqueen': {
+        if (step === 0) {
+          shout(raged ? '永冻极光·八方绝对零度射线！' : '霜魂之令，冰封极光四象！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: ang + (i * Math.PI * 2) / count,
+              radius: 375,
+              width: 86,
+              duration: (1.25 + (i % 2) * 0.12) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#38bdf8',
+              secondaryColor: '#e0f2fe',
+              label: '霜魂极光',
+              vfxKind: 'laser_beam',
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '女皇冰心护体·极寒霜牢引爆！' : '永冻结界展开！注意避开冰环外圈！');
+          this.grantBossWard(boss, raged ? 0.13 : 0.09, '#7dd3fc', '永冻冰甲');
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 106,
+            radius: 310,
+            duration: 1.48 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#0ea5e9',
+            secondaryColor: '#bae6fd',
+            label: '永冻冰牢环',
+            vfxKind: 'frost_ring',
+            pullStrength: 80,
+          });
+        } else {
+          shout(raged ? '极光星陨·六连霜星坠天！' : '霜星天降，冻结你的一切生机！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : this.hero.x + (Math.random() - 0.5) * 330,
+              y: i === 0 ? this.hero.y : this.hero.y + (Math.random() - 0.5) * 240,
+              angle: 0,
+              radius: 110,
+              duration: (1.18 + i * 0.15) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#38bdf8',
+              secondaryColor: '#c084fc',
+              label: '霜星陨落',
+              vfxKind: 'comet',
+            });
+          }
+        }
+        break;
+      }
+
+      case 'boss_dracula': {
+        if (step === 0) {
+          shout(raged ? '血月当空·猩红圣域噬血狂潮！' : '献上你的鲜血！血月猩红阵！');
+          const count = raged ? 5 : 3;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 220),
+              y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 180),
+              angle: 0,
+              radius: 112,
+              duration: (1.2 + i * 0.15) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#e11d48',
+              secondaryColor: '#fda4af',
+              label: '血月汲血阵',
+              vfxKind: 'blood_moon',
+              lifestealPct: 0.06,
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '猩红大公裁决·十字血刃贯裂！' : '跪倒在猩红十字裁决之下！');
+          const dirs = raged ? [ang, ang + Math.PI / 2, ang + Math.PI, ang - Math.PI / 2] : [ang, ang + Math.PI / 2];
+          dirs.forEach((a, i) => {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: a,
+              radius: 365,
+              width: 90,
+              duration: (1.22 + i * 0.1) * durMult,
+              damage: Math.round(boss.atk * 2.2 * rageMult),
+              color: '#f43f5e',
+              secondaryColor: '#9f1239',
+              label: '猩红十字斩',
+              vfxKind: 'blood_cross',
+              lifestealPct: 0.05,
+            });
+          });
+        } else {
+          shout(raged ? '暗夜魔蝠瞬闪·猩红血爆环！' : '化作血影！暗夜蝠影瞬杀！');
+          this.blinkBossNearHero(boss, 115, '#e11d48', 'blood_moon');
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 96,
+            radius: 285,
+            duration: 1.38 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#e11d48',
+            secondaryColor: '#c084fc',
+            label: '暗夜血爆环',
+            vfxKind: 'blood_cross',
+            pullStrength: 85,
+            lifestealPct: 0.06,
+          });
+        }
+        break;
+      }
+
+      case 'boss_lucifer': {
+        if (step === 0) {
+          shout(raged ? '炽天审判·星穹四极神罚激光！' : '感受陨落圣光的十字制裁吧！');
+          const dirs = raged ? [ang, ang + Math.PI / 2, ang + Math.PI, ang - Math.PI / 2] : [ang, ang + Math.PI];
+          dirs.forEach((a, i) => {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: a,
+              radius: 400,
+              width: 94,
+              duration: (1.25 + i * 0.1) * durMult,
+              damage: Math.round(boss.atk * 2.25 * rageMult),
+              color: '#818cf8',
+              secondaryColor: '#fde047',
+              label: '星穹神罚',
+              vfxKind: 'laser_beam',
+            });
+          });
+          pushTg({
+            kind: 'circle',
+            x: this.hero.x,
+            y: this.hero.y,
+            angle: 0,
+            radius: 118,
+            duration: 1.38 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#fde047',
+            secondaryColor: '#818cf8',
+            label: '圣光审判柱',
+            vfxKind: 'orbital_laser',
+          });
+        } else if (step === 1) {
+          shout(raged ? '堕天圣剑阵·八柄苍穹圣剑贯杀！' : '万剑裁决！堕天圣剑雨降临！');
+          const count = raged ? 7 : 5;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 420,
+              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 300,
+              angle: 0,
+              radius: 108,
+              duration: (1.16 + i * 0.14) * durMult,
+              damage: Math.round(boss.atk * 2.15 * rageMult),
+              color: '#fbbf24',
+              secondaryColor: '#c084fc',
+              label: '堕天圣剑',
+              vfxKind: 'sword_fall',
+            });
+          }
+        } else {
+          shout(raged ? '炽天光翼护盾·内外双雷审判！' : '圣域结界开启！迎接炽天双重雷罚！');
+          this.grantBossWard(boss, raged ? 0.13 : 0.09, '#fde047', '炽天圣盾');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 145,
+            duration: 1.15 * durMult,
+            damage: Math.round(boss.atk * 2.15 * rageMult),
+            color: '#fde047',
+            secondaryColor: '#818cf8',
+            label: '炽天内雷',
+            vfxKind: 'lightning',
+          });
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 132,
+            radius: 325,
+            duration: 1.68 * durMult,
+            damage: Math.round(boss.atk * 2.2 * rageMult),
+            color: '#818cf8',
+            secondaryColor: '#fde047',
+            label: '星穹审判环',
+            vfxKind: 'orbital_laser',
+            knockback: 185,
+          });
+        }
+        break;
+      }
+
+      case 'boss_chaos': {
+        if (step === 0) {
+          shout(raged ? '创世终焉·六星天陨与神光齐降！' : '吾即创世与毁灭！终焉星陨雨！');
+          const count = raged ? 6 : 4;
+          for (let i = 0; i < count; i++) {
+            pushTg({
+              kind: 'circle',
+              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 440,
+              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 320,
+              angle: 0,
+              radius: 120,
+              duration: (1.22 + i * 0.12) * durMult,
+              damage: Math.round(boss.atk * 2.3 * rageMult),
+              color: i % 2 === 0 ? '#fde047' : '#f43f5e',
+              secondaryColor: '#c084fc',
+              label: '创世星陨',
+              vfxKind: 'comet',
+            });
+          }
+          if (raged) {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: ang,
+              radius: 430,
+              width: 102,
+              duration: 1.35 * durMult,
+              damage: Math.round(boss.atk * 2.35 * rageMult),
+              color: '#fde047',
+              secondaryColor: '#f43f5e',
+              label: '创世神光',
+              vfxKind: 'laser_beam',
+            });
+          }
+        } else if (step === 1) {
+          shout(raged ? '混沌奇点坍缩·内外创世毁灭波！' : '回归虚无！创世奇点引力坍缩！');
+          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#fde047', '创世神盾');
+          pushTg({
+            kind: 'circle',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            radius: 165,
+            duration: 1.32 * durMult,
+            damage: Math.round(boss.atk * 2.25 * rageMult),
+            color: '#c084fc',
+            secondaryColor: '#fde047',
+            label: '奇点坍缩',
+            vfxKind: 'vortex',
+            pullStrength: 118,
+          });
+          pushTg({
+            kind: 'donut',
+            x: boss.x,
+            y: boss.y,
+            angle: 0,
+            innerRadius: 148,
+            radius: 345,
+            duration: 1.82 * durMult,
+            damage: Math.round(boss.atk * 2.3 * rageMult),
+            color: '#f43f5e',
+            secondaryColor: '#fde047',
+            label: '创世灭绝环',
+            vfxKind: 'orbital_laser',
+            knockback: 215,
+          });
+        } else {
+          shout(raged ? '神魔瞬灭八荒·万道神罚降临！' : '瞬降虚空！神魔六芒裁决！');
+          this.blinkBossNearHero(boss, 145, '#fde047', 'orbital_laser');
+          ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
+          const rays = raged ? 6 : 4;
+          for (let i = 0; i < rays; i++) {
+            pushTg({
+              kind: 'line',
+              x: boss.x,
+              y: boss.y,
+              angle: ang + (i * Math.PI * 2) / rays,
+              radius: 420,
+              width: 92,
+              duration: (1.28 + (i % 2) * 0.12) * durMult,
+              damage: Math.round(boss.atk * 2.3 * rageMult),
+              color: i % 2 === 0 ? '#fde047' : '#f43f5e',
+              secondaryColor: '#ffffff',
+              label: '八荒神罚光',
+              vfxKind: 'laser_beam',
+            });
+          }
+          pushTg({
+            kind: 'circle',
+            x: this.hero.x,
+            y: this.hero.y,
+            angle: 0,
+            radius: 116,
+            duration: 1.45 * durMult,
+            damage: Math.round(boss.atk * 2.25 * rageMult),
+            color: '#fbbf24',
+            secondaryColor: '#f43f5e',
+            label: '终焉圣剑',
+            vfxKind: 'sword_fall',
+          });
+        }
+        break;
+      }
+
+      default: {
+        shout(raged ? '狂暴重击降临！' : '承受领主的怒火吧！');
+        pushTg({
           kind: 'circle',
           x: this.hero.x,
           y: this.hero.y,
           angle: 0,
-          radius: 120,
-          elapsed: 0,
-          duration: 1.45 * durMult,
-          damage: Math.round(boss.atk * 2.2 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#ef4444',
-          label: '追踪熔岩柱',
-        });
-      }
-    } else {
-      const count = boss.enraged ? 2 : 1;
-      for (let i = 0; i < count; i++) {
-        this.telegraphs.push({
-          id: this.idCounter++,
-          kind: 'circle',
-          x: i === 0 ? boss.x : this.hero.x,
-          y: i === 0 ? boss.y : this.hero.y,
-          angle: 0,
-          radius: i === 0 ? 155 : 105,
-          elapsed: 0,
-          duration: (1.15 + i * 0.22) * durMult,
-          damage: Math.round(boss.atk * 1.9 * rageMult),
-          attackerBp: boss.battlePower,
-          color: '#f97316',
-          label: boss.enraged ? '狂暴南瓜爆裂' : '南瓜爆裂',
+          radius: 135,
+          duration: 1.25 * durMult,
+          damage: Math.round(boss.atk * 2.0 * rageMult),
+          color: boss.color || '#ef4444',
+          secondaryColor: '#fde047',
+          label: '领主震击',
+          vfxKind: 'pillar',
         });
       }
     }
@@ -3085,6 +4681,10 @@ export class MoyuGameEngine {
 
     if (tg.kind === 'circle') {
       return dist <= tg.radius;
+    }
+    if (tg.kind === 'donut') {
+      const inner = tg.innerRadius ?? tg.radius * 0.42;
+      return dist >= inner && dist <= tg.radius;
     }
     if (tg.kind === 'cone') {
       if (dist > tg.radius) return false;
@@ -3103,36 +4703,128 @@ export class MoyuGameEngine {
 
   private updateTelegraphs(dt: number) {
     const epoch = this.mapEpoch;
+    const mapDef = MAPS[this.mapId];
     for (let i = this.telegraphs.length - 1; i >= 0; i--) {
       if (this.mapEpoch !== epoch) return;
       const tg = this.telegraphs[i];
       if (!tg) continue;
       tg.elapsed += dt;
+
+      // Active vortex / silk / singularity pull while charging!
+      if (tg.pullStrength && tg.elapsed < tg.duration && this.now() >= this.hero.invincibleUntil) {
+        const pdx = tg.x - this.hero.x;
+        const pdy = tg.y - this.hero.y;
+        const pdist = Math.hypot(pdx, pdy);
+        if (pdist > 28 && pdist <= tg.radius + 95) {
+          const pullStep = tg.pullStrength * dt;
+          this.hero.x = Math.max(55, Math.min(mapDef.width - 55, this.hero.x + (pdx / pdist) * pullStep));
+          this.hero.y = Math.max(55, Math.min(mapDef.height - 55, this.hero.y + (pdy / pdist) * pullStep));
+          this.resolvePropCollisions(this.hero, 18);
+        }
+      }
+
       if (tg.elapsed >= tg.duration) {
         this.telegraphs.splice(i, 1);
 
-        // Detonate dramatic VFX!
+        const caster = tg.bossId ? this.monsters.find((m) => m.id === tg.bossId) : undefined;
+
+        // Charge-slam dash along line telegraph!
+        if (tg.chargeToEnd && caster && tg.kind === 'line') {
+          const dashDist = Math.min(tg.radius * 0.88, 300);
+          const nx = Math.max(80, Math.min(mapDef.width - 80, tg.x + Math.cos(tg.angle) * dashDist));
+          const ny = Math.max(80, Math.min(mapDef.height - 80, tg.y + Math.sin(tg.angle) * dashDist));
+          for (let stepIdx = 1; stepIdx <= 3; stepIdx++) {
+            const frac = stepIdx / 4;
+            this.spawnBurstParticles(
+              tg.x + (nx - tg.x) * frac,
+              tg.y + (ny - tg.y) * frac - 24,
+              tg.color,
+              10,
+              150
+            );
+          }
+          caster.x = nx;
+          caster.y = ny;
+          this.resolvePropCollisions(caster, caster.radius * 0.65);
+          caster.facing = tg.angle;
+        }
+
+        // Detonate custom cinematic VFX!
         sound.playThunder();
         this.screenShake = Math.max(this.screenShake, 5.5);
-        this.slashes.push({
-          x: tg.kind === 'line' ? tg.x + Math.cos(tg.angle) * (tg.radius * 0.5) : tg.x,
-          y: tg.kind === 'line' ? tg.y + Math.sin(tg.angle) * (tg.radius * 0.5) : tg.y,
-          angle: tg.angle,
-          radius: tg.kind === 'line' ? tg.radius * 0.5 : tg.radius,
-          color: tg.color,
-          secondaryColor: '#fef08a',
-          life: 0.55,
-          maxLife: 0.55,
-          kind: tg.kind === 'circle' ? 'pillar' : 'ring',
-        });
+        const vfxKind: SlashEffect['kind'] =
+          tg.vfxKind ?? (tg.kind === 'circle' ? 'pillar' : tg.kind === 'donut' ? 'ring' : 'ring');
+        const isLineBeam =
+          tg.kind === 'line' &&
+          (vfxKind === 'laser_beam' || vfxKind === 'beam' || vfxKind === 'bolt');
+
+        if (isLineBeam) {
+          this.slashes.push({
+            x: tg.x,
+            y: tg.y,
+            tx: tg.x + Math.cos(tg.angle) * tg.radius,
+            ty: tg.y + Math.sin(tg.angle) * tg.radius,
+            angle: tg.angle,
+            radius: tg.width ?? 90,
+            color: tg.color,
+            secondaryColor: tg.secondaryColor || '#fef08a',
+            life: 0.56,
+            maxLife: 0.56,
+            kind: vfxKind,
+          });
+        } else {
+          this.slashes.push({
+            x: tg.kind === 'line' ? tg.x + Math.cos(tg.angle) * (tg.radius * 0.5) : tg.x,
+            y: tg.kind === 'line' ? tg.y + Math.sin(tg.angle) * (tg.radius * 0.5) : tg.y,
+            angle: tg.angle,
+            radius: tg.kind === 'line' ? tg.radius * 0.5 : tg.radius,
+            color: tg.color,
+            secondaryColor: tg.secondaryColor || '#fef08a',
+            life: 0.58,
+            maxLife: 0.58,
+            kind: vfxKind,
+          });
+        }
         this.spawnBurstParticles(tg.x, tg.y, tg.color, 30, 220);
 
         if (this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg)) {
           if (this.now() < this.hero.invincibleUntil) {
             this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 无敌闪避!', '#38bdf8', 17, true);
           } else {
+            const beforeHp = this.hero.hp;
             this.applyDamageToHero(tg.damage, tg.attackerBp, { isBoss: true, heavy: true, source: tg.label });
             if (this.mapEpoch !== epoch) return;
+
+            // Optional knockback blast on impact
+            if (tg.knockback && this.hero.hp > 0) {
+              const kdx = this.hero.x - tg.x;
+              const kdy = this.hero.y - tg.y;
+              const kdist = Math.max(1, Math.hypot(kdx, kdy));
+              const push = Math.min(85, tg.knockback * 0.42);
+              this.hero.x = Math.max(55, Math.min(mapDef.width - 55, this.hero.x + (kdx / kdist) * push));
+              this.hero.y = Math.max(55, Math.min(mapDef.height - 55, this.hero.y + (kdy / kdist) * push));
+              this.resolvePropCollisions(this.hero, 18);
+            }
+
+            // Optional boss lifesteal drain beam on impact
+            if (tg.lifestealPct && caster && caster.hp > 0 && this.hero.hp < beforeHp) {
+              const heal = Math.round(caster.maxHp * tg.lifestealPct);
+              caster.hp = Math.min(caster.maxHp, caster.hp + heal);
+              this.addFloatingText(caster.x, caster.y - 115, `🩸 汲血 +${heal}`, '#fb7185', 15, true);
+              this.slashes.push({
+                x: this.hero.x,
+                y: this.hero.y,
+                tx: caster.x,
+                ty: caster.y,
+                angle: Math.atan2(caster.y - this.hero.y, caster.x - this.hero.x),
+                radius: 40,
+                color: '#f43f5e',
+                secondaryColor: '#fda4af',
+                life: 0.46,
+                maxLife: 0.46,
+                kind: 'drain_beam',
+              });
+            }
           }
         }
       }
@@ -3175,8 +4867,35 @@ export class MoyuGameEngine {
     }
     this.hero.kills += 1;
 
+    // Necromancer: leave glowing corpse node for Corpse Explosion chains!
+    if (this.hero.classId === 'necromancer') {
+      this.spawnCorpse(monster.x, monster.y, monster.isBoss);
+    }
+
+    // Legendary On-Kill Unique Passives (executioner_edge heal + soul_harvest MP & CD refund!)
+    const killUniques = getActiveUniques(this.hero.equipment);
+    if (killUniques.executioner_edge && this.hero.hp < this.hero.maxHp) {
+      const healAmt = Math.round(this.hero.maxHp * 0.06);
+      this.healHeroAndFused(healAmt);
+      this.recapStats.uniqueProcs += 1;
+    }
+    if (killUniques.soul_harvest) {
+      const mpPct = killUniques.soul_harvest.divine ? 0.16 : 0.12;
+      const cdCutMs = killUniques.soul_harvest.divine ? 900 : 600;
+      this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + Math.round(this.hero.maxMp * mpPct));
+      const nowMs = this.now();
+      for (const sk of HERO_CLASSES[this.hero.classId].skills) {
+        if (!sk.isXp && (this.hero.skillCds[sk.id] || 0) > nowMs) {
+          this.hero.skillCds[sk.id] = Math.max(nowMs, this.hero.skillCds[sk.id] - cdCutMs);
+        }
+      }
+      this.recapStats.uniqueProcs += 1;
+      sound.playUniqueProc('harvest');
+    }
+
     if (this.now() >= this.hero.xpActiveUntil) {
-      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (monster.isBoss ? 40 : 10));
+      const xpMult = killUniques.xp_overdrive ? (killUniques.xp_overdrive.divine ? 1.65 : 1.45) : 1.0;
+      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (monster.isBoss ? 40 : 10) * xpMult);
     }
 
     if(this.run)this.run.exp+=monster.expReward;
@@ -3258,10 +4977,7 @@ export class MoyuGameEngine {
 
     if (this.mapId === 'tower') {
       if (monster.isBoss) {
-        this.hitstopTimer = 0.026;
-        this.screenShake = 7;
-        sound.playGemDrop(true);
-        sound.vibrate([12, 22, 18]);
+        this.triggerBossKillSlowMo(monster);
       }
       this.spawnMonsterLoot(monster, tpl);
       if (this.monsters.length === 0 && !this.towerFloorCleared) {
@@ -3295,12 +5011,7 @@ export class MoyuGameEngine {
         );
       }
       this.grantNobilityScore(45, false);
-      this.hitstopTimer = 0.03;
-      this.screenShake = 7.5;
-      this.screenFlashColor = '#fbbf24';
-      this.screenFlashAlpha = 0.32;
-      sound.playGemDrop(true);
-      sound.vibrate([14, 24, 20]);
+      this.triggerBossKillSlowMo(monster);
 
       const tierLabel =
         monster.bossTier === 'mythic'
@@ -3357,7 +5068,44 @@ export class MoyuGameEngine {
     this.hero.gold += gold;
     r.gold += gold;
     addScore(p, stars * 5 * (1 + r.difficulty));
-    this.result = { ...r, map: MAPS[this.mapId].name, stars, first, prize };
+    this.result = { ...r, map: MAPS[this.mapId].name, stars, first, prize, recap: this.buildRecap(r.seconds) };
+  }
+
+  private triggerBossKillSlowMo(boss: MonsterEntity) {
+    this.hitstopTimer = 0.04;
+    this.slowMoDuration = 1.35;
+    this.slowMoTimer = 1.35;
+    this.slowMoScale = 0.2;
+    this.slowMoFocus = { x: boss.x, y: boss.y, name: boss.name };
+    this.screenShake = 8.0;
+    this.screenFlashColor = '#fde047';
+    this.screenFlashAlpha = 0.38;
+    this.slashes.push(
+      {
+        x: boss.x,
+        y: boss.y,
+        angle: 0,
+        radius: 210,
+        color: '#fde047',
+        secondaryColor: '#f43f5e',
+        life: 0.9,
+        maxLife: 0.9,
+        kind: 'ring',
+      },
+      {
+        x: boss.x,
+        y: boss.y,
+        angle: 0,
+        radius: 175,
+        color: '#fbbf24',
+        secondaryColor: '#ffffff',
+        life: 0.78,
+        maxLife: 0.78,
+        kind: 'shatter',
+      }
+    );
+    sound.playBossKillSlowMo();
+    sound.vibrate([16, 26, 24]);
   }
 
   private finishFieldKill(forceSave = false) {
@@ -3501,10 +5249,13 @@ export class MoyuGameEngine {
       };
     }
 
-    if (droppedRare && !monster.isBoss) {
-      sound.playGemDrop(true);
-    } else if (drops.length > 1) {
-      sound.playGemDrop(false);
+    let highestQIdx = -1;
+    for (const d of drops) {
+      const qi = QUALITY_ORDER.indexOf(d.quality);
+      if (qi > highestQIdx) highestQIdx = qi;
+    }
+    if (highestQIdx >= 0 && !monster.isBoss && (droppedRare || drops.length > 1)) {
+      sound.playLootDrop(QUALITY_ORDER[highestQIdx]);
     }
 
     const lootOffset=this.groundLoot.length;
@@ -3673,7 +5424,15 @@ export class MoyuGameEngine {
       this.spawnBurstParticles(this.hero.x, this.hero.y - 16, '#38bdf8', 7, 110);
     }
 
+    if (this.heroWard > 0 && remaining > 0) {
+      const wardAbsorb = Math.min(this.heroWard, remaining);
+      this.heroWard = Math.max(0, this.heroWard - wardAbsorb);
+      remaining -= wardAbsorb;
+      this.addFloatingText(this.hero.x, this.hero.y - 78, `圣盾抵挡 -${Math.round(wardAbsorb)}`, '#fde047', 14, true);
+    }
+
     if (remaining > 0) {
+      this.recapStats.damageTaken += Math.min(remaining, Math.ceil(this.hero.hp));
       this.hits=[{at:this.worldTime,source:opts.source??'敌方攻击',damage:Math.min(remaining,Math.ceil(this.hero.hp))},...this.hits].slice(0,8);
       this.hero.hp = Math.max(0, this.hero.hp - remaining);
       const isHeavyHit = !!(opts.heavy || opts.isBoss || remaining >= this.hero.maxHp * 0.2);
@@ -3699,6 +5458,63 @@ export class MoyuGameEngine {
         sound.playSoftImpact(isHeavyHit);
         if (isHeavyHit) {
           sound.vibrate(16, 600);
+        }
+        const defUniques = getActiveUniques(this.hero.equipment);
+        const now = this.now();
+        // 不灭圣盾: Auto-shield + knockback when HP drops below 32%!
+        if (
+          defUniques.immortal_aegis &&
+          this.hero.hp <= this.hero.maxHp * 0.32 &&
+          now >= (this.uniqueCds.immortal_aegis || 0)
+        ) {
+          const divine = defUniques.immortal_aegis.divine;
+          this.heroWard = Math.round(this.hero.maxHp * (divine ? 0.38 : 0.28));
+          this.uniqueCds.immortal_aegis = now + (divine ? 18000 : 22000);
+          this.recapStats.uniqueProcs += 1;
+          sound.playUniqueProc('shield');
+          this.slashes.push({
+            x: this.hero.x,
+            y: this.hero.y,
+            angle: 0,
+            radius: 145,
+            color: '#fde047',
+            secondaryColor: '#ffffff',
+            life: 0.55,
+            maxLife: 0.55,
+            kind: 'soul_ring',
+          });
+          this.addFloatingText(this.hero.x, this.hero.y - 96, `🛡 不灭圣盾 +${this.heroWard}`, '#fde047', 17, true);
+          for (const m of this.monsters) {
+            const d = Math.hypot(m.x - this.hero.x, m.y - this.hero.y);
+            if (!m.isBoss && d > 1 && d <= 165) {
+              m.kbX += ((m.x - this.hero.x) / d) * 240;
+              m.kbY += ((m.y - this.hero.y) / d) * 240;
+            }
+          }
+        }
+        // 荆棘灾焰甲: Fiery retaliation nova on taking hit!
+        if (defUniques.thorn_nova && now >= (this.uniqueCds.thorn_nova || 0)) {
+          const divine = defUniques.thorn_nova.divine;
+          this.uniqueCds.thorn_nova = now + 3200;
+          const thornBase = Math.max(this.hero.totalPatk, this.hero.totalMatk) + this.hero.totalPdef;
+          const thornDmg = Math.max(22, Math.round(thornBase * (divine ? 1.7 : 1.25)));
+          this.slashes.push({
+            x: this.hero.x,
+            y: this.hero.y,
+            angle: 0,
+            radius: 145,
+            color: '#fb923c',
+            secondaryColor: '#ef4444',
+            life: 0.44,
+            maxLife: 0.44,
+            kind: 'ring',
+          });
+          sound.playUniqueProc('burst');
+          for (const m of [...this.monsters]) {
+            if (Math.hypot(m.x - this.hero.x, m.y - this.hero.y) <= 145 + m.radius) {
+              this.applyDamageToMonster(m, thornDmg, divine, false, false, false, false, true, '荆棘灾焰甲');
+            }
+          }
         }
       }
     }
@@ -3836,6 +5652,7 @@ export class MoyuGameEngine {
     if (this.death) return;
     const recovered = Math.min(this.hero.maxHp - this.hero.hp, amount);
     this.hero.hp += recovered;
+    if (recovered > 0) this.recapStats.healed += recovered;
     this.eudemons.forEach((p) => {
       if ((p.state === 'fused' || p.state === 'deployed') && !p.isDead) {
         p.hp = Math.min(p.maxHp, p.hp + Math.round(amount * 0.85));
@@ -4344,6 +6161,9 @@ export class MoyuGameEngine {
       this.hero.equipment[pick] = eq;
       const qIdx = QUALITY_ORDER.indexOf(eq.quality);
       if (qIdx < QUALITY_ORDER.length - 1) eq.quality = QUALITY_ORDER[qIdx + 1];
+      if (supportsUniqueEffect(eq.quality) && !eq.uniqueEffect) {
+        eq.uniqueEffect = rollUniqueEffect(pick);
+      }
       eq.soulLevel = Math.min(12, eq.soulLevel + (Math.random() < 0.5 ? 2 : 1));
       this.recalcHeroStats();
       sound.playEvolutionSuccess();
@@ -4364,12 +6184,35 @@ export class MoyuGameEngine {
 
   public forgeEquipment(
     slot: EquipSlot,
-    type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge'
+    type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge' | 'reforge_unique'
   ): { ok: boolean; message: string } {
     if (!this.hero.equipment[slot]) return { ok: false, message: '装备槽位异常' };
     if(this.hero.equipment[slot].locked)return {ok:false,message:'请先解锁装备'};
     const eq = { ...this.hero.equipment[slot] };
     this.hero.equipment[slot] = eq;
+
+    if (type === 'reforge_unique') {
+      if (!supportsUniqueEffect(eq.quality)) {
+        sound.playError();
+        return { ok: false, message: '仅【精品】或【极品神器】可觉醒/重铸唯一机制特效！' };
+      }
+      const cost = 4500;
+      if (this.hero.gold < cost) {
+        sound.playError();
+        return { ok: false, message: `金币不足！重铸唯一特效需要 ${cost.toLocaleString()} 金币` };
+      }
+      this.hero.gold -= cost;
+      const nextUid = rollUniqueEffect(slot, eq.uniqueEffect);
+      eq.uniqueEffect = nextUid;
+      const def = UNIQUE_EFFECTS[nextUid];
+      this.recalcHeroStats();
+      sound.playEvolutionSuccess();
+      sound.vibrate(12);
+      this.pushChat('system', `【唯一特效重铸】${eq.name} 觉醒唯一特效【${def.name}】：${def.shortDesc}！`);
+      this.saveGame();
+      this.emitUiSnapshot(true);
+      return { ok: true, message: `觉醒成功！获得唯一特效【${def.name}】· ${def.shortDesc}` };
+    }
 
     if (type === 'reforge') {
       const cost = 3000;
@@ -4459,13 +6302,19 @@ export class MoyuGameEngine {
         return { ok: false, message: '缺少【灵魂晶石】，击杀野外 BOSS 必爆灵魂晶石！' };
       }
       eq.quality = QUALITY_ORDER[qIdx + 1] as ItemQuality;
+      let uniqueNote = '';
+      if (supportsUniqueEffect(eq.quality) && !eq.uniqueEffect) {
+        eq.uniqueEffect = rollUniqueEffect(slot);
+        const uDef = UNIQUE_EFFECTS[eq.uniqueEffect];
+        uniqueNote = ` 并觉醒唯一特效【${uDef.name}】`;
+      }
       this.recalcHeroStats();
       sound.playEvolutionSuccess();
       const label = QUALITY_META[eq.quality].label;
-      this.pushChat('system', `【灵魂升品】恭喜！${eq.name} 蜕变为【${label}】，战斗力暴涨至 ${this.hero.battlePower}！`);
+      this.pushChat('system', `【灵魂升品】恭喜！${eq.name} 蜕变为【${label}】${uniqueNote}，战斗力暴涨至 ${this.hero.battlePower}！`);
       this.saveGame();
       this.emitUiSnapshot(true);
-      return { ok: true, message: `品质突破成功！晋升为【${label}】！` };
+      return { ok: true, message: `品质突破成功！晋升为【${label}】${uniqueNote}！` };
     }
 
     if (eq.level >= 120) return { ok: false, message: '装备等级已满！' };
@@ -4527,10 +6376,26 @@ export class MoyuGameEngine {
       return;
     }
 
-    this.worldTime += clampedDt;
-    if(this.run&&this.stage?.left)this.run.seconds+=clampedDt;
+    // Boss-kill bullet-time slow-motion (smoothly eases from 0.20x back to 1.0x over 1.35s)
+    let simDt = clampedDt;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - clampedDt);
+      const progress = 1 - this.slowMoTimer / Math.max(0.01, this.slowMoDuration);
+      const ease = progress < 0.55 ? 0 : Math.pow((progress - 0.55) / 0.45, 2);
+      this.slowMoScale = 0.2 + 0.8 * ease;
+      simDt = clampedDt * this.slowMoScale;
+      if (this.slowMoTimer <= 0) {
+        this.slowMoScale = 1;
+        this.slowMoFocus = null;
+      }
+    } else {
+      this.slowMoScale = 1;
+    }
+
+    this.worldTime += simDt;
+    if(this.run&&this.stage?.left)this.run.seconds+=simDt;
     if(this.trial){
-      this.trial.seconds+=clampedDt;
+      this.trial.seconds+=simDt;
       if(this.trial.seconds>=this.trial.limit){this.endTrial(false);return;}
     }
     if(this.build.healing && this.worldTime>=this.nextPetHeal && this.hero.hp<this.hero.maxHp){
@@ -4544,18 +6409,20 @@ export class MoyuGameEngine {
     }
 
     this.processComboQueue(now);
-    this.updateHero(clampedDt, now);
-    this.updateDeployedPets(clampedDt);
-    this.updateMonsters(clampedDt, now);
+    this.updateHero(simDt, now);
+    this.updateDeployedPets(simDt);
+    this.updateSummons(simDt, now);
+    this.updateCorpses(simDt);
+    this.updateMonsters(simDt, now);
     if (this.death) return;
-    if (this.stage?.left !== 0) this.updateRivals(clampedDt, now);
+    if (this.stage?.left !== 0) this.updateRivals(simDt, now);
     if (this.death) return;
-    this.updateTelegraphs(clampedDt);
+    this.updateTelegraphs(simDt);
     if (this.death) return;
-    this.updateProjectiles(clampedDt);
-    this.updateLoot(clampedDt, now);
-    this.updateVfx(clampedDt);
-    this.updateNpcQuotes(clampedDt);
+    this.updateProjectiles(simDt);
+    this.updateLoot(simDt, now);
+    this.updateVfx(simDt);
+    this.updateNpcQuotes(simDt);
 
     const mapDef = MAPS[this.mapId];
     // Anchor camera to combo target during rapid multi-hit dashes so screen doesn't snap back and forth
@@ -4813,6 +6680,12 @@ export class MoyuGameEngine {
       }
     }
 
+    for (const inter of this.worldInteractables) {
+      if (!inter.used && Math.hypot(this.hero.x - inter.x, this.hero.y - inter.y) <= 58) {
+        this.activateInteractable(inter);
+      }
+    }
+
     for (const portal of mapDef.portals) {
       // Pursuing a monster or a drop must not send an idle player into a harder map.
       if (!manualMove && requestedPortal !== portal) continue;
@@ -4820,6 +6693,13 @@ export class MoyuGameEngine {
         this.travel(portal.targetMap,portal.targetX,portal.targetY);
         return;
       }
+    }
+
+    if (this.hero.isMoving) {
+      this.warpathMoveTime += dt;
+      if (this.warpathMoveTime >= 0.6) this.warpathReady = true;
+    } else if (!this.warpathReady) {
+      this.warpathMoveTime = Math.max(0, this.warpathMoveTime - dt * 0.5);
     }
 
     if (this.hero.isMoving && Math.random() < (this.hero.mountedPetId ? 0.55 : 0.28)) {
@@ -4869,7 +6749,16 @@ export class MoyuGameEngine {
       (tg) => tg.elapsed / tg.duration > 0.5 && this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg)
     );
     if (danger && now >= this.hero.dashCdUntil) {
-      this.hero.facing = Math.atan2(this.hero.y - danger.y, this.hero.x - danger.x);
+      if (danger.kind === 'donut') {
+        const dCenter = Math.hypot(this.hero.x - danger.x, this.hero.y - danger.y);
+        const inner = danger.innerRadius ?? danger.radius * 0.42;
+        const dashInward = dCenter - inner < danger.radius - dCenter;
+        this.hero.facing = dashInward
+          ? Math.atan2(danger.y - this.hero.y, danger.x - this.hero.x)
+          : Math.atan2(this.hero.y - danger.y, this.hero.x - danger.x);
+      } else {
+        this.hero.facing = Math.atan2(this.hero.y - danger.y, this.hero.x - danger.x);
+      }
       this.performDash();
       return;
     }
@@ -4918,6 +6807,31 @@ export class MoyuGameEngine {
       if (this.castPetSynergy()) return;
     }
 
+    // Necromancer Smart Auto-Battle Priority: raise undead army first, detonate >=2 corpses before raw rotation!
+    if (this.hero.classId === 'necromancer') {
+      const summonSkill = classDef.skills[0];
+      const armyCount = this.summons.filter((s) => s.kind !== 'reaper').length;
+      if (
+        armyCount < 2 &&
+        now >= (this.hero.skillCds[summonSkill.id] ?? 0) &&
+        this.hero.mp >= summonSkill.mpCost &&
+        this.castSkill(0)
+      ) {
+        return;
+      }
+      const corpseSkill = classDef.skills[1];
+      const nearbyCorpses = this.corpses.filter((c) => Math.hypot(c.x - target.x, c.y - target.y) <= 280).length;
+      if (
+        nearbyCorpses >= 2 &&
+        dist <= corpseSkill.range + target.radius &&
+        now >= (this.hero.skillCds[corpseSkill.id] ?? 0) &&
+        this.hero.mp >= corpseSkill.mpCost &&
+        this.castSkill(1)
+      ) {
+        return;
+      }
+    }
+
     for (const number of settings.order) {
       const idx = Number(number) - 1;
       const skill = classDef.skills[idx];
@@ -4947,7 +6861,7 @@ export class MoyuGameEngine {
       return;
     }
     const basicKind: HeroActionKind =
-      this.hero.classId === 'mage'
+      this.hero.classId === 'mage' || this.hero.classId === 'necromancer'
         ? 'cast'
         : this.hero.classId === 'archer' || this.hero.classId === 'gunner'
         ? 'shoot'
@@ -4971,6 +6885,29 @@ export class MoyuGameEngine {
         color: '#38bdf8',
         radius: 8,
         kind: 'orb',
+        isMagic: true,
+        life: 1.0,
+      });
+    } else if (this.hero.classId === 'necromancer') {
+      sound.playSlash(false);
+      this.necroBasicHits++;
+      const cap = isXp ? 6 : 4;
+      if (this.necroBasicHits % 4 === 0 && this.summons.filter((s) => s.kind !== 'reaper').length < cap) {
+        this.spawnNecroSummon('skeleton', this.hero.x + (Math.random() - 0.5) * 70, this.hero.y + (Math.random() - 0.5) * 50);
+      }
+      this.projectiles.push({
+        id: this.idCounter++,
+        x: this.hero.x,
+        y: this.hero.y - 16,
+        tx: target.x,
+        ty: target.y,
+        targetMonsterId: target.id,
+        speed: 580,
+        damage,
+        isCrit,
+        color: isCrit ? '#c084fc' : '#2dd4bf',
+        radius: 9,
+        kind: 'soul',
         isMagic: true,
         life: 1.0,
       });
@@ -5133,6 +7070,11 @@ export class MoyuGameEngine {
       if (this.mapEpoch !== epoch) return;
       const m = this.monsters[idx];
       if (!m) continue;
+      if (m.isBoss && m.brokenUntil && this.now() < m.brokenUntil) {
+        m.isMoving = false;
+        if (m.hurtFlash > 0) m.hurtFlash = Math.max(0, m.hurtFlash - dt);
+        continue;
+      }
       const status=m.effect;
       if(status){
         if(status.until<=this.worldTime)m.effect=undefined;
@@ -5250,9 +7192,9 @@ export class MoyuGameEngine {
           this.telegraphs.push({ id: this.idCounter++, kind: 'circle', x: this.hero.x, y: this.hero.y,
             angle: 0, radius: m.elite === '磐石' ? 105 : 75, elapsed: 0, duration: m.elite === '急袭' ? .7 : 1.2,
             damage: m.atk * 1.5, attackerBp: m.battlePower, color: '#fb923c', label: m.name + '·震击' });
-        } else if (m.isBoss && m.specialCd <= 0 && distHero <= 340) {
-          m.specialCd = 6.2 + Math.random() * 2.0;
-          m.attackCd = 1.4;
+        } else if (m.isBoss && m.specialCd <= 0 && distHero <= 380) {
+          m.specialCd = m.enraged ? 4.4 + Math.random() * 1.4 : 5.2 + Math.random() * 1.6;
+          m.attackCd = 1.25;
           this.castBossTelegraph(m);
         } else if (distHero > m.aggroRange * 1.9 && !m.isBoss) {
           m.aiState = 'idle';
@@ -5418,7 +7360,14 @@ export class MoyuGameEngine {
               m.kbX += (p.vx / spd) * p.knockback;
               m.kbY += (p.vy / spd) * p.knockback;
             }
-            this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet, p.isMagic ?? false);
+            const wasAlive = m.hp > 0;
+            const dealt = this.applyDamageToMonster(m, p.damage, p.isCrit, false, false, p.fromPet, p.isMagic ?? false, false, p.skillTag);
+            if (p.lifestealPct && dealt > 0) {
+              this.lifeSteal(Math.round(dealt * p.lifestealPct));
+            }
+            if (p.raiseSkeletonOnKill && wasAlive && m.hp <= 0) {
+              this.spawnNecroSummon('skeleton', m.x, m.y);
+            }
           }
         }
         continue;
@@ -5736,6 +7685,9 @@ export class MoyuGameEngine {
             isBoss: target.isBoss,
             bossTier: target.bossTier,
             enraged: target.enraged,
+            stagger: target.stagger,
+            maxStagger: target.maxStagger,
+            broken: Boolean(target.brokenUntil && now < target.brokenUntil),
             isTreasureGoblin: target.isTreasureGoblin,
             escapeTimer: target.escapeTimer,
             leadingRace: (target.heroDamage ?? 0) >= (target.rivalDamage ?? 0),
@@ -5795,6 +7747,13 @@ export class MoyuGameEngine {
         .filter((p) => p.state === 'deployed' && !p.isDead)
         .map((p) => ({ x: p.x, y: p.y })),
       minimapLootCount: this.groundLoot.length,
+      heroWard: Math.round(this.heroWard),
+      activeSkinId: getActiveSkin(this.hero.classId, this.journal.skinId).id,
+      summonCount: this.summons.length,
+      corpseCount: this.corpses.length,
+      xpDurationMs: this.xpDurationMs,
+      activeBuffs: this.getActiveBuffs(now),
+      towerRecap: this.towerClearRecap,
     });
   }
 }

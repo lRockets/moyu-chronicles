@@ -3,6 +3,7 @@ import type { MoyuGameEngine } from '../game/gameEngine';
 import { HERO_CLASSES } from '../game/data';
 import type { HeroClassId } from '../game/types';
 import { parseSave } from '../game/save';
+import { gothicConfirm, GothicSelect } from './GothicControls';
 
 type Person = { id:number; name:string; job:HeroClassId; realm:string; guild:string; power:number; score:number; wins:number; online:boolean; sent:boolean };
 type Fighter = Pick<Person,'id'|'name'|'job'> & {hp:number; damage:number; ready:number; ultimate:number};
@@ -20,11 +21,11 @@ interface World {
 type Command = {op:string; [k:string]:unknown};
 const materials=['星铁','月晶','龙鳞'];
 const tabs=['战场','战力榜与好友','聊天与军团','交易行','云存档'];
-interface Props {engine:MoyuGameEngine; restore:(raw:string)=>string|null}
-export function Online({engine,restore}:Props) {
+interface Props {engine:MoyuGameEngine; restore:(raw:string)=>string|null; show:(text:string)=>void}
+export function Online({engine,restore,show}:Props) {
   const [state,set]=useState<World>();
   const [connected,connect]=useState<boolean>();
-  const [note,notify]=useState('');
+  const notify=show;
   const retry=useRef({at:0,delay:1000});
   const [seasonal,rank]=useState(false);
   const polling=useRef(true);
@@ -73,7 +74,7 @@ export function Online({engine,restore}:Props) {
       if (cmd.op==='download') {
         const save=parseSave(data.raw);
         if(!save) notify('存档无法读取，已保留本地进度');
-        else if(confirm(`用「${save.hero.name}」Lv.${save.hero.level} 覆盖当前本地槽位 ${engine.slotIndex+1}？`)) {
+        else if(await gothicConfirm({title:'覆盖本地存档',message:`用「${save.hero.name}」Lv.${save.hero.level} 覆盖当前本地槽位 ${engine.slotIndex+1}？`,confirmText:'确认覆盖',danger:true})) {
           notify(restore(data.raw)??'已恢复');
         }
       }
@@ -109,10 +110,10 @@ export function Online({engine,restore}:Props) {
     <form className="hb-grid" onSubmit={ev=>{ev.preventDefault();void send({op:'login',name,password});}}>
       <input aria-label="账号" placeholder="账号 · 2–16 位" autoComplete="username" maxLength={16} value={name} onChange={ev=>account(ev.target.value)}/>
       <input aria-label="密码" type="password" autoComplete="current-password" maxLength={100} placeholder="密码 · 至少 8 位" value={password} onChange={ev=>secret(ev.target.value)}/>
-      <select aria-label="注册区服" value={realm} onChange={ev=>choose(ev.target.value)}><option>曙光</option><option>暮色</option></select>
+      <GothicSelect ariaLabel="注册区服" value={realm} options={[{value:'曙光',label:'曙光'},{value:'暮色',label:'暮色'}]} onChange={choose}/>
       <div className="hb-actions"><button type="submit" className="chosen" disabled={!connected}>登录</button>
         <button type="button" disabled={!connected} onClick={()=>send({op:'register',name,password,realm,job:engine.hero.classId})}>注册并进入</button></div>
-    </form>{note&&<output>{note}</output>}</>;
+    </form></>;
   const {me,people,messages,listings,rooms,slots}=state;
   const person=(id:number)=>people.find(p=>p.id===id);
   const room=rooms.find(r=>r.status!=='ended'&&r.team.some(f=>f.id===me.id));
@@ -124,7 +125,6 @@ export function Online({engine,restore}:Props) {
     <h3>{me.name} · {me.realm}<small>战力 {me.power}　星币 {me.coins}　{me.guild||'暂无军团'}</small>
       <button onClick={()=>send({op:'logout'})}>退出账号</button></h3>
     <div className="hb-actions">{tabs.map((t,i)=><button key={t} className={i===tab?'chosen':''} onClick={()=>{select(i);notify('');}}>{t}</button>)}</div>
-    {note&&<output>{note}</output>}
     {tab===0 && <>
       {me.result&&<article>上场结算　{me.result}</article>}
       {!room && <>
@@ -172,10 +172,16 @@ export function Online({engine,restore}:Props) {
           <button onClick={()=>send({op:'guild',create:true,name:guild})}>创建军团</button>
           {[...new Set(people.map(p=>p.guild).filter(Boolean))].map(g=><button key={g} onClick={()=>send({op:'guild',name:g})}>加入 {g}</button>)}</div>}
       <h3>频道</h3>
-      <select aria-label="聊天频道" value={channel} onChange={ev=>switchTo(ev.target.value)}>
-        <option value="world">世界</option>{me.guild&&<option value="guild">军团</option>}
-        {me.friends.map(id=><option key={id} value={id}>私聊 · {person(id)?.name}</option>)}
-      </select>
+      <GothicSelect
+        ariaLabel="聊天频道"
+        value={channel}
+        options={[
+          { value: 'world', label: '世界' },
+          ...(me.guild ? [{ value: 'guild', label: '军团' }] : []),
+          ...me.friends.map((id) => ({ value: String(id), label: '私聊 · ' + (person(id)?.name || id) })),
+        ]}
+        onChange={switchTo}
+      />
       <form className="hb-actions" style={{margin:'8px 0'}} onSubmit={ev=>{ev.preventDefault();void chat();}}>
         <input style={{flex:1}} placeholder="输入消息" maxLength={160} value={message} onChange={ev=>compose(ev.target.value)}/><button>发送</button>
       </form>
@@ -186,7 +192,7 @@ export function Online({engine,restore}:Props) {
       <h3>线上材料</h3>
       <p>{materials.map((m,i)=>m+' ×'+me.inventory[i]).join('　')}　强化消耗每种材料各一件，战力 +4。</p>
       <div className="hb-grid">
-        <select aria-label="材料" value={item} onChange={ev=>pick(+ev.target.value)}>{materials.map((m,i)=><option key={m} value={i}>{m}</option>)}</select>
+        <GothicSelect ariaLabel="材料" value={item} options={materials.map((m,i)=>({value:i,label:m}))} onChange={pick}/>
         <input type="number" aria-label="星币标价" min={1} max={9999} value={price} onChange={ev=>offer(+ev.target.value)}/>
         <button onClick={()=>send({op:'list',item,price})}>上架一件 · {price} 星币</button>
         <button onClick={()=>send({op:'upgrade'})}>强化</button>
@@ -200,7 +206,7 @@ export function Online({engine,restore}:Props) {
       {[0,1,2].map(slot=>{
         const saved=slots.find(v=>v.slot===slot);
         return <article key={slot}><div>云端 {slot+1}<p>{saved?new Date(saved.at).toLocaleString():'空槽'}</p></div>
-          <button onClick={()=>{if(!saved||confirm('覆盖这个云端槽位？'))void send({op:'upload',slot,raw:engine.exportSaveJson()});}}>上传</button>
+          <button onClick={async ()=>{if(!saved||await gothicConfirm({title:'覆盖云端存档',message:`确认覆盖云端槽位 ${slot+1}？`,confirmText:'确认上传',danger:true}))void send({op:'upload',slot,raw:engine.exportSaveJson()});}}>上传</button>
           <button disabled={!saved} onClick={()=>send({op:'download',slot})}>取回</button></article>;
       })}
     </>}

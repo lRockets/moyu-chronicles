@@ -1,5 +1,6 @@
 import { createStarterEquipment, EQUIP_SLOT_LABELS, QUALITY_META, QUALITY_ORDER, rollEquipmentAffix } from '../data';
 import type { EquipmentItem, EquipSlot, HeroClassId, MonsterEntity } from '../types';
+import { rollUniqueEffect } from './uniques';
 
 export function rollGear(job: HeroClassId, monster: MonsterEntity, bonus: number): EquipmentItem | null {
   const rare = monster.isBoss || !!monster.elite;
@@ -15,15 +16,18 @@ export function rollGear(job: HeroClassId, monster: MonsterEntity, bonus: number
     name: ['旅者', '银月', '星火', '黎明', '永夜'][rank] + '·' + EQUIP_SLOT_LABELS[base.slot],
     quality: QUALITY_ORDER[rank], soulLevel: 0,
     baseAtk: Math.round(base.baseAtk * scale), baseDef: Math.round(base.baseDef * scale),
-    baseHp: Math.round(base.baseHp * scale), affix: rank >= 2 ? rollEquipmentAffix() : undefined,
+    baseHp: Math.round(base.baseHp * scale),
+    affix: rank >= 2 ? rollEquipmentAffix() : undefined,
+    uniqueEffect: rank >= 3 ? rollUniqueEffect(base.slot) : undefined,
   };
 }
 
 export function gearScore(eq: EquipmentItem) {
   const q = QUALITY_META[eq.quality];
   const multiplier = q.statMult * (1 + (eq.level - 8) * .06) * (1 + eq.soulLevel * .14);
+  const uniqueScore = eq.uniqueEffect ? (eq.quality === 'divine' ? 42 : 28) : 0;
   return Math.round((eq.baseAtk + eq.baseDef + eq.baseHp / 10) * multiplier +
-    eq.sockets * 50.5 + (eq.affix?.value ?? 0) * 2 + q.bpBonus * 5);
+    eq.sockets * 50.5 + (eq.affix?.value ?? 0) * 2 + q.bpBonus * 5 + uniqueScore);
 }
 
 export function swapGear(equip: Record<EquipSlot, EquipmentItem>, pack: EquipmentItem[], index: number, inherit = false) {

@@ -1,22 +1,44 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AFFIX_TIER_COLORS, EQUIP_SLOT_LABELS, getSetResonance, HERO_CLASSES, QUALITY_META } from '../game/data';
+import { supportsUniqueEffect, UNIQUE_EFFECTS } from '../game/equipment/uniques';
 import { EquipSlot, UiSnapshot } from '../game/types';
+import { GothicSelect, GothicToast } from './GothicControls';
 
 interface Props {
   snap: UiSnapshot;
   pity:number[];
+  blackMarket: { soulRemain: number; gemRemain: number; pity: number };
   onClose: () => void;
-  onForge: (slot: EquipSlot, type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge') => { ok: boolean; message: string };
+  onForge: (slot: EquipSlot, type: 'soul' | 'quality' | 'level' | 'gem' | 'reforge' | 'reforge_unique') => { ok: boolean; message: string };
   onUseItem: (itemId: string) => string | null;
+  onOpenAllGearBoxes: () => { ok: boolean; message: string };
+  onGambleGear: (slot: EquipSlot) => { ok: boolean; message: string };
+  onBuyBlackMarket: (kind: 'soul_stone' | 'bp_gem') => { ok: boolean; message: string };
 }
 
 const SLOTS: EquipSlot[] = ['weapon', 'armor', 'helmet', 'necklace', 'bracelet', 'boots'];
 
-export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, onUseItem, pity }) => {
+export const ForgeInventoryPanel: React.FC<Props> = ({
+  snap,
+  onClose,
+  onForge,
+  onUseItem,
+  onOpenAllGearBoxes,
+  onGambleGear,
+  onBuyBlackMarket,
+  pity,
+  blackMarket,
+}) => {
+  const [panelTab, setPanelTab] = useState<'forge' | 'market'>('forge');
   const [search,query]=useState(''),[quality,filter]=useState('');
   const items=snap.bag.filter(it=>it.name.includes(search.trim())&&(!quality||quality===it.quality));
   const [selectedSlot, setSelectedSlot] = useState<EquipSlot>('weapon');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2800);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const eq = snap.hero.equipment[selectedSlot];
   const qMeta = QUALITY_META[eq.quality];
@@ -51,32 +73,116 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
       >
         <div
           className="gothic-header"
-          style={{ padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          style={{ padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
         >
-          <span style={{ fontSize: 18, fontWeight: 900, color: '#fef08a', letterSpacing: '0.1em' }}>
-            ⚒ 神圣锻造炉 & 冒险背包
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 18, fontWeight: 900, color: '#fef08a', letterSpacing: '0.1em' }}>
+              ⚒ 神圣锻造炉 & 冒险背包
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`gothic-btn ${panelTab === 'forge' ? 'gothic-btn-gold' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setPanelTab('forge')}
+              >
+                ⚒ 锻造 & 背包
+              </button>
+              <button
+                type="button"
+                className={`gothic-btn ${panelTab === 'market' ? 'gothic-btn-gold' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setPanelTab('market')}
+              >
+                🎲 神秘黑市（金币赌装）
+              </button>
+            </div>
+          </div>
           <button className="gothic-btn" onClick={onClose}>
             ✕ 关闭 [Esc]
           </button>
         </div>
 
-        {notice && (
-          <div
-            style={{
-              padding: '7px 16px',
-              background: notice.ok ? 'rgba(22, 101, 52, 0.45)' : 'rgba(153, 27, 27, 0.5)',
-              borderBottom: `1px solid ${notice.ok ? '#4ade80' : '#f87171'}`,
-              fontSize: 12.5,
-              fontWeight: 700,
-              color: notice.ok ? '#bbf7d0' : '#fecaca',
-            }}
-          >
-            {notice.ok ? '✦ ' : '⚠ '}
-            {notice.text}
-          </div>
-        )}
+        <GothicToast text={notice?.text} ok={notice?.ok} onDismiss={() => setNotice(null)} top={56} />
 
+        {panelTab === 'market' ? (
+          <div className="gothic-scroll" style={{ flex: 1, padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="gothic-card" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 900, color: '#fde047' }}>🎲 卡诺萨神秘黑市 · 暗金盲盒赌装</div>
+                <div style={{ fontSize: 11.5, color: '#cbb994', marginTop: 2 }}>
+                  每抽 6,000 金币，必出【上品】及以上，38% 概率直出带唯一机制特效【精品】，12% 概率直出【极品神器】！
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 13.5, fontWeight: 900, color: '#fbbf24' }}>🪙 {snap.hero.gold.toLocaleString()} 金币</div>
+                <div style={{ fontSize: 11, color: '#c084fc', fontWeight: 800 }}>
+                  精品保底进度：{blackMarket.pity} / 4（满 4 下次必出精品及以上！）
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 9 }}>
+              {SLOTS.map((slot) => (
+                <div key={slot} className="gothic-card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 900, color: '#fef08a' }}>📦 盲盒 · {EQUIP_SLOT_LABELS[slot]}</div>
+                  <div style={{ fontSize: 11, color: '#b8a88a', lineHeight: 1.45 }}>
+                    随机锻造当前等级 +2 的【{EQUIP_SLOT_LABELS[slot]}】，高概率携带部位专属唯一机制特效。
+                  </div>
+                  <button
+                    type="button"
+                    className="gothic-btn gothic-btn-gold"
+                    style={{ marginTop: 'auto', padding: '7px 10px' }}
+                    onClick={() => {
+                      const r = onGambleGear(slot);
+                      setNotice({ ok: r.ok, text: r.message });
+                    }}
+                  >
+                    🎲 抽取 · 6,000 金币
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 900, color: '#e5b864', marginTop: 4 }}>💎 黑市每日限量奇珍（金币直购）</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+              <div className="gothic-card" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 900, color: '#c084fc' }}>💎 灵魂晶石 ×1</div>
+                  <div style={{ fontSize: 11, color: '#b8a88a', marginTop: 2 }}>装备升品觉醒唯一特效必备 · 今日剩余 {blackMarket.soulRemain}/3</div>
+                </div>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-arcane"
+                  disabled={blackMarket.soulRemain <= 0}
+                  onClick={() => {
+                    const r = onBuyBlackMarket('soul_stone');
+                    setNotice({ ok: r.ok, text: r.message });
+                  }}
+                >
+                  {blackMarket.soulRemain <= 0 ? '已售罄' : '8,000 金币'}
+                </button>
+              </div>
+              <div className="gothic-card" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 900, color: '#fde047' }}>💠 高级战斗力宝石 ×1</div>
+                  <div style={{ fontSize: 11, color: '#b8a88a', marginTop: 2 }}>装备开洞永久 +5 战力 · 今日剩余 {blackMarket.gemRemain}/1</div>
+                </div>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-gold"
+                  disabled={blackMarket.gemRemain <= 0}
+                  onClick={() => {
+                    const r = onBuyBlackMarket('bp_gem');
+                    setNotice({ ok: r.ok, text: r.message });
+                  }}
+                >
+                  {blackMarket.gemRemain <= 0 ? '已售罄' : '18,000 金币'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', overflow: 'hidden' }}>
           {/* Left: Equipment Forge */}
           <div className="gothic-scroll" style={{ padding: 12, borderRight: '1px solid rgba(212,164,78,0.28)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -148,6 +254,21 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                         ✦ {item.affix.label}
                       </div>
                     )}
+                    {item.uniqueEffect && supportsUniqueEffect(item.quality) && UNIQUE_EFFECTS[item.uniqueEffect] && (
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 9.5,
+                          fontWeight: 800,
+                          color: UNIQUE_EFFECTS[item.uniqueEffect].color,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {UNIQUE_EFFECTS[item.uniqueEffect].badge} {UNIQUE_EFFECTS[item.uniqueEffect].name}
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -188,6 +309,44 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
               >
                 {eq.affix ? `✦ 洗炼神性词条：${eq.affix.label}` : '✧ 尚未洗炼词条（点击下方「词条洗炼」赋予随机强力属性）'}
               </div>
+
+              {(() => {
+                const canUnique = supportsUniqueEffect(eq.quality);
+                const uDef = canUnique && eq.uniqueEffect ? UNIQUE_EFFECTS[eq.uniqueEffect] : null;
+                return (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      padding: '7px 10px',
+                      borderRadius: 5,
+                      background: uDef
+                        ? 'linear-gradient(90deg, rgba(88,28,135,0.34), rgba(14,10,22,0.88))'
+                        : 'rgba(8,6,14,0.65)',
+                      border: `1px solid ${uDef ? uDef.color + '88' : 'rgba(158,121,58,0.25)'}`,
+                      color: uDef ? '#f4ead2' : '#9e8f75',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {uDef ? (
+                      <>
+                        <div style={{ fontWeight: 900, color: uDef.color }}>
+                          {uDef.badge} 唯一机制特效 · {uDef.name} {eq.quality === 'divine' ? '【极品强化】' : ''}
+                        </div>
+                        <div style={{ marginTop: 2, fontSize: 11, color: '#e2d7be' }}>{uDef.description}</div>
+                        {eq.quality === 'divine' && (
+                          <div style={{ marginTop: 2, fontSize: 10.5, color: '#fde047', fontWeight: 700 }}>
+                            ★ {uDef.divineBonusDesc}
+                          </div>
+                        )}
+                      </>
+                    ) : canUnique ? (
+                      '✨ 该精品/神器尚未觉醒唯一机制特效，点击下方「觉醒/重铸唯一特效」赋予核心机制！'
+                    ) : (
+                      '✧ 升品至【精品】或【极品神器】后自动觉醒部位专属唯一机制特效（连锁雷电/不灭圣盾/噬魂回冷等）'
+                    )}
+                  </div>
+                );
+              })()}
 
               <small style={{color:'#fcd789'}}>{eq.locked?'已锁定 · 在手册仓库解锁后可锻造':
                 pity[SLOTS.indexOf(selectedSlot)]===3?'保底生效 · 下次魔魂强化必成':'魔魂强化连续失败 '+pity[SLOTS.indexOf(selectedSlot)]+'/3 · 满三次后下次必成'}</small>
@@ -251,6 +410,24 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                   <span>🎲 装备词条洗炼（暴击/吸血/战力/爆率/神性词条）</span>
                   <span style={{ fontSize: 11, color: '#fef08a' }}>消耗 3,000 金币</span>
                 </button>
+
+                <button
+                  className="gothic-btn gothic-btn-arcane"
+                  disabled={!supportsUniqueEffect(eq.quality)}
+                  style={{
+                    gridColumn: '1 / -1',
+                    padding: '8px 10px',
+                    justifyContent: 'space-between',
+                    opacity: supportsUniqueEffect(eq.quality) ? 1 : 0.52,
+                  }}
+                  onClick={() => {
+                    const r = onForge(selectedSlot, 'reforge_unique');
+                    setNotice({ ok: r.ok, text: r.message });
+                  }}
+                >
+                  <span>✨ 觉醒/重铸唯一机制特效（精品/极品神器专属）</span>
+                  <span style={{ fontSize: 11, color: '#bae6fd' }}>消耗 4,500 金币</span>
+                </button>
               </div>
             </div>
           </div>
@@ -266,8 +443,12 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
 
             <div className="hb-filters">
               <input placeholder="搜索物品" value={search} onChange={ev=>query(ev.target.value)}/>
-              <select value={quality} onChange={ev=>filter(ev.target.value)}><option value="">全部品质</option>
-                {Object.entries(QUALITY_META).map(([q,v])=><option key={q} value={q}>{v.label}</option>)}</select>
+              <GothicSelect
+                ariaLabel="品质筛选"
+                value={quality}
+                options={[{ value: '', label: '全部品质' }, ...Object.entries(QUALITY_META).map(([q, v]) => ({ value: q, label: v.label }))]}
+                onChange={filter}
+              />
             </div>
             {items.length === 0 ? (
               <div style={{ color: '#7c705d', textAlign: 'center', padding: 30, fontSize: 12.5 }}>
@@ -298,18 +479,31 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
                         <div style={{ fontSize: 10.5, color: '#9e8f75', marginTop: 2 }}>{item.description}</div>
                       </div>
                       {usable && (
-                        <button
-                          className="gothic-btn gothic-btn-gold"
-                          onClick={() => {
-                            const err = onUseItem(item.itemId);
-                            setNotice({
-                              ok: !err,
-                              text: err || `已使用【${item.name}】！`,
-                            });
-                          }}
-                        >
-                          {item.category === 'egg' ? '孵化' : '使用'}
-                        </button>
+                        <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                          {item.itemId === 'gear_box' && item.count > 1 && (
+                            <button
+                              className="gothic-btn gothic-btn-arcane"
+                              onClick={() => {
+                                const r = onOpenAllGearBoxes();
+                                setNotice({ ok: r.ok, text: r.message });
+                              }}
+                            >
+                              全开(×{item.count})
+                            </button>
+                          )}
+                          <button
+                            className="gothic-btn gothic-btn-gold"
+                            onClick={() => {
+                              const err = onUseItem(item.itemId);
+                              setNotice({
+                                ok: !err,
+                                text: err || `已使用【${item.name}】！`,
+                              });
+                            }}
+                          >
+                            {item.category === 'egg' ? '孵化' : '使用'}
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
@@ -318,6 +512,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );
