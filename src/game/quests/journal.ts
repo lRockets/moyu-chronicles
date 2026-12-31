@@ -4,7 +4,7 @@ import type { MoyuGameEngine as Engine } from '../gameEngine';
 import { gearScore, salvageValue, swapGear } from '../equipment/drops';
 
 export const defaults = {
-  warrior3d:true, simple:false, numbers:true, shake:true, adaptive:true, economy:false, strategy:0,
+  warrior3d:false, simple:false, numbers:true, shake:true, adaptive:true, economy:false, strategy:0,
   hp: 48, mp: 30, radius: 2400, minQuality: 0, hideLow: false, order: '321',
   quality: 2, fps: 60, effects: 100, pause: true, monitor: false, stats: true,
   scale: 100, opacity: 100, insetX: 0, insetY: 0, stickX: 0, stickY: 0,

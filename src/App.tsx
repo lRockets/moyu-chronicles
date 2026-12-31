@@ -235,6 +235,17 @@ export default function App() {
         return;
       }
 
+      if (saved.hero.classId === 'warrior' && saved.journal?.settings?.warrior3d) {
+        try {
+          if (localStorage.getItem('moyu_warrior_style_a_v1') !== '1') {
+            saved.journal.settings.warrior3d = false;
+            localStorage.setItem('moyu_warrior_style_a_v1', '1');
+          }
+        } catch {
+          // ignore storage access errors
+        }
+      }
+
       const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, slotIndex);
       bootEngine(engine);
     },
