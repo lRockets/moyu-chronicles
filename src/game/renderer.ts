@@ -2207,18 +2207,21 @@ export class MoyuRenderer {
 
     const sx = (guide.target.x - camX) * zoom;
     const sy = (guide.target.y - camY) * zoom;
+    const isPortrait = w < h;
     const compact = w < 900 || h < 540;
 
     // For regular mobs, only show the edge indicator when truly outside the visible playfield.
     // For portals / NPCs / Bosses, also show it when tucked behind the top-right/top-left HUD panels.
-    const occludedTopRight = !isRegularMob && (compact
+    const occludedTopRight = !isRegularMob && !isPortrait && (compact
       ? sx > w - 216 && sy < 168
       : sx > w - 236 && sy < 420);
-    const occludedTopLeft = !isRegularMob && (compact
+    const occludedTopLeft = !isRegularMob && !isPortrait && (compact
       ? sx < 236 && sy < 152
       : sx < 316 && sy < 370);
     const onScreenClear = isRegularMob
-      ? sx >= 36 && sx <= w - 36 && sy >= 48 && sy <= h - 48
+      ? sx >= 36 && sx <= w - 36 && sy >= (isPortrait ? 190 : 48) && sy <= h - (isPortrait ? 240 : 48)
+      : isPortrait
+      ? sx >= 54 && sx <= w - 54 && sy >= 202 && sy <= h - 250
       : sx >= 64 &&
         sx <= w - 64 &&
         sy >= 78 &&
@@ -2261,9 +2264,9 @@ export class MoyuRenderer {
     const halfW = boxW / 2 + 12;
     const halfH = boxH / 2 + 10;
 
-    const padX = Math.max(compact ? 72 : 92, halfW + 8);
-    const padTop = Math.max(compact ? 84 : 98, halfH + (compact ? 64 : 68));
-    const padBottom = Math.max(compact ? 104 : 162, halfH + (compact ? 72 : 126));
+    const padX = isPortrait ? halfW + 10 : Math.max(compact ? 72 : 92, halfW + 8);
+    const padTop = isPortrait ? Math.max(214, halfH + 194) : Math.max(compact ? 84 : 98, halfH + (compact ? 64 : 68));
+    const padBottom = isPortrait ? Math.max(264, halfH + 244) : Math.max(compact ? 104 : 162, halfH + (compact ? 72 : 126));
 
     // Intersect ray from hero screen center with inner viewport box
     let tHit = 1;
@@ -2280,7 +2283,7 @@ export class MoyuRenderer {
     let by = Math.max(padTop, Math.min(h - padBottom, hy + dy * tHit));
 
     // Strictly avoid top-right minimap/buttons, top-left hero panel, and mobile skill wheel/joystick
-    if (compact) {
+    if (!isPortrait && compact) {
       const rightHudLeft = w - 216;
       const rightHudBottom = 172;
       const skillLeft = w - 244;
@@ -2297,7 +2300,7 @@ export class MoyuRenderer {
       if (bx - halfW < 184 && by + halfH > h - 172) {
         by = Math.min(by, h - 172 - halfH - 4);
       }
-    } else {
+    } else if (!isPortrait) {
       const rightHudLeft = w - 234;
       const rightHudBottom = 424;
       const leftHudRight = 316;

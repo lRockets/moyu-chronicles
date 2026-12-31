@@ -1,10 +1,12 @@
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useRef, useState } from 'react';
 import { HERO_CLASSES } from '../game/data';
+import { toStageLocal, type StageRotation } from '../game/orientation';
 import { UiSnapshot } from '../game/types';
 
 interface JoystickProps {
   onMove: (dx: number, dy: number) => void;
+  rotation?: StageRotation;
 }
 
 /**
@@ -12,7 +14,7 @@ interface JoystickProps {
  * Touching anywhere inside the generous bottom-left thumb zone snaps the joystick center
  * right under the user's thumb, and returns gracefully to rest on release.
  */
-export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
+export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove, rotation = 0 }) => {
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const originRef = useRef({ x: 0, y: 0 });
@@ -22,8 +24,11 @@ export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
   const maxRadius = 40;
 
   const updateStick = (clientX: number, clientY: number) => {
-    const rawX = clientX - originRef.current.x;
-    const rawY = clientY - originRef.current.y;
+    const zone = zoneRef.current;
+    if (!zone) return;
+    const local = toStageLocal(clientX, clientY, zone.getBoundingClientRect(), rotation);
+    const rawX = local.x - originRef.current.x;
+    const rawY = local.y - originRef.current.y;
     const dist = Math.hypot(rawX, rawY);
     const clamped = Math.min(maxRadius, dist);
     const nx = dist > 0.001 ? (rawX / dist) * clamped : 0;
@@ -55,13 +60,13 @@ export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
         if (pointerIdRef.current !== null) return;
         const zone = zoneRef.current;
         if (!zone) return;
-        const rect = zone.getBoundingClientRect();
-        const localX = Math.max(58, Math.min(rect.width - 58, e.clientX - rect.left));
-        const localY = Math.max(58, Math.min(rect.height - 58, e.clientY - rect.top));
+        const local = toStageLocal(e.clientX, e.clientY, zone.getBoundingClientRect(), rotation);
+        const localX = Math.max(58, Math.min(local.width - 58, local.x));
+        const localY = Math.max(58, Math.min(local.height - 58, local.y));
 
         pointerIdRef.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
-        originRef.current = { x: rect.left + localX, y: rect.top + localY };
+        originRef.current = { x: localX, y: localY };
         setBasePos({ x: localX, y: localY });
         setActive(true);
         updateStick(e.clientX, e.clientY);
@@ -107,6 +112,7 @@ export const VirtualJoystick: React.FC<JoystickProps> = ({ onMove }) => {
 
 interface SkillClusterProps extends SkillInput {
   snap: UiSnapshot;
+  rotation?: StageRotation;
   onHoldAttack: (holding: boolean) => void;
   onCastPetSynergy: () => void;
   onDash: () => void;
@@ -114,6 +120,7 @@ interface SkillClusterProps extends SkillInput {
 
 export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   snap,
+  rotation = 0,
   onHoldAttack,
   onCastSkill,
   onAim,
@@ -122,7 +129,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
 }) => {
   const { hero, petSynergy } = snap;
   const classDef = HERO_CLASSES[hero.classId];
-  const gesture = useSkillGesture({onCastSkill, onAim}, hero.facing);
+  const gesture = useSkillGesture({ onCastSkill, onAim }, hero.facing, rotation);
   const now = snap.clock;
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;

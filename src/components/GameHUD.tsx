@@ -1,12 +1,18 @@
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useState } from 'react';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS } from '../game/data';
+import { toStageLocal, type OrientationMode, type StageRotation } from '../game/orientation';
 import { UiSnapshot } from '../game/types';
 import { MobileSkillCluster, MobileUtilityDock, VirtualJoystick } from './MobileControls';
 
 interface Props extends SkillInput {
   snap: UiSnapshot;
   isMobile: boolean;
+  isPortraitPlay?: boolean;
+  rotation?: StageRotation;
+  orientationMode?: OrientationMode;
+  onChangeOrientation?: (mode: OrientationMode) => void;
+  onFlipSoftRotation?: () => void;
   onJoystickMove: (dx: number, dy: number) => void;
   onHoldAttack: (holding: boolean) => void;
   onCastPetSynergy: () => void;
@@ -39,6 +45,11 @@ interface Props extends SkillInput {
 export const GameHUD: React.FC<Props> = ({
   snap,
   isMobile,
+  isPortraitPlay = false,
+  rotation = 0,
+  orientationMode = 'auto',
+  onChangeOrientation,
+  onFlipSoftRotation,
   onJoystickMove,
   onHoldAttack,
   onCastSkill,
@@ -86,7 +97,7 @@ export const GameHUD: React.FC<Props> = ({
       : hero.comboCount >= 10
       ? '#38bdf8'
       : '#e2e8f0';
-  const gesture = useSkillGesture({onCastSkill, onAim}, hero.facing);
+  const gesture = useSkillGesture({ onCastSkill, onAim }, hero.facing, rotation);
   const now = snap.clock;
   const isXpActive = now < hero.xpActiveUntil;
   const xpReady = hero.xpEnergy >= 100;
@@ -325,10 +336,12 @@ export const GameHUD: React.FC<Props> = ({
         className="gothic-panel"
         style={{
           width: compact
-            ? 'min(235px, calc(100vw - 445px))'
+            ? isPortraitPlay
+              ? 'min(340px, 100%)'
+              : 'min(235px, calc(var(--stage-w, 100vw) - 445px))'
             : selectedTarget.isBoss
-            ? 'min(360px, calc(100vw - 520px))'
-            : 'min(275px, calc(100vw - 520px))',
+            ? 'min(360px, calc(var(--stage-w, 100vw) - 520px))'
+            : 'min(275px, calc(var(--stage-w, 100vw) - 520px))',
           minWidth: compact ? 168 : 220,
           padding: compact ? '4px 8px' : '7px 11px',
           borderColor: selectedTarget.isTreasureGoblin
@@ -451,21 +464,54 @@ export const GameHUD: React.FC<Props> = ({
       </div>
     );
 
-  // ==================== MOBILE LANDSCAPE ARPG HUD ====================
+  // ==================== MOBILE ARPG HUD (LANDSCAPE / SOFT-ROTATED / PORTRAIT) ====================
   if (isMobile) {
+    const isSoftLandscape = rotation !== 0;
+    const renderMinimapBox = (wPx: number, hPx: number) => (
+      <div
+        onClick={(e) => {
+          const local = toStageLocal(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), rotation);
+          onMinimapClick(
+            (local.x / Math.max(1, local.width)) * mapDef.width,
+            (local.y / Math.max(1, local.height)) * mapDef.height
+          );
+        }}
+        style={{
+          width: wPx,
+          height: hPx,
+          background: minimapBg,
+          border: '1px solid #9a7432',
+          borderRadius: 3,
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+        {mapDef.portals.map((p) => (
+          <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
+        ))}
+        {snap.minimapMonsters.map((m, i) => (
+          <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
+        ))}
+        {snap.minimapRivals.map((r, i) => (
+          <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
+        ))}
+        <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
+      </div>
+    );
+
     return (
       <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
         {/* TOP-LEFT: Compact Hero Plate + Active Pet Pills + Compact Quest Pill */}
         <div
           style={{
             position: 'absolute',
-            top: 'max(6px, env(safe-area-inset-top))',
-            left: 'max(8px, env(safe-area-inset-left))',
+            top: 'max(6px, var(--safe-top, 0px))',
+            left: isPortraitPlay ? 'max(6px, var(--safe-left, 0px))' : 'max(8px, var(--safe-left, 0px))',
             display: 'flex',
             flexDirection: 'column',
             gap: 4,
             pointerEvents: 'auto',
-            width: 214,
+            width: isPortraitPlay ? 192 : 214,
           }}
         >
           <div className="gothic-panel" style={{ padding: '5px 7px', display: 'flex', gap: 7, alignItems: 'center' }}>
@@ -623,14 +669,19 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: 'max(6px, env(safe-area-inset-top))',
+            top: isPortraitPlay
+              ? 'calc(max(6px, var(--safe-top, 0px)) + 142px)'
+              : 'max(6px, var(--safe-top, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             gap: 4,
-            maxWidth: 'min(360px, calc(100vw - 448px))',
+            width: isPortraitPlay ? 'calc(100% - 16px)' : undefined,
+            maxWidth: isPortraitPlay
+              ? 374
+              : 'min(360px, calc(var(--stage-w, 100vw) - 448px))',
             zIndex: 15,
           }}
         >
@@ -662,125 +713,157 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: 'max(6px, env(safe-area-inset-top))',
-            right: 'max(8px, env(safe-area-inset-right))',
+            top: 'max(6px, var(--safe-top, 0px))',
+            right: isPortraitPlay ? 'max(6px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-end',
-            gap: 5,
+            gap: isPortraitPlay ? 4 : 5,
             pointerEvents: 'auto',
             zIndex: 20,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-gold"
-                style={{ padding: '6px 10px', fontSize: 11, position: 'relative' }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenModal('eudemon');
-                }}
-              >
-                🐉 幻兽
-                {readyEggsCount > 0 && (
-                  <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 9, borderRadius: 7, padding: '0 4px' }}>
-                    {readyEggsCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
-                style={{ padding: '6px 10px', fontSize: 11 }}
-                onClick={() => setMobileMenuOpen((v) => !v)}
-              >
-                {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
-              </button>
-              <button
-                type="button"
-                className="gothic-btn gothic-btn-crimson"
-                style={{ padding: '6px 8px', fontSize: 11 }}
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onExitGame();
-                }}
-              >
-                退出游戏
-              </button>
+          {isPortraitPlay ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, width: 164 }}>
+              <div style={{ display: 'flex', gap: 4, width: '100%' }}>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-gold"
+                  style={{ flex: 1, padding: '4px 6px', fontSize: 10.5, position: 'relative' }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenModal('eudemon');
+                  }}
+                >
+                  🐉 幻兽
+                  {readyEggsCount > 0 && (
+                    <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 8.5, borderRadius: 7, padding: '0 4px' }}>
+                      {readyEggsCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
+                  style={{ flex: 1, padding: '4px 6px', fontSize: 10.5 }}
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                >
+                  {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
+                </button>
+              </div>
+              <div className="gothic-panel" style={{ padding: 4, width: '100%' }}>
+                <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
+                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenModal('map');
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                    >
+                      关卡▾
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenModal('settings');
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#e5d4b0', fontSize: 10, cursor: 'pointer', padding: 0 }}
+                      title="设置与存档"
+                    >
+                      ⚙
+                    </button>
+                  </div>
+                </div>
+                {renderMinimapBox(152, 42)}
+              </div>
             </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-gold"
+                  style={{ padding: '6px 10px', fontSize: 11, position: 'relative' }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenModal('eudemon');
+                  }}
+                >
+                  🐉 幻兽
+                  {readyEggsCount > 0 && (
+                    <span style={{ position: 'absolute', top: -4, right: -4, background: '#ef4444', color: '#fff', fontSize: 9, borderRadius: 7, padding: '0 4px' }}>
+                      {readyEggsCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`gothic-btn ${mobileMenuOpen ? 'gothic-btn-crimson' : 'gothic-btn-arcane'}`}
+                  style={{ padding: '6px 10px', fontSize: 11 }}
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                >
+                  {mobileMenuOpen ? '✕ 收起' : '☰ 更多'}
+                </button>
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-crimson"
+                  style={{ padding: '6px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onExitGame();
+                  }}
+                >
+                  退出游戏
+                </button>
+              </div>
 
-            <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
-              <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenModal('map');
-                  }}
-                  style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
-                >
-                  关卡▾
-                </button>
-              </div>
-              <div
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onMinimapClick(
-                    ((e.clientX - rect.left) / rect.width) * mapDef.width,
-                    ((e.clientY - rect.top) / rect.height) * mapDef.height
-                  );
-                }}
-                style={{
-                  width: 102,
-                  height: 52,
-                  background: minimapBg,
-                  border: '1px solid #9a7432',
-                  borderRadius: 3,
-                  position: 'relative',
-                  overflow: 'hidden',
-                }}
-              >
-                {mapDef.portals.map((p) => (
-                  <div key={p.id} style={{ position: 'absolute', left: `${(p.x / mapDef.width) * 100}%`, top: `${(p.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: p.color, transform: 'translate(-50%, -50%)' }} />
-                ))}
-                {snap.minimapMonsters.map((m, i) => (
-                  <div key={i} style={{ position: 'absolute', left: `${(m.x / mapDef.width) * 100}%`, top: `${(m.y / mapDef.height) * 100}%`, width: m.isBoss || m.isGoblin ? 7 : 3, height: m.isBoss || m.isGoblin ? 7 : 3, borderRadius: '50%', background: m.isGoblin ? '#fde047' : m.isBoss ? '#fbbf24' : '#ef4444', transform: 'translate(-50%, -50%)' }} />
-                ))}
-                {snap.minimapRivals.map((r, i) => (
-                  <div key={`mr_${i}`} style={{ position: 'absolute', left: `${(r.x / mapDef.width) * 100}%`, top: `${(r.y / mapDef.height) * 100}%`, width: 5, height: 5, borderRadius: '50%', background: r.hostile ? '#f43f5e' : '#22d3ee', transform: 'translate(-50%, -50%)' }} />
-                ))}
-                <div style={{ position: 'absolute', left: `${(hero.x / mapDef.width) * 100}%`, top: `${(hero.y / mapDef.height) * 100}%`, width: 6, height: 6, borderRadius: '50%', background: '#fff', border: '1px solid #fbbf24', transform: 'translate(-50%, -50%)' }} />
-              </div>
-              <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
-                <button
-                  type="button"
-                  className="gothic-btn"
-                  style={{ flex: 1, padding: '3px 5px', fontSize: 9.5 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenModal('map');
-                  }}
-                >
-                  🗺 关卡/魔塔
-                </button>
-                <button
-                  type="button"
-                  className="gothic-btn"
-                  style={{ padding: '3px 6px', fontSize: 10 }}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenModal('settings');
-                  }}
-                  title="设置与存档"
-                >
-                  ⚙
-                </button>
+              <div className="gothic-panel" style={{ padding: 4, width: 114 }}>
+                <div style={{ fontSize: 9.5, fontWeight: 900, color: '#fef08a', display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progress || mapDef.name.split(' ')[0]}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenModal('map');
+                    }}
+                    style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: 9.5, fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                  >
+                    关卡▾
+                  </button>
+                </div>
+                {renderMinimapBox(102, 52)}
+                <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
+                  <button
+                    type="button"
+                    className="gothic-btn"
+                    style={{ flex: 1, padding: '3px 5px', fontSize: 9.5 }}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenModal('map');
+                    }}
+                  >
+                    🗺 关卡/魔塔
+                  </button>
+                  <button
+                    type="button"
+                    className="gothic-btn"
+                    style={{ padding: '3px 6px', fontSize: 10 }}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenModal('settings');
+                    }}
+                    title="设置与存档"
+                  >
+                    ⚙
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="hb-actions">{quick}</div>
           {stats && <div className="hb-mini" style={{position:'absolute',right:0,top:'100%',whiteSpace:'nowrap'}}>{stats}</div>}
@@ -792,8 +875,8 @@ export const GameHUD: React.FC<Props> = ({
                 display: 'grid',
                 gridTemplateColumns: 'repeat(2, 1fr)',
                 gap: 6,
-                width: 196,
-                maxHeight: 'calc(100dvh - 168px)',
+                width: 204,
+                maxHeight: 'calc(var(--stage-h, 100dvh) - 168px)',
                 overflowY: 'auto',
                 background: 'rgba(12, 8, 20, 0.96)',
               }}
@@ -864,6 +947,47 @@ export const GameHUD: React.FC<Props> = ({
               >
                 ⛶ 切换全屏
               </button>
+              {onChangeOrientation && (
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-gold"
+                  style={{ padding: '7px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onChangeOrientation(
+                      isSoftLandscape || orientationMode === 'soft_landscape' ? 'portrait' : 'soft_landscape'
+                    );
+                  }}
+                >
+                  {isSoftLandscape ? '📱 切回竖屏' : '🔄 强制横屏'}
+                </button>
+              )}
+              {isSoftLandscape && onFlipSoftRotation && (
+                <button
+                  type="button"
+                  className="gothic-btn"
+                  style={{ padding: '7px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onFlipSoftRotation();
+                  }}
+                >
+                  ↻ 翻转横屏
+                </button>
+              )}
+              {isPortraitPlay && (
+                <button
+                  type="button"
+                  className="gothic-btn gothic-btn-crimson"
+                  style={{ padding: '7px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onExitGame();
+                  }}
+                >
+                  🚪 退出游戏
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -872,9 +996,11 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            bottom: 'calc(max(8px, env(safe-area-inset-bottom)) + 150px)',
-            left: 'max(10px, env(safe-area-inset-left))',
-            width: 215,
+            bottom: isPortraitPlay
+              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 236px)'
+              : 'calc(max(8px, var(--safe-bottom, 0px)) + 150px)',
+            left: 'max(10px, var(--safe-left, 0px))',
+            width: isPortraitPlay ? 'min(260px, calc(100% - 20px))' : 215,
             background: 'rgba(8, 6, 12, 0.56)',
             border: '1px solid rgba(158, 121, 58, 0.25)',
             borderRadius: 4,
@@ -906,22 +1032,27 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            bottom: 'max(4px, env(safe-area-inset-bottom))',
-            left: 'max(4px, env(safe-area-inset-left))',
+            bottom: 'max(4px, var(--safe-bottom, 0px))',
+            left: isPortraitPlay ? 'max(2px, var(--safe-left, 0px))' : 'max(4px, var(--safe-left, 0px))',
             opacity: cfg.opacity / 100,
-            transform: `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
+            transform: isPortraitPlay
+              ? `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.84)`
+              : `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
+            transformOrigin: 'left bottom',
             pointerEvents: 'auto',
           }}
         >
-          <VirtualJoystick onMove={onJoystickMove} />
+          <VirtualJoystick onMove={onJoystickMove} rotation={rotation} />
         </div>
 
         {/* Mobile Combo Counter */}
         <div
           style={{
             position: 'absolute',
-            top: 'calc(max(6px, env(safe-area-inset-top)) + 98px)',
-            right: 'max(10px, env(safe-area-inset-right))',
+            top: isPortraitPlay
+              ? 'calc(max(6px, var(--safe-top, 0px)) + 204px)'
+              : 'calc(max(6px, var(--safe-top, 0px)) + 98px)',
+            right: 'max(10px, var(--safe-right, 0px))',
           }}
         >
           {renderComboMeter(true)}
@@ -931,8 +1062,12 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            bottom: 'max(8px, env(safe-area-inset-bottom))',
-            left: 'calc((100% + max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)) - 76px) / 2)',
+            bottom: isPortraitPlay
+              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 182px)'
+              : 'max(8px, var(--safe-bottom, 0px))',
+            left: isPortraitPlay
+              ? '50%'
+              : 'calc((100% + max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px)) - 76px) / 2)',
             transform: 'translateX(-50%)',
             pointerEvents: 'auto',
           }}
@@ -951,16 +1086,19 @@ export const GameHUD: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            bottom: 'max(4px, env(safe-area-inset-bottom))',
-            right: 'max(8px, env(safe-area-inset-right))',
+            bottom: 'max(4px, var(--safe-bottom, 0px))',
+            right: isPortraitPlay ? 'max(4px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
             opacity: cfg.opacity / 100,
-            transform: `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale/100})`,
+            transform: isPortraitPlay
+              ? `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.86})`
+              : `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale / 100})`,
             transformOrigin: 'right bottom',
             pointerEvents: 'none',
           }}
         >
           <MobileSkillCluster
             snap={snap}
+            rotation={rotation}
             onHoldAttack={onHoldAttack}
             onCastSkill={onCastSkill}
             onAim={onAim}
@@ -1225,7 +1363,7 @@ export const GameHUD: React.FC<Props> = ({
           flexDirection: 'column',
           alignItems: 'center',
           gap: 6,
-          maxWidth: 'min(580px, calc(100vw - 560px))',
+          maxWidth: 'min(580px, calc(var(--stage-w, 100vw) - 560px))',
           zIndex: 15,
         }}
       >

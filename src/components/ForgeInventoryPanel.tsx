@@ -38,8 +38,8 @@ export const ForgeInventoryPanel: React.FC<Props> = ({ snap, onClose, onForge, o
       <div
         className="gothic-panel"
         style={{
-          width: 'min(940px, 96vw)',
-          height: 'min(620px, 93dvh)',
+          width: 'min(940px, 96%)',
+          height: 'min(620px, 93%)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

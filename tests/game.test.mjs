@@ -736,3 +736,53 @@ test('关卡引导按安全区、清怪、BOSS决战与通关进门分阶段指�
   assert.equal(gCronus2.recommendedStageId,'swamp');
   assert.equal(gCronus2.portalHints.to_swamp?.role,'recommended');
 });
+
+test('强制软横屏与竖屏模式视口指标及 ±90° 触控坐标逆映射准确无漂移',async()=>{
+  const {
+    detectViewportMetrics,
+    toStageLocal,
+    toStageDelta,
+    saveOrientationPrefs,
+    loadOrientationPrefs,
+  }=await vite.ssrLoadModule('/src/game/orientation.ts');
+
+  // 竖屏浏览器（390x844）：auto 弹出引导，soft_landscape 交换逻辑宽高为 844x390，portrait 保持竖屏直接玩
+  const autoVp=detectViewportMetrics(390,844,true,'auto',90);
+  assert.equal(autoVp.showRotatePrompt,true);
+  assert.equal(autoVp.isSoftRotated,false);
+
+  const softVp=detectViewportMetrics(390,844,true,'soft_landscape',90);
+  assert.equal(softVp.showRotatePrompt,false);
+  assert.equal(softVp.isSoftRotated,true);
+  assert.equal(softVp.rotation,90);
+  assert.equal(softVp.w,844);
+  assert.equal(softVp.h,390);
+  assert.equal(softVp.isPortraitPlay,false);
+
+  const portraitVp=detectViewportMetrics(390,844,true,'portrait',90);
+  assert.equal(portraitVp.showRotatePrompt,false);
+  assert.equal(portraitVp.isSoftRotated,false);
+  assert.equal(portraitVp.isPortraitPlay,true);
+  assert.equal(portraitVp.w,390);
+  assert.equal(portraitVp.h,844);
+
+  // 真横屏（844x390）下即便偏好为 soft_landscape 也不会重复旋转
+  const nativeLand=detectViewportMetrics(844,390,true,'soft_landscape',90);
+  assert.equal(nativeLand.isSoftRotated,false);
+  assert.equal(nativeLand.rotation,0);
+
+  // 顺时针 +90°：物理右上角 (390, 0) 为逻辑左上角 (0, 0)；物理左下角 (0, 844) 为逻辑右下角 (844, 390)
+  const rect={ left:0, top:0, right:390, bottom:844, width:390, height:844 };
+  assert.deepEqual(toStageLocal(390,0,rect,90),{ x:0, y:0, width:844, height:390 });
+  assert.deepEqual(toStageLocal(0,844,rect,90),{ x:844, y:390, width:844, height:390 });
+  assert.deepEqual(toStageDelta(10,25,90),{ dx:25, dy:-10 });
+
+  // 逆时针 -90°：物理左下角 (0, 844) 为逻辑左上角 (0, 0)；物理右上角 (390, 0) 为逻辑右下角 (844, 390)
+  assert.deepEqual(toStageLocal(0,844,rect,-90),{ x:0, y:0, width:844, height:390 });
+  assert.deepEqual(toStageLocal(390,0,rect,-90),{ x:844, y:390, width:844, height:390 });
+  assert.deepEqual(toStageDelta(10,25,-90),{ dx:-25, dy:10 });
+
+  // 偏好持久化
+  saveOrientationPrefs({ mode:'soft_landscape', softRotation:-90 });
+  assert.deepEqual(loadOrientationPrefs(),{ mode:'soft_landscape', softRotation:-90 });
+});

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { sound } from '../game/audio';
+import type { OrientationMode, SoftRotation } from '../game/orientation';
 
 interface Props {
   slotIndex: number;
@@ -8,6 +9,11 @@ interface Props {
   soundMuted: boolean;
   bgmMuted: boolean;
   hapticsEnabled: boolean;
+  orientationMode: OrientationMode;
+  softRotation: SoftRotation;
+  isPortraitDevice: boolean;
+  onChangeOrientation: (mode: OrientationMode) => void;
+  onFlipSoftRotation: () => void;
   onToggleSound: () => void;
   onToggleBgm: () => void;
   onToggleHaptics: () => void;
@@ -27,6 +33,11 @@ export const SettingsModal: React.FC<Props> = ({
   soundMuted,
   bgmMuted,
   hapticsEnabled,
+  orientationMode,
+  softRotation,
+  isPortraitDevice,
+  onChangeOrientation,
+  onFlipSoftRotation,
   onToggleSound,
   onToggleBgm,
   onToggleHaptics,
@@ -112,8 +123,8 @@ export const SettingsModal: React.FC<Props> = ({
       <div
         className="gothic-panel"
         style={{
-          width: 'min(540px, 95vw)',
-          maxHeight: '92dvh',
+          width: 'min(540px, 95%)',
+          maxHeight: '92%',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -221,6 +232,52 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
             <div style={{ fontSize: 11, color: '#a89a82', lineHeight: 1.45 }}>
               提示：手机浏览器点击「添加到主屏幕」可获得无地址栏原生横屏全屏体验；键盘快捷键：`Shift` 闪避、`Tab` 锁BOSS、`R` 骑乘幻兽。
+            </div>
+          </div>
+
+          {/* Mobile Screen Orientation & Soft-Landscape Mode */}
+          <div className="gothic-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: '#d4a44e' }}>📱 屏幕方向与强制横屏兼容</span>
+              <span style={{ fontSize: 10.5, color: '#9e8f75' }}>
+                {isPortraitDevice ? '当前检测到竖屏视口' : '当前为横向/宽屏视口'}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+              <button
+                type="button"
+                className={`gothic-btn ${orientationMode === 'auto' ? 'gothic-btn-gold' : ''}`}
+                onClick={() => onChangeOrientation('auto')}
+              >
+                智能自动
+              </button>
+              <button
+                type="button"
+                className={`gothic-btn ${orientationMode === 'soft_landscape' ? 'gothic-btn-gold' : ''}`}
+                onClick={() => onChangeOrientation('soft_landscape')}
+              >
+                强制横屏 (软旋转)
+              </button>
+              <button
+                type="button"
+                className={`gothic-btn ${orientationMode === 'portrait' ? 'gothic-btn-gold' : ''}`}
+                onClick={() => onChangeOrientation('portrait')}
+              >
+                竖屏直接玩
+              </button>
+            </div>
+            {orientationMode === 'soft_landscape' && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 11, color: '#cbb994' }}>
+                  当前软横屏角度：{softRotation === 90 ? '顺时针 +90°（听筒在左）' : '逆时针 -90°（听筒在右）'}
+                </span>
+                <button type="button" className="gothic-btn gothic-btn-arcane" onClick={onFlipSoftRotation}>
+                  ↻ 翻转 180°
+                </button>
+              </div>
+            )}
+            <div style={{ fontSize: 11, color: '#a89a82', lineHeight: 1.45 }}>
+              若微信、iOS Safari 或部分浏览器限制无法自动旋转，选择「强制横屏 (软旋转)」即可强制旋转画布与全部摇杆/触控坐标，或选「竖屏直接玩」单手操作。
             </div>
           </div>
 

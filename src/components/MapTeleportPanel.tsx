@@ -60,8 +60,8 @@ export const MapTeleportPanel: React.FC<Props> = ({ snap, onClose, onTeleport, o
       <div
         className="gothic-panel"
         style={{
-          width: 'min(980px, 96vw)',
-          maxHeight: '93dvh',
+          width: 'min(980px, 96%)',
+          maxHeight: '93%',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

@@ -5,6 +5,7 @@ import { CharacterSlotSummary, HeroClassId } from '../game/types';
 interface Props {
   slots: Array<CharacterSlotSummary | null>;
   compactLandscape?: boolean;
+  compactPortrait?: boolean;
   onStartNewInSlot: (slotIndex: number, classId: HeroClassId, name: string) => void;
   onLoadSlot: (slotIndex: number) => void;
   onDeleteSlot: (slotIndex: number) => void;
@@ -22,6 +23,7 @@ const DEFAULT_NAMES: Record<HeroClassId, string> = {
 export const CharacterCreate: React.FC<Props> = ({
   slots,
   compactLandscape = false,
+  compactPortrait = false,
   onStartNewInSlot,
   onLoadSlot,
   onDeleteSlot,
@@ -49,10 +51,13 @@ export const CharacterCreate: React.FC<Props> = ({
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        justifyContent: compactPortrait ? 'flex-start' : 'space-between',
         padding: compactLandscape
           ? '6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left))'
+          : compactPortrait
+          ? 'max(10px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)) 12px'
           : '18px 26px',
+        gap: compactPortrait ? 10 : undefined,
         overflowY: 'auto',
       }}
     >
@@ -104,9 +109,9 @@ export const CharacterCreate: React.FC<Props> = ({
           width: '100%',
           maxWidth: 1080,
           display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: compactLandscape ? 6 : 12,
-          marginTop: compactLandscape ? 4 : 10,
+          gridTemplateColumns: compactPortrait ? '1fr' : 'repeat(3, 1fr)',
+          gap: compactLandscape || compactPortrait ? 6 : 12,
+          marginTop: compactLandscape || compactPortrait ? 4 : 10,
         }}
       >
         {slots.map((slot, idx) => {
@@ -227,11 +232,13 @@ export const CharacterCreate: React.FC<Props> = ({
           width: '100%',
           maxWidth: 1080,
           display: 'grid',
-          gridTemplateColumns: compactLandscape
+          gridTemplateColumns: compactPortrait
+            ? '1fr'
+            : compactLandscape
             ? 'minmax(260px, 1.05fr) minmax(280px, 1fr)'
             : 'minmax(300px, 1.15fr) minmax(320px, 1fr)',
-          gap: compactLandscape ? 10 : 18,
-          margin: compactLandscape ? '5px 0' : '12px 0',
+          gap: compactLandscape || compactPortrait ? 10 : 18,
+          margin: compactLandscape || compactPortrait ? '5px 0' : '12px 0',
           alignItems: 'stretch',
           flex: compactLandscape ? 1 : undefined,
           minHeight: 0,
@@ -247,8 +254,8 @@ export const CharacterCreate: React.FC<Props> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: compactLandscape ? 'repeat(5, 1fr)' : 'repeat(3, 1fr)',
-              gap: compactLandscape ? 5 : 9,
+              gridTemplateColumns: compactLandscape || compactPortrait ? 'repeat(5, 1fr)' : 'repeat(3, 1fr)',
+              gap: compactLandscape || compactPortrait ? 5 : 9,
               alignItems: 'start',
             }}
           >
@@ -280,7 +287,7 @@ export const CharacterCreate: React.FC<Props> = ({
                     style={{
                       position: 'relative',
                       width: '100%',
-                      aspectRatio: compactLandscape ? '1 / 1.1' : '4 / 3.25',
+                      aspectRatio: compactLandscape || compactPortrait ? '1 / 1.15' : '4 / 3.25',
                       overflow: 'hidden',
                     }}
                   >
@@ -300,14 +307,14 @@ export const CharacterCreate: React.FC<Props> = ({
                         position: 'absolute',
                         inset: 0,
                         background:
-                          'linear-gradient(180deg, transparent 48%, rgba(10,7,14,0.96) 100%)',
+                          'linear-gradient(180deg, transparent 44%, rgba(10,7,14,0.96) 100%)',
                       }}
                     />
-                    <div style={{ position: 'absolute', bottom: 5, left: 7, right: 7 }}>
-                      <div style={{ fontSize: compactLandscape ? 14 : 18, fontWeight: 900, color: active ? '#fef08a' : '#e8d9b8' }}>
+                    <div style={{ position: 'absolute', bottom: 4, left: compactPortrait ? 4 : 7, right: compactPortrait ? 4 : 7 }}>
+                      <div style={{ fontSize: compactPortrait ? 12 : compactLandscape ? 14 : 18, fontWeight: 900, color: active ? '#fef08a' : '#e8d9b8', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {c.name}
                       </div>
-                      <div style={{ fontSize: compactLandscape ? 9.5 : 11, color: c.accentColor, fontWeight: 700 }}>
+                      <div style={{ fontSize: compactPortrait ? 8.5 : compactLandscape ? 9.5 : 11, color: c.accentColor, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {c.title}
                       </div>
                     </div>
@@ -315,14 +322,14 @@ export const CharacterCreate: React.FC<Props> = ({
                       <div
                         style={{
                           position: 'absolute',
-                          top: 5,
-                          right: 5,
-                          background: 'rgba(185,28,28,0.9)',
+                          top: 3,
+                          right: 3,
+                          background: 'rgba(185,28,28,0.92)',
                           border: '1px solid #fde047',
                           color: '#fef08a',
-                          fontSize: 9.5,
+                          fontSize: compactPortrait ? 8 : 9.5,
                           fontWeight: 800,
-                          padding: '1px 5px',
+                          padding: compactPortrait ? '0 3px' : '1px 5px',
                           borderRadius: 3,
                         }}
                       >
@@ -330,7 +337,7 @@ export const CharacterCreate: React.FC<Props> = ({
                       </div>
                     )}
                   </div>
-                  {!compactLandscape && (
+                  {!compactLandscape && !compactPortrait && (
                     <div style={{ padding: '7px 10px', fontSize: 11, color: '#b8a88a' }}>{c.subtitle}</div>
                   )}
                 </button>

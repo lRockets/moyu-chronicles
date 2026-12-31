@@ -43,8 +43,8 @@ export const NobilityModal: React.FC<Props> = ({ snap, onDonate, onClose }) => {
       <div
         className="gothic-panel"
         style={{
-          width: 'min(760px, 95vw)',
-          maxHeight: '92dvh',
+          width: 'min(760px, 95%)',
+          maxHeight: '92%',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

@@ -133,8 +133,8 @@ export const EudemonPanel: React.FC<Props> = ({
       <div
         className="gothic-panel"
         style={{
-          width: 'min(980px, 96vw)',
-          height: 'min(670px, 93dvh)',
+          width: 'min(980px, 96%)',
+          height: 'min(670px, 93%)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

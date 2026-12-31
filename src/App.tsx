@@ -12,6 +12,16 @@ import { RotateOverlay } from './components/RotateOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { sound } from './game/audio';
 import { MoyuGameEngine } from './game/gameEngine';
+import {
+  detectViewportMetrics,
+  getStageContainerStyle,
+  loadOrientationPrefs,
+  saveOrientationPrefs,
+  toStageLocal,
+  type OrientationMode,
+  type OrientationPrefs,
+  type ViewportMetrics,
+} from './game/orientation';
 import { MoyuRenderer } from './game/renderer';
 import { CharacterSlotSummary, HatchReveal, HeroClassId, MapNpc, UiSnapshot } from './game/types';
 
@@ -25,14 +35,9 @@ type ActiveModal =
   | { kind: 'pause' }
   | { kind: 'settings' };
 
-function detectViewport() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+function readViewport(prefs: OrientationPrefs): ViewportMetrics {
   const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  const isMobile = h <= 560 || (hasTouch && w <= 1024);
-  const isPortraitPhone = h > w && w < 768;
-  const zoom = h <= 520 ? 0.78 : h <= 640 ? 0.88 : 1.0;
-  return { w, h, isMobile, isPortraitPhone, zoom };
+  return detectViewportMetrics(window.innerWidth, window.innerHeight, hasTouch, prefs.mode, prefs.softRotation);
 }
 
 export default function App() {
@@ -46,25 +51,59 @@ export default function App() {
   const [snap, setSnap] = useState<UiSnapshot | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hatchReveal, setHatchReveal] = useState<HatchReveal | null>(null);
-  const [vp, setVp] = useState(() => detectViewport());
-  const [dismissRotate, setDismissRotate] = useState(false);
+  const [orientPrefs, setOrientPrefs] = useState<OrientationPrefs>(() => loadOrientationPrefs());
+  const [vp, setVp] = useState<ViewportMetrics>(() => readViewport(loadOrientationPrefs()));
+  const [exitOpen, setExitOpen] = useState(false);
 
   const panelRef = useRef(false);
-  const exitRef = useRef<HTMLDialogElement>(null);
+  const exitOpenRef = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MoyuGameEngine | null>(null);
   const rendererRef = useRef<MoyuRenderer | null>(null);
+  const orientPrefsRef = useRef<OrientationPrefs>(orientPrefs);
+  const vpRef = useRef<ViewportMetrics>(vp);
   const zoomRef = useRef<number>(vp.zoom);
+  vpRef.current = vp;
+  zoomRef.current = vp.zoom;
+  orientPrefsRef.current = orientPrefs;
+  exitOpenRef.current = exitOpen;
+
+  const updateOrientPrefs = useCallback((updater: (prev: OrientationPrefs) => OrientationPrefs) => {
+    setOrientPrefs((prev) => {
+      const next = updater(prev);
+      orientPrefsRef.current = next;
+      saveOrientationPrefs(next);
+      const nextVp = readViewport(next);
+      vpRef.current = nextVp;
+      zoomRef.current = nextVp.zoom;
+      setVp(nextVp);
+      return next;
+    });
+  }, []);
+
+  const setOrientationMode = useCallback(
+    (mode: OrientationMode) => {
+      updateOrientPrefs((prev) => ({ ...prev, mode }));
+    },
+    [updateOrientPrefs]
+  );
+
+  const flipSoftRotation = useCallback(() => {
+    updateOrientPrefs((prev) => ({
+      ...prev,
+      softRotation: prev.softRotation === 90 ? -90 : 90,
+    }));
+  }, [updateOrientPrefs]);
 
   useEffect(() => {
     if (!rendererRef.current) {
       rendererRef.current = new MoyuRenderer();
     }
     const onResize = () => {
-      const next = detectViewport();
+      const next = readViewport(orientPrefsRef.current);
+      vpRef.current = next;
       zoomRef.current = next.zoom;
       setVp(next);
-      if (!next.isPortraitPhone) setDismissRotate(false);
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
@@ -90,6 +129,39 @@ export default function App() {
       // ignore unsupported fullscreen/orientation APIs
     }
   }, []);
+
+  const enterLandscapeMode = useCallback(() => {
+    let settled = false;
+    const applyFallbackIfPortrait = () => {
+      if (settled) return;
+      if (window.innerHeight > window.innerWidth) {
+        settled = true;
+        setOrientationMode('soft_landscape');
+      }
+    };
+
+    // Always arm the fallback timer immediately so a hanging or unsupported
+    // fullscreen/orientation API (WeChat, iOS Safari, portrait-locked WebViews)
+    // can never strand the user on the RotateOverlay.
+    const timer = window.setTimeout(applyFallbackIfPortrait, 240);
+
+    const tryNative = async () => {
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        const orient = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
+        if (orient?.lock) {
+          await orient.lock('landscape');
+        }
+      } catch {
+        // Native lock rejected or unsupported -> immediately fall back if still portrait
+        window.clearTimeout(timer);
+        applyFallbackIfPortrait();
+      }
+    };
+    void tryNative();
+  }, [setOrientationMode]);
 
   const bootEngine = useCallback(async (engine: MoyuGameEngine) => {
     const previous = engineRef.current;
@@ -177,11 +249,11 @@ export default function App() {
 
   const requestExit = useCallback(() => {
     const current = engineRef.current;
-    if (!current || exitRef.current?.open) return;
+    if (!current || exitOpenRef.current) return;
     current.keysDown.clear();
     current.setJoystick(0, 0);
     current.setHoldingAttack(false);
-    exitRef.current?.showModal();
+    setExitOpen(true);
   }, []);
 
   const leaveGame = useCallback((action: 'switch' | 'exit' | 'delete') => {
@@ -189,13 +261,13 @@ export default function App() {
     if (!current) return;
     const remove = action === 'delete';
     if (remove ? !MoyuGameEngine.deleteSlot(current.slotIndex) : !current.saveGame()) {
-      exitRef.current?.close();
+      setExitOpen(false);
       setModal({ kind: 'settings' });
       setSaveError(remove ? '删除失败，请检查浏览器存储权限' : '保存失败，请先导出存档备份');
       return;
     }
     engineRef.current = null;
-    exitRef.current?.close();
+    setExitOpen(false);
     if (action === 'exit' && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
@@ -241,12 +313,12 @@ export default function App() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let width = window.innerWidth;
-    let height = window.innerHeight;
+    let width = vpRef.current.w;
+    let height = vpRef.current.h;
     const handleResize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][engine.journal.settings.quality]);
-      width = window.innerWidth;
-      height = window.innerHeight;
+      width = vpRef.current.w;
+      height = vpRef.current.h;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -272,8 +344,8 @@ export default function App() {
       if (engineRef.current !== engine || hiddenAt !== null) return;
       rafId = requestAnimationFrame(frame);
       const cfg = engine.journal.settings;
-      const deathCinema = !!(engine.death && !exitRef.current?.open && !panelRef.current && !engine.pendingOfflineReward);
-      const paused = !!(exitRef.current?.open || panelRef.current || engine.death || engine.pendingOfflineReward);
+      const deathCinema = !!(engine.death && !exitOpenRef.current && !panelRef.current && !engine.pendingOfflineReward);
+      const paused = !!(exitOpenRef.current || panelRef.current || engine.death || engine.pendingOfflineReward);
       engine.setPaused(paused);
       if (now + 1 < nextFrame) return;
       const step = 1000 / cfg.fps;
@@ -283,7 +355,7 @@ export default function App() {
       const z = zoomRef.current;
       try {
         const start = performance.now();
-        if (quality !== cfg.quality) {
+        if (quality !== cfg.quality || width !== vpRef.current.w || height !== vpRef.current.h) {
           quality = cfg.quality;
           handleResize();
         }
@@ -320,7 +392,7 @@ export default function App() {
     };
     const suspend = () => {
       if (engineRef.current !== engine || hiddenAt !== null) return;
-      exitRef.current?.close();
+      setExitOpen(false);
       engine.setPaused(true);
       hiddenAt = Date.now();
       cancelAnimationFrame(rafId);
@@ -371,7 +443,12 @@ export default function App() {
     if (!session) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
-      if (!engine || engine.death || engine.pendingOfflineReward || document.hidden || exitRef.current?.open) return;
+      if (!engine || engine.death || engine.pendingOfflineReward || document.hidden) return;
+      if (e.code === 'Escape' && exitOpenRef.current) {
+        if (!e.repeat) setExitOpen(false);
+        return;
+      }
+      if (exitOpenRef.current) return;
       if (e.repeat && ['KeyJ','KeyP', 'KeyH', 'KeyU', 'KeyB', 'KeyM', 'KeyN', 'KeyZ', 'KeyR', 'F1', 'F2', 'F3'].includes(e.code)) return;
       if ((e.target as HTMLElement)?.tagName === 'SELECT' || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
         return;
@@ -521,17 +598,12 @@ export default function App() {
         {warning}
         <CharacterCreate
           slots={saveSlots}
-          compactLandscape={vp.h <= 540}
+          compactLandscape={vp.rawH <= 540 && vp.rawW >= vp.rawH}
+          compactPortrait={vp.rawH > vp.rawW && vp.rawW < 640}
           onStartNewInSlot={handleStartNewInSlot}
           onLoadSlot={handleLoadSlot}
           onDeleteSlot={handleDeleteSlot}
         />
-        {vp.isPortraitPhone && !dismissRotate && (
-          <RotateOverlay
-            onDismiss={() => setDismissRotate(true)}
-            onRequestLandscapeFullscreen={requestLandscapeFullscreen}
-          />
-        )}
       </>
     );
   }
@@ -558,29 +630,39 @@ export default function App() {
   const { forge, ...rewards } = hints(engine);
 
   return (
-    <div style={{ position: 'relative', width: '100vw', height: '100dvh', overflow: 'hidden', background: '#08060a' }}>
-      {warning}
-      <canvas
-        ref={canvasRef}
-        className="touch-zone"
-        style={{ display: 'block', cursor: 'crosshair' }}
-        onPointerDown={(e) => {
-          if (modal) return;
-          if (showGuide) dismissGuide();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const z = zoomRef.current;
-          const wx = (e.clientX - rect.left) / z + engine.cameraX;
-          const wy = (e.clientY - rect.top) / z + engine.cameraY;
-          engine.handleWorldClick(wx, wy, e.button === 2);
-        }}
-        onContextMenu={(e) => e.preventDefault()}
-      />
+    <div className="stage-viewport">
+      <div
+        className={`stage-root ${vp.isSoftRotated ? 'stage-soft-rotated' : ''} ${vp.isPortraitPlay ? 'stage-portrait' : ''}`}
+        style={getStageContainerStyle(vp)}
+      >
+        {warning}
+        <canvas
+          ref={canvasRef}
+          className="touch-zone"
+          style={{ display: 'block', cursor: 'crosshair' }}
+          onPointerDown={(e) => {
+            if (modal || exitOpen) return;
+            if (showGuide) dismissGuide();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const local = toStageLocal(e.clientX, e.clientY, rect, vp.rotation);
+            const z = zoomRef.current;
+            const wx = local.x / z + engine.cameraX;
+            const wy = local.y / z + engine.cameraY;
+            engine.handleWorldClick(wx, wy, e.button === 2);
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        />
 
-      {snap && (
-        <GameHUD
-          snap={snap}
-          isMobile={vp.isMobile}
-          onJoystickMove={(dx, dy) => engine.setJoystick(dx, dy)}
+        {snap && (
+          <GameHUD
+            snap={snap}
+            isMobile={vp.isMobile}
+            isPortraitPlay={vp.isPortraitPlay}
+            rotation={vp.rotation}
+            orientationMode={orientPrefs.mode}
+            onChangeOrientation={setOrientationMode}
+            onFlipSoftRotation={flipSoftRotation}
+            onJoystickMove={(dx, dy) => engine.setJoystick(dx, dy)}
           onHoldAttack={(holding) => engine.setHoldingAttack(holding)}
           onCastSkill={(i, angle) => engine.castSkill(i, angle)}
           onAim={aim => {engine.aim = aim;}}
@@ -687,6 +769,11 @@ export default function App() {
           soundMuted={snap.soundMuted}
           bgmMuted={snap.bgmMuted}
           hapticsEnabled={snap.hapticsEnabled}
+          orientationMode={orientPrefs.mode}
+          softRotation={orientPrefs.softRotation}
+          isPortraitDevice={vp.isPortraitPhone}
+          onChangeOrientation={setOrientationMode}
+          onFlipSoftRotation={flipSoftRotation}
           onToggleSound={() => {
             sound.toggleMute();
             engine.emitUiSnapshot(true);
@@ -815,17 +902,28 @@ export default function App() {
         <button className="gothic-btn" onClick={()=>{engine.report=null;engine.emitUiSnapshot(true);}}>收起战报</button>
       </details>}
 
-      <dialog ref={exitRef} className="gothic-panel exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
-        <h2 id="exit-title" className="gold-title-text">退出游戏？</h2>
-        <p id="exit-description">
-          将保存「{engine.hero.name}」的进度到槽位 {engine.slotIndex + 1}，停止挂机并返回选角页。
-          {engine.mapId === 'tower' && '当前魔塔挑战将结束，已通关的最高层数会保留。'}
-        </p>
-        <div>
-          <button type="button" className="gothic-btn" onClick={() => exitRef.current?.close()}>取消</button>
-          <button type="button" className="gothic-btn gothic-btn-gold" onClick={() => leaveGame('exit')}>保存并退出</button>
+      {exitOpen && (
+        <div
+          className="hb-mask"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-title"
+          aria-describedby="exit-description"
+          onClick={() => setExitOpen(false)}
+        >
+          <div className="gothic-panel exit-dialog" onClick={(e) => e.stopPropagation()}>
+            <h2 id="exit-title" className="gold-title-text">退出游戏？</h2>
+            <p id="exit-description">
+              将保存「{engine.hero.name}」的进度到槽位 {engine.slotIndex + 1}，停止挂机并返回选角页。
+              {engine.mapId === 'tower' && '当前魔塔挑战将结束，已通关的最高层数会保留。'}
+            </p>
+            <div>
+              <button type="button" className="gothic-btn" onClick={() => setExitOpen(false)}>取消</button>
+              <button type="button" className="gothic-btn gothic-btn-gold" onClick={() => leaveGame('exit')}>保存并退出</button>
+            </div>
+          </div>
         </div>
-      </dialog>
+      )}
 
       {snap?.pendingOfflineReward && (
         <OfflineRewardModal
@@ -834,12 +932,13 @@ export default function App() {
         />
       )}
 
-      {vp.isPortraitPhone && !dismissRotate && (
+      {vp.showRotatePrompt && (
         <RotateOverlay
-          onDismiss={() => setDismissRotate(true)}
-          onRequestLandscapeFullscreen={requestLandscapeFullscreen}
+          onEnterLandscape={enterLandscapeMode}
+          onPlayPortrait={() => setOrientationMode('portrait')}
         />
       )}
+      </div>
     </div>
   );
 }
