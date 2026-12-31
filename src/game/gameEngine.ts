@@ -591,7 +591,7 @@ export class MoyuGameEngine {
       y: MAPS.cronus.spawnY + 60,
       targetX: null,
       targetY: null,
-      facing: 0,
+      facing: classId === 'warrior' ? Math.PI / 4 : 0,
       isMoving: false,
       animPhase: 0,
       attackCd: 0,

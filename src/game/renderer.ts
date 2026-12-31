@@ -1,3 +1,4 @@
+import type { WarriorView } from './render/warrior/view';
 import {drawHeroWeaponMotion} from './render/weapon';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS, QUALITY_META } from './data';
 import { MoyuGameEngine } from './gameEngine';
@@ -132,7 +133,37 @@ export class MoyuRenderer {
   private visibleLootBuf: GroundLoot[] = [];
   private bgPreloadStarted = false;
 
+  private warrior?: WarriorView;
+  private warriorRequested = false;
+  private disposed = false;
+
+  private loadWarrior() {
+    if (this.warriorRequested || !this.canUseOffscreen() || this.disposed) return;
+    this.warriorRequested = true;
+    void import('./render/warrior/view').then(({ WarriorView }) => {
+      if (!this.disposed) this.warrior = new WarriorView();
+    }).catch(error => console.warn('战士模型加载失败，使用原贴图', error));
+  }
+
+  private renderWarrior(engine: MoyuGameEngine, time: number, death: number | null) {
+    const settings = engine.journal.settings;
+    if (engine.hero.classId !== 'warrior' || !settings.warrior3d) return;
+    this.loadWarrior();
+    try {
+      if (this.warrior?.render(engine.hero, time, death, settings.economy || !settings.quality)) {
+        return this.warrior;
+      }
+    } catch (error) {
+      console.warn('战士渲染失败，使用原贴图', error);
+      this.warrior?.dispose();
+      this.warrior = undefined;
+    }
+  }
+
   public dispose() {
+    this.disposed = true;
+    this.warrior?.dispose();
+    this.warrior = undefined;
     for(const cache of [this.tileImages,this.tintedTiles,this.glowSprites,this.vignetteCache,this.textWidthCache,this.sprites,this.inflight])cache.clear();
     this.drawQueue.length=this.visibleLootBuf.length=this.weatherMotes.length=0;
   }
@@ -265,6 +296,7 @@ export class MoyuRenderer {
     priorityMapId = 'cronus',
     priorityClassId = 'warrior'
   ): Promise<void> {
+    if (priorityClassId === 'warrior') this.loadWarrior();
     const mapDef = MAPS[priorityMapId as keyof typeof MAPS] || MAPS.cronus;
     const priorityItems: Array<{ kind: 'tile' | 'sprite'; key: string; url: string }> = [
       { kind: 'tile', key: mapDef.tileAsset, url: mapDef.tileAsset },
@@ -492,6 +524,7 @@ export class MoyuRenderer {
     }
 
     // 4. True-Silhouette Action Afterimages (飞天连斩 / 血影轮回!)
+    const warrior = this.renderWarrior(engine, t, engine.death ? ritualT : null);
     const heroAtkSprite =
       this.sprites.get(`hero_${engine.hero.classId}_atk`) ||
       this.sprites.get(`hero_${engine.hero.classId}`);
@@ -502,7 +535,9 @@ export class MoyuRenderer {
       ctx.save();
       ctx.translate(ai.x, ai.y);
       ctx.globalCompositeOperation = 'lighter';
-      if (heroAtkSprite) {
+      if (warrior) {
+        warrior.draw(ctx, 0, alpha, ai.color);
+      } else if (heroAtkSprite) {
         this.drawAnchoredSprite(ctx, heroAtkSprite, 118, {
           flipX: Math.cos(ai.facing) < 0,
           alpha,
@@ -564,7 +599,7 @@ export class MoyuRenderer {
       else if (item.kind === 2) this.drawMonster(ctx, item.ref, item.selected, t);
       else if (item.kind === 3) this.drawRival(ctx, item.ref, t);
       else if (item.kind === 4) this.drawDeployedPet(ctx, item.ref, t);
-      else this.drawHero(ctx, engine, t);
+      else this.drawHero(ctx, engine, t, warrior);
     }
 
     // 6. Projectiles
@@ -1260,7 +1295,7 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
-  private drawHero(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, t: number) {
+  private drawHero(ctx: CanvasRenderingContext2D, engine: MoyuGameEngine, t: number, warrior?: WarriorView) {
     const hero = engine.hero;
     const classDef = HERO_CLASSES[hero.classId];
     const isXp = engine.now() < hero.xpActiveUntil;
@@ -1290,7 +1325,9 @@ export class MoyuRenderer {
     let spriteFlipX = faceLeft;
     let useAtkPose = false;
 
-    if (isAttacking) {
+    if (warrior) {
+      bodyJumpY = warrior.lift;
+    } else if (isAttacking) {
       if (actionKind === 'spin') {
         const turns = actionP * Math.PI * 5;
         const spinCos = Math.cos(turns);
@@ -1478,7 +1515,9 @@ export class MoyuRenderer {
       ctx.fill();
 
       // Fallen hero silhouette tilting onto the battlefield
-      if (standSprite) {
+      if (warrior) {
+        warrior.draw(ctx, 0, 1 - easeFall * 0.35);
+      } else if (standSprite) {
         this.drawAnchoredSprite(ctx, standSprite, 114, {
           flipX: faceLeft,
           offsetY: easeFall * 22,
@@ -1488,7 +1527,7 @@ export class MoyuRenderer {
       }
 
       // Gothic memorial sword planted beside the fallen hero
-      if (easeFall > 0.25) {
+      if (!warrior && easeFall > 0.25) {
         const swordAlpha = Math.min(1, (easeFall - 0.25) / 0.75);
         ctx.save();
         ctx.globalAlpha = swordAlpha;
@@ -1525,7 +1564,7 @@ export class MoyuRenderer {
       }
 
       // Ascending ethereal soul wisp rising from the hero
-      if (soulRise > 0 && standSprite) {
+      if (soulRise > 0 && (standSprite || warrior)) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const beamGrad = ctx.createLinearGradient(0, 6, 0, -165);
@@ -1535,7 +1574,9 @@ export class MoyuRenderer {
         ctx.fillStyle = beamGrad;
         ctx.fillRect(-18, -165, 36, 171);
 
-        this.drawAnchoredSprite(ctx, standSprite, 108, {
+        if (warrior) {
+          warrior.draw(ctx, -18 - soulRise * 34 + soulHover, soulRise * 0.28, '#e2e8f0');
+        } else if (standSprite) this.drawAnchoredSprite(ctx, standSprite, 108, {
           flipX: faceLeft,
           offsetY: -18 - soulRise * 34 + soulHover,
           alpha: soulRise * (0.28 + Math.sin(ritualT * 2.8) * 0.06),
@@ -1701,8 +1742,11 @@ export class MoyuRenderer {
       }
     }
 
-    if (activeSprite) {
-      const isInvincible = engine.now() < hero.invincibleUntil;
+    const isInvincible = engine.now() < hero.invincibleUntil;
+    if (warrior) {
+      const glow = isInvincible ? '#38bdf8' : isXp ? '#fde047' : isAttacking ? classDef.accentColor : maxSoul >= 9 ? auraColor : undefined;
+      warrior.draw(ctx, -mountElevation, isInvincible ? 0.78 : 1, glow);
+    } else if (activeSprite) {
       this.drawAnchoredSprite(ctx, activeSprite, isAttacking ? 122 : 118, {
         flipX: spriteFlipX,
         offsetY: -strideBob - mountElevation,
@@ -1724,7 +1768,7 @@ export class MoyuRenderer {
       });
     }
 
-    if (isAttacking) {
+    if (isAttacking && !warrior) {
       drawHeroWeaponMotion(
         ctx,
         hero.classId,

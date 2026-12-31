@@ -199,6 +199,7 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
             <label>帧率上限<select value={cfg.fps} onChange={ev=>change({fps:Number(ev.target.value)})}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
             {range('effects','粒子密度')}{toggle('pause','打开面板时暂停单机战斗')}
             {toggle('stats','显示实时伤害')}{toggle('monitor','性能监控')}
+            {h.classId==='warrior' && toggle('warrior3d','战士 3D 模型')}
             {toggle('simple','精简界面')}{toggle('numbers','战斗飘字')}{toggle('shake','屏幕震动')}
             {toggle('adaptive','自适应分辨率')}{toggle('economy','省电模式 · 30 帧和标准分辨率')}
           </div>
