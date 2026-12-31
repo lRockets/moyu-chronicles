@@ -11,6 +11,8 @@ import {
   RivalHeroEntity,
   SlashEffect,
   SpeechBubble,
+  StageGuidePortalHint,
+  StageGuideState,
 } from './types';
 
 // Realistic Painted 2.5D Prop Sprite Table!
@@ -294,6 +296,7 @@ export class MoyuRenderer {
     const ritualT = engine.death ? Math.max(0, (Date.now() - engine.death.at) / 1000) : 0;
     const shakePhase = engine.death ? t + ritualT : t;
     const mapDef = MAPS[engine.mapId];
+    const stageGuide = engine.getStageGuide();
     const viewW = w / zoom;
     const viewH = h / zoom;
 
@@ -338,8 +341,13 @@ export class MoyuRenderer {
       ctx.restore();
     }
 
-    // 2. Portals (ground layer)
-    mapDef.portals.forEach((p) => { if (visible(p)) this.drawPortal(ctx, p, t); });
+    // 2. Portals (ground layer) + Diegetic Stage Guidance Path
+    mapDef.portals.forEach((p) => {
+      if (visible(p, 260)) this.drawPortal(ctx, p, t, stageGuide.portalHints[p.id]);
+    });
+    if (!engine.death && stageGuide.target) {
+      this.drawGuidePath(ctx, engine.hero.x, engine.hero.y, stageGuide, t);
+    }
 
     // 2.5 Boss Telegraphed Danger Zones (红圈 / 扇形 / 直线预警!)
     engine.telegraphs.forEach((tg) => this.drawBossTelegraph(ctx, tg));
@@ -383,9 +391,13 @@ export class MoyuRenderer {
 
     mapDef.npcs.forEach((npc) => {
       if (!visible(npc)) return;
+      const isGuidedNpc =
+        !engine.death &&
+        stageGuide.target?.kind === 'npc' &&
+        stageGuide.target.id === npc.id;
       drawList.push({
         y: npc.y,
-        draw: () => this.drawNpc(ctx, npc, t),
+        draw: () => this.drawNpc(ctx, npc, t, isGuidedNpc, stageGuide.badge),
       });
     });
 
@@ -551,6 +563,9 @@ export class MoyuRenderer {
     // 11. Screen-space Weather Particles (Snow / Spores / Hellfire Embers) + Vignette + XP Glow
     if (engine.journal.settings.quality && engine.journal.settings.effects) this.drawAmbientWeather(ctx, mapDef.ambientWeather, w, h, t);
     this.drawScreenAtmosphere(ctx, engine, w, h, t);
+    if (!engine.death && stageGuide.target) {
+      this.drawOffscreenWaypoint(ctx, engine, stageGuide, camX, camY, w, h, zoom, t);
+    }
   }
 
   private drawAmbientWeather(
@@ -664,7 +679,126 @@ export class MoyuRenderer {
     }
   }
 
-  private drawPortal(ctx: CanvasRenderingContext2D, p: MapPortal, t: number) {
+  private drawForwardSignpost(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    yOffset: number,
+    accent: string,
+    t: number
+  ) {
+    const bob = Math.sin(t * 3.4) * 4.5;
+    const pulse = 0.72 + 0.28 * Math.sin(t * 4.2);
+    ctx.save();
+    ctx.translate(0, yOffset + bob);
+
+    ctx.font = '900 15px "Noto Serif SC", serif';
+    ctx.textAlign = 'center';
+    const boxW = Math.max(114, ctx.measureText(text).width + 38);
+    const boxH = 34;
+
+    // Soft golden ambient halo behind signpost
+    ctx.save();
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 16 * pulse;
+    const bg = ctx.createLinearGradient(0, -boxH, 0, 0);
+    bg.addColorStop(0, 'rgba(26, 18, 30, 0.95)');
+    bg.addColorStop(1, 'rgba(10, 7, 15, 0.94)');
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH, boxW, boxH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner filigree line
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.26)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2 + 3, -boxH + 3, boxW - 6, boxH - 6, 2.5);
+    ctx.stroke();
+
+    // Downward gold pointer chevron
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(-6, 1);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(6, 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp illuminated text
+    ctx.fillStyle = '#fef08a';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(text, 0, -11);
+
+    ctx.restore();
+  }
+
+  private drawGuidePath(
+    ctx: CanvasRenderingContext2D,
+    heroX: number,
+    heroY: number,
+    guide: StageGuideState,
+    t: number
+  ) {
+    if (!guide.target) return;
+    const dx = guide.target.x - heroX;
+    const dy = guide.target.y - heroY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 165) return;
+
+    const angle = Math.atan2(dy, dx);
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const color = guide.target.kind === 'boss' ? '#f87171' : '#fbbf24';
+    const steps = 4;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < steps; i++) {
+      const d = 66 + i * 38;
+      if (d > dist - 55) break;
+      const wave = 0.5 + 0.5 * Math.sin(t * 5.2 - i * 0.9);
+      const alpha = (0.24 + wave * 0.42) * (1 - i * 0.14);
+      const px = heroX + ux * d;
+      const py = heroY + uy * d;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(angle);
+      ctx.globalAlpha = Math.max(0.08, alpha);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-7, -9);
+      ctx.lineTo(5, 0);
+      ctx.lineTo(-7, 9);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fef9c3';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-4, -5.5);
+      ctx.lineTo(3, 0);
+      ctx.lineTo(-4, 5.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawPortal(
+    ctx: CanvasRenderingContext2D,
+    p: MapPortal,
+    t: number,
+    hint?: StageGuidePortalHint
+  ) {
+    const isRecommended = hint?.role === 'recommended';
     ctx.save();
     ctx.translate(p.x, p.y);
 
@@ -672,14 +806,24 @@ export class MoyuRenderer {
     ctx.scale(1, 0.58);
     ctx.globalCompositeOperation = 'lighter';
 
-    const radGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 68);
+    const radRadius = isRecommended ? 78 + Math.sin(t * 4) * 6 : 68;
+    const radGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, radRadius);
     radGrad.addColorStop(0, '#ffffff');
-    radGrad.addColorStop(0.35, p.color);
+    radGrad.addColorStop(0.35, isRecommended ? '#fbbf24' : p.color);
+    radGrad.addColorStop(0.7, p.color + '88');
     radGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = radGrad;
     ctx.beginPath();
-    ctx.arc(0, 0, 68, 0, Math.PI * 2);
+    ctx.arc(0, 0, radRadius, 0, Math.PI * 2);
     ctx.fill();
+
+    if (isRecommended) {
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 62 + Math.sin(t * 4.5) * 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     ctx.rotate(t * 1.4);
     ctx.strokeStyle = p.color;
@@ -700,26 +844,47 @@ export class MoyuRenderer {
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const beamGrad = ctx.createLinearGradient(0, 0, 0, -95);
-    beamGrad.addColorStop(0, p.color + '88');
+    const beamH = isRecommended ? 112 : 95;
+    const beamGrad = ctx.createLinearGradient(0, 0, 0, -beamH);
+    beamGrad.addColorStop(0, (isRecommended ? '#fbbf24' : p.color) + '99');
     beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = beamGrad;
-    ctx.fillRect(-26, -95, 52, 95);
+    ctx.fillRect(-28, -beamH, 56, beamH);
     ctx.restore();
 
+    // Portal destination plaque (like 幽暗石廊 →)
     ctx.font = '700 13px "Noto Serif SC", serif';
     ctx.textAlign = 'center';
     const textW = ctx.measureText(p.label).width + 20;
-    ctx.fillStyle = 'rgba(10, 8, 16, 0.85)';
-    ctx.strokeStyle = p.color;
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'rgba(10, 8, 16, 0.88)';
+    ctx.strokeStyle = isRecommended ? '#38bdf8' : p.color;
+    ctx.lineWidth = isRecommended ? 1.8 : 1.5;
     ctx.beginPath();
     ctx.roundRect(-textW / 2, -112, textW, 24, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#fef3c7';
+    ctx.fillStyle = isRecommended ? '#e0f2fe' : '#fef3c7';
     ctx.fillText(p.label, 0, -95);
+
+    // Diegetic Guidance Signpost directly above portal!
+    if (isRecommended) {
+      this.drawForwardSignpost(ctx, hint?.badge || '前进 →', -124, '#fbbf24', t);
+    } else if (hint?.role === 'locked_hint' && hint.subtag) {
+      ctx.font = '700 11px "Noto Serif SC", serif';
+      const subW = ctx.measureText(hint.subtag).width + 18;
+      ctx.fillStyle = 'rgba(14, 13, 22, 0.86)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-subW / 2, -140, subW, 21, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(hint.subtag, 0, -125.5);
+    }
+
     ctx.restore();
   }
 
@@ -811,7 +976,13 @@ export class MoyuRenderer {
     ctx.restore();
   }
 
-  private drawNpc(ctx: CanvasRenderingContext2D, npc: MapNpc, t: number) {
+  private drawNpc(
+    ctx: CanvasRenderingContext2D,
+    npc: MapNpc,
+    t: number,
+    isGuidedNpc = false,
+    guideBadge = '前进 →'
+  ) {
     ctx.save();
     ctx.translate(npc.x, npc.y);
 
@@ -853,6 +1024,10 @@ export class MoyuRenderer {
     ctx.strokeText(npc.name, 0, -109);
     ctx.fillStyle = '#fef08a';
     ctx.fillText(npc.name, 0, -109);
+
+    if (isGuidedNpc) {
+      this.drawForwardSignpost(ctx, guideBadge, -142, '#fbbf24', t);
+    }
 
     ctx.restore();
   }
@@ -2012,5 +2187,173 @@ export class MoyuRenderer {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
+  }
+
+  private drawOffscreenWaypoint(
+    ctx: CanvasRenderingContext2D,
+    engine: MoyuGameEngine,
+    guide: StageGuideState,
+    camX: number,
+    camY: number,
+    w: number,
+    h: number,
+    zoom: number,
+    t: number
+  ) {
+    if (!guide.target) return;
+    const distWorld = Math.hypot(guide.target.x - engine.hero.x, guide.target.y - engine.hero.y);
+    const isRegularMob = guide.target.kind === 'monster';
+    if (distWorld < (isRegularMob ? 360 : 200)) return;
+
+    const sx = (guide.target.x - camX) * zoom;
+    const sy = (guide.target.y - camY) * zoom;
+    const compact = w < 900 || h < 540;
+
+    // For regular mobs, only show the edge indicator when truly outside the visible playfield.
+    // For portals / NPCs / Bosses, also show it when tucked behind the top-right/top-left HUD panels.
+    const occludedTopRight = !isRegularMob && (compact
+      ? sx > w - 216 && sy < 168
+      : sx > w - 236 && sy < 420);
+    const occludedTopLeft = !isRegularMob && (compact
+      ? sx < 236 && sy < 152
+      : sx < 316 && sy < 370);
+    const onScreenClear = isRegularMob
+      ? sx >= 36 && sx <= w - 36 && sy >= 48 && sy <= h - 48
+      : sx >= 64 &&
+        sx <= w - 64 &&
+        sy >= 78 &&
+        sy <= h - (compact ? 92 : 148) &&
+        !occludedTopRight &&
+        !occludedTopLeft;
+
+    if (onScreenClear) return;
+
+    const hx = (engine.hero.x - camX) * zoom;
+    const hy = (engine.hero.y - camY) * zoom;
+    const dx = sx - hx;
+    const dy = sy - hy;
+    const ang = Math.atan2(dy, dx);
+
+    const accent = guide.accentColor || '#fbbf24';
+    const meters = Math.max(1, Math.round(distWorld / 10));
+    const dirArrow =
+      Math.abs(dx) >= Math.abs(dy) * 0.55
+        ? dx >= 0
+          ? '→'
+          : '←'
+        : dy >= 0
+        ? '↓'
+        : '↑';
+    const cleanTitle = guide.badge.replace(/\s*[→←↑↓]\s*$/, '');
+    const titleText = `${cleanTitle} ${dirArrow}`;
+    const subText = `${guide.shortLabel} · ${meters}m`;
+
+    // Measure plaque size first so safe clamping leaves exact visual margin from every HUD panel
+    ctx.save();
+    ctx.font = compact ? '900 12px "Noto Serif SC", serif' : '900 14px "Noto Serif SC", serif';
+    const tw1 = ctx.measureText(titleText).width;
+    ctx.font = compact ? '700 9.5px "Noto Serif SC", serif' : '700 10.5px "Noto Serif SC", serif';
+    const tw2 = ctx.measureText(subText).width;
+    ctx.restore();
+
+    const boxW = Math.max(compact ? 96 : 120, Math.max(tw1, tw2) + (compact ? 22 : 30));
+    const boxH = compact ? 34 : 42;
+    const halfW = boxW / 2 + 12;
+    const halfH = boxH / 2 + 10;
+
+    const padX = Math.max(compact ? 72 : 92, halfW + 8);
+    const padTop = Math.max(compact ? 84 : 98, halfH + (compact ? 64 : 68));
+    const padBottom = Math.max(compact ? 104 : 162, halfH + (compact ? 72 : 126));
+
+    // Intersect ray from hero screen center with inner viewport box
+    let tHit = 1;
+    if (Math.abs(dx) > 0.001) {
+      const tx = dx > 0 ? (w - padX - hx) / dx : (padX - hx) / dx;
+      if (tx > 0 && tx < tHit) tHit = tx;
+    }
+    if (Math.abs(dy) > 0.001) {
+      const ty = dy > 0 ? (h - padBottom - hy) / dy : (padTop - hy) / dy;
+      if (ty > 0 && ty < tHit) tHit = ty;
+    }
+
+    let bx = Math.max(padX, Math.min(w - padX, hx + dx * tHit));
+    let by = Math.max(padTop, Math.min(h - padBottom, hy + dy * tHit));
+
+    // Strictly avoid top-right minimap/buttons, top-left hero panel, and mobile skill wheel/joystick
+    if (compact) {
+      const rightHudLeft = w - 216;
+      const rightHudBottom = 172;
+      const skillLeft = w - 244;
+      const skillTop = h - 204;
+      if (bx + halfW > rightHudLeft && by - halfH < rightHudBottom) {
+        bx = Math.min(bx, rightHudLeft - halfW - 6);
+      }
+      if (bx + halfW > skillLeft && by + halfH > skillTop) {
+        by = Math.min(by, skillTop - halfH - 4);
+      }
+      if (bx - halfW < 236 && by - halfH < 156) {
+        bx = Math.max(bx, 236 + halfW + 6);
+      }
+      if (bx - halfW < 184 && by + halfH > h - 172) {
+        by = Math.min(by, h - 172 - halfH - 4);
+      }
+    } else {
+      const rightHudLeft = w - 234;
+      const rightHudBottom = 424;
+      const leftHudRight = 316;
+      const leftHudBottom = 380;
+      if (bx + halfW > rightHudLeft && by - halfH < rightHudBottom) {
+        bx = Math.min(bx, rightHudLeft - halfW - 8);
+      }
+      if (bx - halfW < leftHudRight && by - halfH < leftHudBottom) {
+        bx = Math.max(bx, leftHudRight + halfW + 8);
+      }
+    }
+
+    const pulse = Math.sin(t * 4.2) * 2.5;
+    const drawX = bx + Math.cos(ang) * pulse;
+    const drawY = by + Math.sin(ang) * pulse;
+
+    ctx.save();
+    ctx.translate(drawX, drawY);
+
+    // Glowing gothic obsidian badge matching reference 前进 → plaque
+    ctx.save();
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = 'rgba(11, 8, 18, 0.92)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Directional outer pointer triangle flush with box perimeter along `ang`
+    ctx.save();
+    ctx.rotate(ang);
+    const rx = boxW * 0.5 + 3;
+    const ry = boxH * 0.5 + 3;
+    const tipOffset = 1 / Math.max(Math.abs(Math.cos(ang)) / rx, Math.abs(Math.sin(ang)) / ry);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(tipOffset + 8, 0);
+    ctx.lineTo(tipOffset - 1, -5.5);
+    ctx.lineTo(tipOffset - 1, 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.font = compact ? '900 12px "Noto Serif SC", serif' : '900 14px "Noto Serif SC", serif';
+    ctx.fillStyle = guide.target.kind === 'boss' ? '#fecdd3' : '#fef08a';
+    ctx.fillText(titleText, 0, compact ? -2 : -3);
+
+    ctx.font = compact ? '700 9.5px "Noto Serif SC", serif' : '700 10.5px "Noto Serif SC", serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(subText, 0, compact ? 11 : 13);
+
+    ctx.restore();
   }
 }

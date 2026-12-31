@@ -679,3 +679,60 @@ test('新手指引点击关闭后全局持久化，新建角色也不再显示',
   const b=new Game('gunner','二号角色');
   assert.equal(b.journal.guide,5,'后续新建角色也不应再次弹出新手指引');
 });
+
+test('关卡引导按安全区、清怪、BOSS决战与通关进门分阶段指引，点击前进可直达目标',()=>{
+  const e=fresh();
+  // 1. 卡诺萨城默认指引第1关传送门，并提示第2关需先通关第1关推荐
+  const gCronus=e.getStageGuide();
+  assert.equal(gCronus.kind,'enter_stage');
+  assert.equal(gCronus.recommendedStageId,'treeheart');
+  assert.equal(gCronus.target?.kind,'portal');
+  assert.equal(gCronus.target?.id,'to_treeheart');
+  assert.equal(gCronus.portalHints.to_treeheart?.role,'recommended');
+  assert.equal(gCronus.portalHints.to_treeheart?.badge,'前进 →');
+  assert.equal(gCronus.portalHints.to_swamp?.role,'locked_hint');
+
+  // 点击引导前进后，角色目标设为树心城外传送门
+  e.followStageGuide();
+  const p1=MAPS.cronus.portals.find(p=>p.id==='to_treeheart');
+  assert.equal(e.hero.targetX,p1.x);
+  assert.equal(e.hero.targetY,p1.y);
+
+  // 2. 进入第1关：先引导清理普通魔怪，右侧传送门标记剩余敌数
+  e.enterMap('treeheart');
+  const gMobs=e.getStageGuide();
+  assert.equal(gMobs.kind,'clear_mobs');
+  assert.equal(gMobs.target?.kind,'monster');
+  assert.equal(gMobs.portalHints.tree_to_swamp?.role,'locked_hint');
+
+  // 3. 清理所有普通怪后仅剩 BOSS：转为 BOSS 决战追踪引导
+  for(const m of [...e.monsters].filter(x=>!x.isBoss)) {
+    e.applyDamageToMonster(m,m.hp+999,false);
+  }
+  const gBoss=e.getStageGuide();
+  assert.equal(gBoss.kind,'slay_boss');
+  assert.equal(gBoss.target?.kind,'boss');
+
+  // 4. 击败全部 BOSS 清空第1关：转为「前进 →」引导进入第2关传送门
+  for(const m of [...e.monsters]) {
+    e.applyDamageToMonster(m,m.hp+999,false);
+  }
+  const gClear=e.getStageGuide();
+  assert.equal(gClear.kind,'stage_clear');
+  assert.equal(gClear.target?.kind,'portal');
+  assert.equal(gClear.target?.id,'tree_to_swamp');
+  assert.equal(gClear.portalHints.tree_to_swamp?.role,'recommended');
+  assert.equal(gClear.portalHints.tree_to_swamp?.badge,'前进 →');
+
+  // 点击前进将寻路至第2关传送门
+  e.followStageGuide();
+  const p2=MAPS.treeheart.portals.find(p=>p.id==='tree_to_swamp');
+  assert.equal(e.hero.targetX,p2.x);
+  assert.equal(e.hero.targetY,p2.y);
+
+  // 5. 返回卡诺萨城后，默认推荐自动推进至第2关迷梦沼泽
+  e.enterMap('cronus');
+  const gCronus2=e.getStageGuide();
+  assert.equal(gCronus2.recommendedStageId,'swamp');
+  assert.equal(gCronus2.portalHints.to_swamp?.role,'recommended');
+});

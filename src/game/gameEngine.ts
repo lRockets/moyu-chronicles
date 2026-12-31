@@ -1,5 +1,6 @@
 import { incomingDamage, Leech } from './combat/damage';
 import { spawns, fields, isField, newStage, count, invasion, type Stages } from './world/stages';
+import { computeStageGuide } from './world/guidance';
 import { createJournal, refreshDay, eventId, medals, type Journal } from './quests/journal';
 import { clearHistory, writeSlot } from './save/backups';
 import { rollGear, salvageValue } from './equipment/drops';
@@ -63,6 +64,7 @@ import {
   OfflineRewardSummary,
   Projectile,
   RivalHeroEntity,
+  StageGuideState,
   SkillDef,
   SlashEffect,
   SpeechBubble,
@@ -595,6 +597,67 @@ export class MoyuGameEngine {
     if (!isField(id)) return null;
     const total = count(id, this.stages[id]);
     return { total, left: total - (this.stages[id]?.defeated.length ?? 0), next: fields[fields.indexOf(id)+1] };
+  }
+
+  public getStageGuide(): StageGuideState {
+    return computeStageGuide({
+      mapId: this.mapId,
+      heroX: this.hero.x,
+      heroY: this.hero.y,
+      heroBp: this.hero.battlePower,
+      stages: this.stages,
+      monsters: this.monsters,
+      towerFloor: this.towerFloor,
+      towerFloorCleared: this.towerFloorCleared,
+      towerBossName: this.towerBossName,
+    });
+  }
+
+  public followStageGuide() {
+    if (this.death) return;
+    sound.unlock();
+    const guide = this.getStageGuide();
+    if (guide.kind === 'tower_advance') {
+      this.advanceTowerFloor();
+      return;
+    }
+    if (!guide.target) {
+      if (guide.recommendedStageId) {
+        this.enterMap(guide.recommendedStageId);
+      }
+      return;
+    }
+    if (guide.target.kind === 'portal') {
+      this.comboQueue = [];
+      this.holdingAttack = false;
+      this.selectedTargetId = null;
+      this.hero.targetX = guide.target.x;
+      this.hero.targetY = guide.target.y;
+      this.spawnClickMarker(guide.target.x, guide.target.y);
+      this.emitUiSnapshot(true);
+      return;
+    }
+    if (guide.target.kind === 'npc') {
+      if (this.mapId === 'cronus' && guide.target.mapId) {
+        this.enterMap(guide.target.mapId);
+        return;
+      }
+      const npc = MAPS[this.mapId].npcs.find((n) => n.id === guide.target?.id);
+      if (npc) {
+        this.onNpcInteract?.(npc);
+      }
+      return;
+    }
+    if (guide.target.kind === 'monster' || guide.target.kind === 'boss') {
+      const mob = this.monsters.find((m) => m.id === guide.target?.id);
+      if (mob) {
+        this.selectedTargetId = mob.id;
+        this.hero.targetX = mob.x;
+        this.hero.targetY = mob.y;
+        this.spawnClickMarker(mob.x, mob.y);
+        this.emitUiSnapshot(true);
+      }
+    }
   }
 
   public dismissStageClearNotice() {
@@ -1635,7 +1698,12 @@ export class MoyuGameEngine {
     }
 
     for (const portal of mapDef.portals) {
-      if (Math.hypot(worldX - portal.x, worldY - portal.y) <= 65) {
+      const hitCore = Math.hypot(worldX - portal.x, worldY - portal.y) <= 65;
+      const hitSignpost =
+        Math.abs(worldX - portal.x) <= 78 &&
+        worldY >= portal.y - 182 &&
+        worldY <= portal.y + 40;
+      if (hitCore || hitSignpost) {
         this.comboQueue = [];
         this.holdingAttack = false;
         this.selectedTargetId = null;
@@ -5621,6 +5689,7 @@ export class MoyuGameEngine {
       canMount: Boolean(this.getEligibleMountPet()),
       mountedPetName: mountedPet?.name || null,
       activeQuest: this.getActiveQuestSnapshot(),
+      stageGuide: this.getStageGuide(),
       bossBanner: activeBanner,
       tower:
         this.mapId === 'tower'

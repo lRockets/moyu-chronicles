@@ -484,3 +484,183 @@ body,
   min-height: 42px;
   font-size: 14px;
 }
+
+/* ==================== STAGE GUIDANCE STEPPER & BANNER ==================== */
+@keyframes stagePulseBorder {
+  0%, 100% {
+    box-shadow: 0 0 6px rgba(251, 191, 36, 0.32), inset 0 0 6px rgba(251, 191, 36, 0.12);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(251, 191, 36, 0.68), inset 0 0 10px rgba(251, 191, 36, 0.24);
+  }
+}
+
+.stage-stepper {
+  width: 210px;
+  padding: 4px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(16, 12, 24, 0.92), rgba(9, 7, 14, 0.94));
+  border: 1px solid rgba(212, 164, 78, 0.58);
+  border-radius: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  transition: border-color 0.18s ease, filter 0.18s ease;
+}
+
+.stage-stepper:hover {
+  border-color: #fde047;
+  filter: brightness(1.08);
+}
+
+.stage-stepper-compact {
+  width: auto;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.stage-node {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 900;
+  border-radius: 3px;
+  border: 1px solid #4c415e;
+  background: rgba(18, 15, 28, 0.92);
+  color: #a89fb5;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.stage-stepper-compact .stage-node {
+  min-width: 18px;
+  height: 16px;
+  font-size: 9.5px;
+}
+
+.stage-node-active {
+  background: linear-gradient(180deg, #a61c24, #5c1018);
+  border-color: #fde047;
+  color: #fffbeb;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.58);
+}
+
+.stage-node-next {
+  background: linear-gradient(180deg, rgba(112, 68, 14, 0.92), rgba(56, 32, 10, 0.95));
+  border-color: #fbbf24;
+  color: #fef08a;
+  animation: stagePulseBorder 2.2s ease-in-out infinite;
+}
+
+.stage-node-cleared {
+  background: linear-gradient(180deg, rgba(18, 56, 38, 0.92), rgba(10, 32, 22, 0.94));
+  border-color: #4ade80;
+  color: #86efac;
+}
+
+.stage-node-home {
+  background: rgba(34, 24, 48, 0.92);
+  border-color: rgba(212, 164, 78, 0.65);
+  color: #fde68a;
+}
+
+.stage-connector {
+  width: 8px;
+  height: 2px;
+  background: rgba(110, 96, 130, 0.55);
+  flex-shrink: 0;
+}
+
+.stage-stepper-compact .stage-connector {
+  width: 6px;
+}
+
+.stage-connector-lit {
+  background: rgba(251, 191, 36, 0.72);
+}
+
+.stage-ellipsis {
+  font-size: 11px;
+  font-weight: 900;
+  color: #c8ad74;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.stage-guide-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 12px 6px 16px;
+  max-width: 100%;
+  background: linear-gradient(90deg, rgba(10, 8, 16, 0.9), rgba(20, 14, 26, 0.94), rgba(10, 8, 16, 0.9));
+  border: 1.5px solid #eab308;
+  border-radius: 5px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.72), 0 0 14px rgba(251, 191, 36, 0.24);
+  pointer-events: auto;
+}
+
+.stage-guide-clear {
+  animation: stagePulseBorder 2.2s ease-in-out infinite;
+}
+
+.stage-guide-boss {
+  background: linear-gradient(90deg, rgba(28, 7, 14, 0.92), rgba(56, 12, 20, 0.95), rgba(28, 7, 14, 0.92));
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.75), 0 0 16px rgba(244, 63, 94, 0.32);
+}
+
+.stage-guide-compact {
+  gap: 6px;
+  padding: 3px 6px 3px 9px;
+  border-width: 1px;
+}
+
+.stage-guide-text {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fef3c7;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-guide-compact .stage-guide-text {
+  font-size: 10px;
+}
+
+.stage-guide-go {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  background: linear-gradient(180deg, rgba(138, 86, 18, 0.92), rgba(74, 38, 12, 0.96));
+  border: 1px solid #fbbf24;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s ease, transform 0.1s ease;
+}
+
+.stage-guide-go:hover {
+  filter: brightness(1.18);
+}
+
+.stage-guide-go:active {
+  transform: scale(0.96);
+}
+
+.stage-guide-compact .stage-guide-go {
+  padding: 2px 7px;
+  font-size: 10px;
+}

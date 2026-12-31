@@ -71,7 +71,7 @@
 }
 @media (max-width:650px) {
   .hb-grid {grid-template-columns:1fr}
-  .hb-guide {top:6px;bottom:auto;left:calc(50% + 14px);width:25vw}
+  .hb-guide {bottom:74px;top:auto;left:50%;width:min(260px,54vw)}
 }
 
 .gothic-panel.hb-report {position:absolute;left:50%;top:18%;transform:translateX(-50%);font-size:12px;line-height:1.7;z-index:25;max-height:52dvh;overflow:auto;padding:7px 12px;max-width:min(440px,54vw)}

@@ -673,6 +673,31 @@ export interface ActiveQuestSnapshot {
   completed: boolean;
 }
 
+export interface StageGuidePortalHint {
+  role: 'recommended' | 'locked_hint' | 'return';
+  badge?: string;
+  subtag?: string;
+}
+
+export interface StageGuideState {
+  kind: 'enter_stage' | 'clear_mobs' | 'slay_boss' | 'stage_clear' | 'tower_fight' | 'tower_advance' | 'all_clear';
+  badge: string;
+  shortLabel: string;
+  desktopText: string;
+  mobileText: string;
+  actionLabel: string;
+  accentColor: string;
+  target: {
+    x: number;
+    y: number;
+    kind: 'portal' | 'npc' | 'monster' | 'boss';
+    id?: string;
+    mapId?: MapId;
+  } | null;
+  recommendedStageId: MapId | null;
+  portalHints: Record<string, StageGuidePortalHint>;
+}
+
 // Live positions are published separately for the minimap.
 export type RosterPet = Omit<Eudemon, 'x' | 'y' | 'facing' | 'attackCd' | 'hurtFlash' | 'animPhase'>;
 
@@ -712,6 +737,7 @@ export interface UiSnapshot {
   canMount: boolean;
   mountedPetName: string | null;
   activeQuest: ActiveQuestSnapshot | null;
+  stageGuide: StageGuideState;
   bossBanner: { text: string; color: string; until: number } | null;
   tower: TowerStateSnapshot | null;
   comboBonusPct: number;

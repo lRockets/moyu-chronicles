@@ -594,6 +594,7 @@ export default function App() {
           onCycleTarget={() => engine.cycleTarget()}
           onToggleMount={() => engine.toggleMount()}
           onQuestClick={handleQuestClick}
+          onFollowGuide={() => engine.followStageGuide()}
           onUseItem={(id) => engine.useBagItem(id)}
           onToggleAuto={() => engine.toggleAutoBattle()}
           onPickupAll={() => engine.pickupAllNearbyLoot()}

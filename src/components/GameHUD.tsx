@@ -14,6 +14,7 @@ interface Props extends SkillInput {
   onCycleTarget: () => void;
   onToggleMount: () => void;
   onQuestClick: () => void;
+  onFollowGuide: () => void;
   onUseItem: (itemId: string) => void;
   onToggleAuto: () => void;
   onPickupAll: () => void;
@@ -47,6 +48,7 @@ export const GameHUD: React.FC<Props> = ({
   onCycleTarget,
   onToggleMount,
   onQuestClick,
+  onFollowGuide,
   onUseItem,
   onToggleAuto,
   onPickupAll,
@@ -70,7 +72,7 @@ export const GameHUD: React.FC<Props> = ({
     <button className="gothic-btn" style={{padding:'5px 7px',fontSize:11}} onClick={onHome}>回城</button>
   </>;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, tower } = snap;
+  const { hero, eudemons, hatchSlots, bag, selectedTarget, chatLog, mapId, bossBanner, activeQuest, stageGuide, tower } = snap;
   const classDef = HERO_CLASSES[hero.classId];
   const mapDef = MAPS[mapId];
   const nobTier = NOBILITY_TIERS[hero.nobilityRank || 0] || NOBILITY_TIERS[0];
@@ -126,6 +128,109 @@ export const GameHUD: React.FC<Props> = ({
       : mapId === 'abyss' || mapId === 'throne' || mapId === 'tower'
       ? 'radial-gradient(circle, #2e0d24, #0d0414)'
       : 'radial-gradient(circle, #381814, #140808)';
+
+  const renderStageStepper = (compact: boolean) => {
+    const curStageIdx = snap.stages.findIndex((s) => s.id === mapId);
+    const recStageIdx = stageGuide.recommendedStageId
+      ? snap.stages.findIndex((s) => s.id === stageGuide.recommendedStageId)
+      : snap.stages.length - 1;
+    const anchorIdx = curStageIdx >= 0 ? curStageIdx : Math.max(0, recStageIdx);
+    const windowSize = 5;
+    const startIdx = Math.max(0, Math.min(snap.stages.length - windowSize, anchorIdx - 2));
+    const visibleStages = snap.stages.slice(startIdx, startIdx + windowSize);
+
+    return (
+      <div
+        className={`stage-stepper ${compact ? 'stage-stepper-compact' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          setMobileMenuOpen(false);
+          onOpenModal('map');
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setMobileMenuOpen(false);
+            onOpenModal('map');
+          }
+        }}
+        title="关卡进度路线（点击打开十大关卡与魔塔）"
+      >
+        <span
+          className={`stage-node ${mapId === 'cronus' ? 'stage-node-active' : 'stage-node-home'}`}
+          title="卡诺萨城（安全区）"
+        >
+          城
+        </span>
+        {startIdx > 0 && <span className="stage-ellipsis">‹</span>}
+        {visibleStages.map((st, idx) => {
+          const num = startIdx + idx + 1;
+          const isCurrent = st.id === mapId;
+          const isRec = !isCurrent && st.id === stageGuide.recommendedStageId;
+          const isCleared = Boolean(st.cleared);
+          const def = MAPS[st.id];
+          const label = num === 10 ? '王' : String(num);
+          const cls = isCurrent
+            ? 'stage-node-active'
+            : isRec
+            ? 'stage-node-next'
+            : isCleared
+            ? 'stage-node-cleared'
+            : 'stage-node-locked';
+          const statusTip = isCurrent
+            ? '当前所在'
+            : isCleared
+            ? '已通关'
+            : isRec
+            ? '推荐下一关'
+            : `推荐战力 ${def.recommendedBp}+`;
+
+          return (
+            <React.Fragment key={st.id}>
+              <span className={`stage-connector ${isCleared || isCurrent ? 'stage-connector-lit' : ''}`} />
+              <span
+                className={`stage-node ${cls}`}
+                title={`第${num}关 · ${def.name}（${statusTip}）`}
+              >
+                {label}
+              </span>
+            </React.Fragment>
+          );
+        })}
+        {startIdx + windowSize < snap.stages.length && <span className="stage-ellipsis">›</span>}
+      </div>
+    );
+  };
+
+  const renderStageGuideBar = (compact: boolean) => {
+    if (bossBanner || tower) return null;
+    if (compact && selectedTarget) return null;
+    if (!compact && selectedTarget?.isBoss) return null;
+    const isBossMode = stageGuide.kind === 'slay_boss';
+
+    return (
+      <div
+        className={`stage-guide-banner ${compact ? 'stage-guide-compact' : ''} ${
+          isBossMode ? 'stage-guide-boss' : stageGuide.kind === 'stage_clear' ? 'stage-guide-clear' : ''
+        }`}
+        style={{ borderColor: stageGuide.accentColor }}
+      >
+        <span className="stage-guide-text">{compact ? stageGuide.mobileText : stageGuide.desktopText}</span>
+        <button
+          type="button"
+          className="stage-guide-go"
+          style={{
+            borderColor: stageGuide.accentColor,
+            color: isBossMode ? '#fecdd3' : '#fef08a',
+          }}
+          onClick={onFollowGuide}
+        >
+          {stageGuide.actionLabel}
+        </button>
+      </div>
+    );
+  };
 
   const renderTowerHud = (compact: boolean) =>
     tower && (
@@ -514,7 +619,7 @@ export const GameHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* TOP-CENTER: Stacked Target HP Bar + Tower Floor HUD + Non-Overlapping Announcement Banner */}
+        {/* TOP-CENTER: Stage Stepper + Contextual Guide Strip + Target HP Bar + Tower HUD + Banner */}
         <div
           style={{
             position: 'absolute',
@@ -525,12 +630,14 @@ export const GameHUD: React.FC<Props> = ({
             flexDirection: 'column',
             alignItems: 'center',
             gap: 4,
-            maxWidth: 'min(340px, calc(100vw - 490px))',
+            maxWidth: 'min(360px, calc(100vw - 448px))',
             zIndex: 15,
           }}
         >
+          {renderStageStepper(true)}
           {renderTargetBar(true)}
           {renderTowerHud(true)}
+          {renderStageGuideBar(true)}
           {bossBanner && (
             <div
               className="gothic-panel boss-banner"
@@ -1107,7 +1214,7 @@ export const GameHUD: React.FC<Props> = ({
         )}
       </div>
 
-      {/* TOP-CENTER: TARGET / BOSS HP BAR + MAGIC TOWER BAR + NON-OVERLAPPING BANNER */}
+      {/* TOP-CENTER: TARGET / BOSS HP BAR + MAGIC TOWER BAR + STAGE GUIDE + BANNER */}
       <div
         style={{
           position: 'absolute',
@@ -1118,12 +1225,13 @@ export const GameHUD: React.FC<Props> = ({
           flexDirection: 'column',
           alignItems: 'center',
           gap: 6,
-          maxWidth: 'min(520px, calc(100vw - 620px))',
+          maxWidth: 'min(580px, calc(100vw - 560px))',
           zIndex: 15,
         }}
       >
         {renderTargetBar(false)}
         {renderTowerHud(false)}
+        {renderStageGuideBar(false)}
         {bossBanner && (
           <div
             className="gothic-panel boss-banner"
@@ -1146,7 +1254,7 @@ export const GameHUD: React.FC<Props> = ({
         )}
       </div>
 
-      {/* TOP-RIGHT: GOTHIC MINIMAP + FEATURE BUTTONS */}
+      {/* TOP-RIGHT: STAGE STEPPER + GOTHIC MINIMAP + FEATURE BUTTONS */}
       <div
         style={{
           position: 'absolute',
@@ -1159,6 +1267,7 @@ export const GameHUD: React.FC<Props> = ({
           pointerEvents: 'auto',
         }}
       >
+        {renderStageStepper(false)}
         <div className="gothic-panel" style={{ padding: 8, width: 210 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
             <span style={{ fontSize: 12, fontWeight: 900, color: '#fef08a' }}>{mapDef.name}</span>
