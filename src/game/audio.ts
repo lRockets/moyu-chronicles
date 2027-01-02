@@ -1428,6 +1428,135 @@ class SoundManager {
       osc.stop(now + idx * 0.06 + 0.58);
     });
   }
+
+  /** Heavy metallic steel cleave + sub-thump when a Boss lands a physical melee strike. */
+  public playBossHeavySlash() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('boss_slash', 120)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.19);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(220, now + 0.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  /** Air-rending bandpass sweep when a Boss executes a high-speed dash charge. */
+  public playBossDashWhoosh() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('boss_dash', 160)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.28);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(650, now);
+    filter.Q.value = 1.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.2, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  /** Seismic sub-bass impact when a Boss lands a leap slam / AoE detonation. */
+  public playBossLeapSlam() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('boss_slam', 180)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(105, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.34);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.26, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    sub.connect(sg);
+    sg.connect(out);
+    sub.start(now);
+    sub.stop(now + 0.38);
+
+    const crack = ctx.createOscillator();
+    crack.type = 'square';
+    crack.frequency.setValueAtTime(190, now);
+    crack.frequency.exponentialRampToValueAtTime(46, now + 0.14);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.11, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    crack.connect(cg);
+    cg.connect(out);
+    crack.start(now);
+    crack.stop(now + 0.18);
+  }
+
+  /** Resonant guttural roar when a Boss enters Phase 2 Rage. */
+  public playBossRageRoar() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('boss_roar', 400)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+    [92, 138].forEach((baseFreq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(baseFreq * 0.85, now);
+      osc.frequency.linearRampToValueAtTime(baseFreq * 1.35, now + 0.18);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.55, now + 0.64);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(900, now);
+      filter.frequency.exponentialRampToValueAtTime(240, now + 0.62);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.01, now);
+      g.gain.linearRampToValueAtTime(i === 0 ? 0.16 : 0.1, now + 0.1);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.68);
+    });
+  }
+
+  /** Crisp golden harmonic chime when triggering Perfect Dodge counter-window! */
+  public playPerfectDodge() {
+    const ctx = this.ensureSfxCtx();
+    if (!ctx || !this.canPlay('perfect_dodge', 120)) return;
+    const out = this.sfxOut;
+    const now = ctx.currentTime;
+    [880, 1318.5, 1760].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + idx * 0.032);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.14, now + idx * 0.032);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.032 + 0.32);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + idx * 0.032);
+      osc.stop(now + idx * 0.032 + 0.34);
+    });
+  }
 }
 
 export const sound = new SoundManager();

@@ -8,6 +8,7 @@ import { computeStageGuide } from './world/guidance';
 import { createJournal, refreshDay, eventId, medals, type Journal } from './quests/journal';
 import { clearHistory, writeSlot } from './save/backups';
 import { rollGear, salvageValue } from './equipment/drops';
+import { EQUIPMENT_SETS, getActiveEquipmentSets, getMapThemeSet } from './equipment/sets';
 import { getActiveUniques, rollUniqueEffect, supportsUniqueEffect, UNIQUE_EFFECTS, type EquipUniqueId } from './equipment/uniques';
 import { getActiveSkin, isSkinUnlocked, SKIN_BY_ID } from './skins';
 import { Navigation } from './world/navigation';
@@ -15,6 +16,29 @@ import { ParticlePool } from './core/particles';
 import { BattleMeter, makeElite } from './combat/encounters';
 import { parseSave, type SavedPayload } from './save';
 export type { SavedPayload } from './save';
+import {
+  CLASS_SLOT_ORDER,
+  clearAllSaveSlots,
+  deleteSaveSlot,
+  getAllSaveSlots,
+  getSlotIndexForClass,
+  hasSaveSlotData,
+  loadSaveSlot,
+  loadSlotRaw,
+  MAX_SAVE_SLOTS,
+  SLOT_KEY_PREFIX,
+} from './systems/saveSlots';
+export { CLASS_SLOT_ORDER } from './systems/saveSlots';
+import {
+  applyPreset,
+  batchOpenGearBoxes,
+  buyMarketItem,
+  gambleMarketGear,
+  readBlackMarketStatus,
+  savePreset,
+  type MarketContext,
+} from './systems/blackMarket';
+import { castBossSignatureTelegraph } from './systems/bossTelegraphs';
 import { sound } from './audio';
 import {
   createStarterEquipment,
@@ -51,6 +75,7 @@ import {
   Afterimage,
   BagItem,
   BatchEvolutionResult,
+  BossAfterimage,
   BossState,
   BossTelegraph,
   CharacterSlotSummary,
@@ -83,9 +108,6 @@ import {
   WorldInteractable,
 } from './types';
 
-const LEGACY_SAVE_KEY = 'moyu_chronicles_save_v1';
-const SLOT_KEY_PREFIX = 'moyu_chronicles_slot_';
-const MAX_SAVE_SLOTS = 3;
 const OUT_OF_COMBAT_REGEN_DELAY_MS = 6000;
 const OUT_OF_COMBAT_REGEN_RATE = 0.02;
 const NEARBY_AUTO_ATTACK_RADIUS = 200;
@@ -147,6 +169,9 @@ export class MoyuGameEngine {
   public heroWard = 0;
   public xpDurationMs = 12000;
   public shrineFuryUntil = 0;
+  public perfectDodgeUntil = 0;
+  public cursedAmbush: { remaining: number; total: number; deadline: number; x: number; y: number } | null = null;
+  private setProcsCd: { inferno: number; frost: number; crimson: number } = { inferno: 0, frost: 0, crimson: 0 };
   public towerClearRecap: { floor: number; isFirst: boolean; rewards: string; recap: CombatRecap } | null = null;
   public slowMoTimer = 0;
   public slowMoDuration = 0;
@@ -266,6 +291,7 @@ export class MoyuGameEngine {
   }
   public slashes: SlashEffect[] = [];
   public afterimages: Afterimage[] = [];
+  public bossAfterimages: BossAfterimage[] = [];
   public floatingTexts: FloatingText[] = [];
   public chatLog: ChatMessage[] = [];
 
@@ -330,8 +356,9 @@ export class MoyuGameEngine {
   public onNpcInteract?: (npc: MapNpc) => void;
   public onHatchReveal?: (reveal: HatchReveal) => void;
 
-  constructor(classId: HeroClassId, heroName: string, restored?: SavedPayload, slotIndex = 0) {
-    this.slotIndex = Math.max(0, Math.min(MAX_SAVE_SLOTS - 1, slotIndex));
+  constructor(classId: HeroClassId, heroName: string, restored?: SavedPayload, slotIndex?: number) {
+    const resolvedSlot = slotIndex ?? MoyuGameEngine.getSlotIndexForClass(classId);
+    this.slotIndex = Math.max(0, Math.min(MAX_SAVE_SLOTS - 1, resolvedSlot));
     if (restored) {
       const fixedEquip = { ...restored.hero.equipment };
       (Object.keys(fixedEquip) as EquipSlot[]).forEach((slot) => {
@@ -422,92 +449,52 @@ export class MoyuGameEngine {
     );
   }
 
-  private static migrateLegacySaveIfNeeded() {
-    try {
-      const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
-      if (legacy && !localStorage.getItem(`${SLOT_KEY_PREFIX}0`)) {
-        localStorage.setItem(`${SLOT_KEY_PREFIX}0`, legacy);
-      }
-    } catch {
-      // ignore
-    }
+  public static readonly CLASS_SLOT_ORDER = CLASS_SLOT_ORDER;
+
+  public static getSlotIndexForClass(classId: HeroClassId): number {
+    return getSlotIndexForClass(classId);
   }
 
   public static getSaveSlots(): Array<CharacterSlotSummary | null> {
-    const result: Array<CharacterSlotSummary | null> = [];
-    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
-      const payload = MoyuGameEngine.loadSlot(i);
-      if (!payload) {
-        result.push(null);
-      } else {
-        const topPet = payload.eudemons.reduce<Eudemon | undefined>(
-          (best, pet) => !best || pet.stars > best.stars ? pet : best, undefined
-        );
-        result.push({
-          slotIndex: i,
-          name: payload.hero.name,
-          classId: payload.hero.classId,
-          skinId: payload.journal?.skinId,
-          level: payload.hero.level,
-          battlePower: payload.hero.battlePower,
-          nobilityTitle: payload.hero.nobilityTitle || '◇ 见习骑士 ◇',
-          nobilityRank: payload.hero.nobilityRank || 0,
-          towerMaxFloor: payload.hero.towerMaxFloor || 0,
-          magicStones: payload.hero.magicStones || 0,
-          savedAt: payload.savedAt || Date.now(),
-          topPetName: topPet?.name || '无幻兽',
-          topPetStars: topPet?.stars || 0,
-        });
-      }
-    }
-    return result;
+    return getAllSaveSlots();
   }
 
   public static hasSave(): boolean {
-    return MoyuGameEngine.getSaveSlots().some((s) => s !== null);
+    return getAllSaveSlots().some((s) => s !== null);
   }
 
   public static loadSlot(slotIndex: number): SavedPayload | null {
-    if (slotIndex === 0) MoyuGameEngine.migrateLegacySaveIfNeeded();
-    try {
-      const raw = localStorage.getItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
-      if (!raw) return null;
-      return parseSave(raw) ?? parseSave(backups(slotIndex)[0] ?? '');
-    } catch {
-      return null;
-    }
+    return loadSaveSlot(slotIndex);
+  }
+
+  public static loadClassSlot(classId: HeroClassId): SavedPayload | null {
+    return loadSaveSlot(getSlotIndexForClass(classId));
   }
 
   public static loadSave(): SavedPayload | null {
-    const slots = MoyuGameEngine.getSaveSlots();
+    const slots = getAllSaveSlots();
     const first = slots.find((s) => s !== null);
-    return first ? MoyuGameEngine.loadSlot(first.slotIndex) : null;
+    return first ? loadSlotRaw(first.slotIndex) : null;
   }
 
   public static hasSlotData(slotIndex: number): boolean {
-    try {
-      return localStorage.getItem(`${SLOT_KEY_PREFIX}${slotIndex}`) !== null ||
-        (slotIndex === 0 && localStorage.getItem(LEGACY_SAVE_KEY) !== null);
-    } catch {
-      return true;
-    }
+    return hasSaveSlotData(slotIndex);
+  }
+
+  public static hasClassSlot(classId: HeroClassId): boolean {
+    return hasSaveSlotData(getSlotIndexForClass(classId));
   }
 
   public static deleteSlot(slotIndex: number): boolean {
-    try {
-      clearHistory(slotIndex);
-      localStorage.removeItem(`${SLOT_KEY_PREFIX}${slotIndex}`);
-      if (slotIndex === 0) localStorage.removeItem(LEGACY_SAVE_KEY);
-      return true;
-    } catch {
-      return false;
-    }
+    return deleteSaveSlot(slotIndex);
+  }
+
+  public static deleteClassSlot(classId: HeroClassId): boolean {
+    return deleteSaveSlot(getSlotIndexForClass(classId));
   }
 
   public static clearSave() {
-    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
-      MoyuGameEngine.deleteSlot(i);
-    }
+    clearAllSaveSlots();
   }
 
   public exportSaveJson(): string {
@@ -527,13 +514,14 @@ export class MoyuGameEngine {
     return JSON.stringify(payload);
   }
 
-  public static importGame(raw: string, slotIndex: number): MoyuGameEngine | string {
+  public static importGame(raw: string, _slotIndex?: number): MoyuGameEngine | string {
     const saved = parseSave(raw);
     if (!saved) return '存档内容不完整或版本不兼容，原存档已保留';
     // Construct the replacement first. A failed restore must never erase the existing slot.
     saved.savedAt = Date.now();
+    const targetSlot = MoyuGameEngine.getSlotIndexForClass(saved.hero.classId);
     try {
-      const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, slotIndex);
+      const engine = new MoyuGameEngine(saved.hero.classId, saved.hero.name, saved, targetSlot);
       if (!engine.saveGame()) return '无法写入存档，请检查浏览器存储空间';
       return engine;
     } catch {
@@ -894,6 +882,13 @@ export class MoyuGameEngine {
     if (uniques.warpath_momentum) {
       af.speedPct += uniques.warpath_momentum.divine ? 20 : 14;
     }
+    const eqSets = getActiveEquipmentSets(this.hero.equipment);
+    af.patkPct += eqSets.atkPct;
+    af.matkPct += eqSets.atkPct;
+    af.hpPct += eqSets.hpPct;
+    af.critPct += eqSets.critPct;
+    af.speedPct += eqSets.speedPct;
+    af.bp += eqSets.bpBonus;
     af.bp+=this.progress.artifact+this.progress.wings+this.progress.mount+this.progress.relics.length*2;
     af.bp += this.journal.known.length * 2;
     this.affixStats = af;
@@ -949,8 +944,9 @@ export class MoyuGameEngine {
     this.hero.totalMatk = Math.round(
       (def.baseMatk + (lv - 1) * 7.5 + eqAtk + fusedMatk) * xpMult * masteryMult * resMult * (1 + af.matkPct / 100)
     );
-    this.hero.totalPdef = Math.round((def.basePdef + (lv - 1) * 3.8 + eqDef + fusedPdef) * resMult);
-    this.hero.totalMdef = Math.round((def.baseMdef + (lv - 1) * 3.8 + eqDef + fusedMdef) * resMult);
+    const defSetMult = 1 + eqSets.defPct / 100;
+    this.hero.totalPdef = Math.round((def.basePdef + (lv - 1) * 3.8 + eqDef + fusedPdef) * resMult * defSetMult);
+    this.hero.totalMdef = Math.round((def.baseMdef + (lv - 1) * 3.8 + eqDef + fusedMdef) * resMult * defSetMult);
 
     const levelBp = Math.floor(lv * 0.9) + 6;
     const activeSlotsBp = (this.hero.maxDeployCount - 2) * 10;
@@ -1021,6 +1017,9 @@ export class MoyuGameEngine {
     this.worldInteractables = [];
     this.heroWard = 0;
     this.shrineFuryUntil = 0;
+    this.perfectDodgeUntil = 0;
+    this.cursedAmbush = null;
+    this.setProcsCd = { inferno: 0, frost: 0, crimson: 0 };
     this.towerClearRecap = null;
     this.slowMoTimer = 0;
     this.slowMoDuration = 0;
@@ -1035,6 +1034,7 @@ export class MoyuGameEngine {
     this.floatingTexts = [];
     this.bossBanner = null;
     this.afterimages = [];
+    this.bossAfterimages = [];
     this.comboQueue = [];
     if (!keep) {
       this.meter = new BattleMeter();
@@ -1121,6 +1121,43 @@ export class MoyuGameEngine {
         remainSec: Math.ceil((this.shrineFuryUntil - now) / 1000),
       });
     }
+    if (now < this.perfectDodgeUntil) {
+      buffs.push({
+        id: 'perfect_dodge',
+        icon: '⚡',
+        label: '破绽反击',
+        color: '#38bdf8',
+        detail: '极限闪避触发：必定暴击、全伤害 +25%、BOSS 破韧效率翻倍！',
+        remainSec: Math.ceil((this.perfectDodgeUntil - now) / 1000),
+      });
+    }
+    if (this.cursedAmbush && this.cursedAmbush.remaining > 0) {
+      const rem = Math.max(0, Math.ceil((this.cursedAmbush.deadline - now) / 1000));
+      buffs.push({
+        id: 'cursed_ambush',
+        icon: '☠',
+        label: `诅咒精英 ${this.cursedAmbush.total - this.cursedAmbush.remaining}/${this.cursedAmbush.total}`,
+        color: '#e879f9',
+        detail: '限时清剿 3 名诅咒精英，必掉灵魂晶石×2 + 极品XO蛋 + 主题套装！',
+        remainSec: rem,
+      });
+    }
+    const eqSets = getActiveEquipmentSets(this.hero.equipment);
+    for (const s of eqSets.active) {
+      if (s.tier2) {
+        const tierLabel = s.tier6 ? '6件' : s.tier4 ? '4件' : '2件';
+        const desc = [s.tier2 ? s.def.bonuses[2] : '', s.tier4 ? s.def.bonuses[4] : '', s.tier6 ? s.def.bonuses[6] : '']
+          .filter(Boolean)
+          .join('；');
+        buffs.push({
+          id: `set_${s.def.id}`,
+          icon: s.def.icon,
+          label: `${s.def.shortTag}(${tierLabel})`,
+          color: s.def.color,
+          detail: `${s.def.name}：${desc}`,
+        });
+      }
+    }
     if (this.heroWard > 0) {
       buffs.push({
         id: 'hero_ward',
@@ -1165,211 +1202,46 @@ export class MoyuGameEngine {
     return buffs;
   }
 
-  private ensureItemUid(eq: EquipmentItem): string {
-    if (!eq.uid) {
-      eq.uid = `eq_${Date.now().toString(36)}_${(this.idCounter++).toString(36)}`;
-    }
-    return eq.uid;
+  private getMarketContext(): MarketContext {
+    return {
+      hero: this.hero,
+      mapId: this.mapId,
+      death: this.death,
+      journal: this.journal,
+      progress: this.progress,
+      nextId: () => this.idCounter++,
+      getItemCount: (id) => this.getItemCount(id),
+      consumeItemFromBag: (id, count) => this.consumeItemFromBag(id, count),
+      addItemToBag: (id, count) => this.addItemToBag(id, count),
+      recalcHeroStats: () => this.recalcHeroStats(),
+      pushChat: (ch, text) => this.pushChat(ch, text),
+      saveGame: () => this.saveGame(),
+      emitUiSnapshot: (force) => this.emitUiSnapshot(force),
+    };
   }
 
   public saveLoadoutPreset(idx: 0 | 1, customName?: string): { ok: boolean; message: string } {
-    const presets = [...(this.journal.presets || [null, null])];
-    while (presets.length < 2) presets.push(null);
-    const defaultName = idx === 0 ? '方案一 · 清图速刷' : '方案二 · BOSS攻坚';
-    const itemUids: Partial<Record<EquipSlot, string>> = {};
-    for (const [slot, eq] of Object.entries(this.hero.equipment) as Array<[EquipSlot, EquipmentItem]>) {
-      itemUids[slot] = this.ensureItemUid(eq);
-    }
-    presets[idx] = {
-      name: (customName || presets[idx]?.name || defaultName).slice(0, 24),
-      itemUids,
-      talents: [...this.journal.talents],
-    };
-    this.journal.presets = presets;
-    sound.playFuse();
-    this.saveGame();
-    this.emitUiSnapshot(true);
-    return { ok: true, message: `已保存【${presets[idx]!.name}】（6 件装备与天赋分配）` };
+    return savePreset(this.getMarketContext(), idx, customName);
   }
 
   public applyLoadoutPreset(idx: 0 | 1): { ok: boolean; message: string } {
-    const preset = this.journal.presets?.[idx];
-    if (!preset) {
-      sound.playError();
-      return { ok: false, message: '该预设槽尚未保存配装方案' };
-    }
-    let swapped = 0;
-    let missing = 0;
-    for (const [slot, targetUid] of Object.entries(preset.itemUids) as Array<[EquipSlot, string]>) {
-      if (!targetUid) continue;
-      if (this.hero.equipment[slot]?.uid === targetUid) continue;
-      const gearIdx = this.journal.gear.findIndex((it) => it.uid === targetUid && it.slot === slot);
-      if (gearIdx >= 0) {
-        const nextItem = this.journal.gear[gearIdx];
-        this.journal.gear[gearIdx] = this.hero.equipment[slot];
-        this.hero.equipment[slot] = nextItem;
-        swapped++;
-        continue;
-      }
-      const resIdx = this.progress.reserve.findIndex((it) => it.uid === targetUid && it.slot === slot);
-      if (resIdx >= 0) {
-        const nextItem = this.progress.reserve[resIdx];
-        this.progress.reserve[resIdx] = this.hero.equipment[slot];
-        this.hero.equipment[slot] = nextItem;
-        swapped++;
-        continue;
-      }
-      missing++;
-    }
-    const maxPts = Math.min(15, 3 + Math.floor(Math.max(0, this.hero.level - 10) / 3));
-    if (preset.talents.reduce((a, b) => a + b, 0) <= maxPts) {
-      this.journal.talents = [...preset.talents];
-    }
-    this.recalcHeroStats();
-    sound.playEvolutionSuccess();
-    this.saveGame();
-    this.emitUiSnapshot(true);
-    return {
-      ok: true,
-      message: `已切换至【${preset.name}】（替换 ${swapped} 件${missing ? `，${missing} 件已分解跳过` : ''}）`,
-    };
+    return applyPreset(this.getMarketContext(), idx);
   }
 
   public openAllGearBoxes(): { ok: boolean; message: string; opened: number } {
-    if (this.death) return { ok: false, message: '请先复活', opened: 0 };
-    const total = this.getItemCount('gear_box');
-    if (total <= 0) {
-      sound.playError();
-      return { ok: false, message: '背包中没有【神装秘匣】', opened: 0 };
-    }
-    let opened = 0;
-    let upgradedCount = 0;
-    let uniqueAwakened = 0;
-    for (let i = 0; i < total; i++) {
-      const slots = Object.keys(this.hero.equipment) as EquipSlot[];
-      const upgradable = slots.filter((s) => {
-        const eq = this.hero.equipment[s];
-        return !eq.locked && (eq.quality !== 'divine' || eq.soulLevel < 12);
-      });
-      if (!upgradable.length) break;
-      this.consumeItemFromBag('gear_box', 1);
-      const pick = upgradable[Math.floor(Math.random() * upgradable.length)];
-      const eq = { ...this.hero.equipment[pick] };
-      this.hero.equipment[pick] = eq;
-      const qIdx = QUALITY_ORDER.indexOf(eq.quality);
-      if (qIdx < QUALITY_ORDER.length - 1) eq.quality = QUALITY_ORDER[qIdx + 1];
-      if (supportsUniqueEffect(eq.quality) && !eq.uniqueEffect) {
-        eq.uniqueEffect = rollUniqueEffect(pick);
-        uniqueAwakened++;
-      }
-      eq.soulLevel = Math.min(12, eq.soulLevel + (Math.random() < 0.5 ? 2 : 1));
-      opened++;
-      upgradedCount++;
-    }
-    if (!opened) {
-      sound.playError();
-      return { ok: false, message: '当前装备均已锁定或满级，无法继续开匣', opened: 0 };
-    }
-    this.recalcHeroStats();
-    sound.playEvolutionSuccess();
-    const msg = `批量开启 ${opened} 个神装秘匣：强化晋升 ${upgradedCount} 次${uniqueAwakened ? `，觉醒 ${uniqueAwakened} 条唯一机制特效！` : '！'}`;
-    this.pushChat('loot', `【批量开匣】${msg}`);
-    this.saveGame();
-    this.emitUiSnapshot(true);
-    return { ok: true, message: msg, opened };
+    return batchOpenGearBoxes(this.getMarketContext());
   }
 
   public getBlackMarketStatus() {
-    const today = clockDay();
-    const sameDay = this.journal.blackMarketDay === today;
-    return {
-      soulRemain: 3 - (sameDay ? this.journal.blackMarketSoulBuys || 0 : 0),
-      gemRemain: 1 - (sameDay ? this.journal.blackMarketGemBuys || 0 : 0),
-      pity: this.journal.blackMarketPity || 0,
-    };
+    return readBlackMarketStatus(this.journal);
   }
 
   public gambleBlackMarketGear(slot: EquipSlot): { ok: boolean; message: string; item?: EquipmentItem } {
-    if (this.death) return { ok: false, message: '请先复活' };
-    const cost = 6000;
-    if (this.hero.gold < cost) {
-      sound.playError();
-      return { ok: false, message: `金币不足！黑市盲盒赌装需 ${cost.toLocaleString()} 金币` };
-    }
-    this.hero.gold -= cost;
-    const pity = this.journal.blackMarketPity || 0;
-    const r = Math.random();
-    const rank = pity >= 4 ? (r < 0.35 ? 4 : 3) : r < 0.12 ? 4 : r < 0.5 ? 3 : 2;
-    this.journal.blackMarketPity = rank >= 3 ? 0 : pity + 1;
-
-    const starter = createStarterEquipment(this.hero.classId)[slot];
-    const scale = 0.96 + Math.random() * 0.32 + rank * 0.1;
-    const item: EquipmentItem = {
-      ...starter,
-      uid: `bm_${Date.now().toString(36)}_${(this.idCounter++).toString(36)}`,
-      level: Math.min(120, Math.max(10, this.hero.level + 2)),
-      name: (rank === 4 ? '黑市永夜' : rank === 3 ? '黑市黎明' : '黑市星火') + '·' + starter.name,
-      quality: QUALITY_ORDER[rank],
-      soulLevel: rank === 4 ? 3 : rank === 3 ? 1 : 0,
-      baseAtk: Math.round(starter.baseAtk * scale),
-      baseDef: Math.round(starter.baseDef * scale),
-      baseHp: Math.round(starter.baseHp * scale),
-      affix: rollEquipmentAffix(),
-      uniqueEffect: rank >= 3 ? rollUniqueEffect(slot) : undefined,
-    };
-    const dest = this.journal.gear.length < 60 ? this.journal.gear : this.progress.reserve;
-    dest.push(item);
-    sound.playLootDrop(item.quality);
-    const uTag = item.uniqueEffect ? ` · ${UNIQUE_EFFECTS[item.uniqueEffect].badge}${UNIQUE_EFFECTS[item.uniqueEffect].name}` : '';
-    const msg = `黑市开出【${QUALITY_META[item.quality].label}】${item.name}${uTag}（已放入${dest === this.journal.gear ? '装备仓库' : '临时仓'}）`;
-    this.pushChat('loot', `【神秘黑市】${msg}`);
-    this.saveGame();
-    this.emitUiSnapshot(true);
-    return { ok: true, message: msg, item };
+    return gambleMarketGear(this.getMarketContext(), slot);
   }
 
   public buyBlackMarketItem(kind: 'soul_stone' | 'bp_gem'): { ok: boolean; message: string } {
-    if (this.death) return { ok: false, message: '请先复活' };
-    const today = clockDay();
-    if (this.journal.blackMarketDay !== today) {
-      this.journal.blackMarketDay = today;
-      this.journal.blackMarketSoulBuys = 0;
-      this.journal.blackMarketGemBuys = 0;
-    }
-    if (kind === 'soul_stone') {
-      const bought = this.journal.blackMarketSoulBuys || 0;
-      if (bought >= 3) {
-        sound.playError();
-        return { ok: false, message: '今日黑市灵魂晶石已售罄（明日零点补货）' };
-      }
-      if (this.hero.gold < 8000) {
-        sound.playError();
-        return { ok: false, message: '金币不足！需 8,000 金币' };
-      }
-      this.hero.gold -= 8000;
-      this.journal.blackMarketSoulBuys = bought + 1;
-      this.addItemToBag('soul_stone', 1);
-      sound.playLootDrop('elite');
-      this.saveGame();
-      this.emitUiSnapshot(true);
-      return { ok: true, message: `购得【灵魂晶石】×1（今日剩余 ${3 - this.journal.blackMarketSoulBuys}/3）` };
-    }
-    const boughtGem = this.journal.blackMarketGemBuys || 0;
-    if (boughtGem >= 1) {
-      sound.playError();
-      return { ok: false, message: '今日黑市战力宝石已售罄（明日零点补货）' };
-    }
-    if (this.hero.gold < 18000) {
-      sound.playError();
-      return { ok: false, message: '金币不足！需 18,000 金币' };
-    }
-    this.hero.gold -= 18000;
-    this.journal.blackMarketGemBuys = 1;
-    this.addItemToBag('bp_gem', 1);
-    sound.playLootDrop('divine');
-    this.saveGame();
-    this.emitUiSnapshot(true);
-    return { ok: true, message: '购得【高级战斗力宝石】×1！' };
+    return buyMarketItem(this.getMarketContext(), kind);
   }
 
   private spawnStageInteractables(mapId: MapId) {
@@ -1397,9 +1269,21 @@ export class MoyuGameEngine {
       name: '秘藏宝箱',
       used: false,
     };
+    const encounterKind = Math.random() < 0.55 ? 'cursed_altar' : 'wandering_smith';
+    const ex = Math.round(mapDef.width * 0.52);
+    const ey = Math.round(mapDef.height * 0.34);
+    const encounter: WorldInteractable = {
+      id: `inter_${this.idCounter++}`,
+      kind: encounterKind,
+      x: ex,
+      y: ey,
+      name: encounterKind === 'cursed_altar' ? '诅咒灵魂祭坛' : '神秘流浪神匠',
+      used: false,
+    };
     this.resolvePropCollisions(shrine, 24);
     this.resolvePropCollisions(chest, 24);
-    this.worldInteractables.push(shrine, chest);
+    this.resolvePropCollisions(encounter, 24);
+    this.worldInteractables.push(shrine, chest, encounter);
   }
 
   public activateInteractable(item: WorldInteractable): boolean {
@@ -1440,6 +1324,91 @@ export class MoyuGameEngine {
       });
       this.addFloatingText(this.hero.x, this.hero.y - 92, '⛩ 圣光疗泉 · 血蓝大幅恢复!', '#4ade80', 17, true);
       this.pushChat('system', '【神龛祝福】沐浴【圣光疗泉】，生命与魔力大幅恢复！');
+    } else if (item.kind === 'cursed_altar') {
+      const mapDef = MAPS[this.mapId];
+      const fieldSpawns = isField(this.mapId)
+        ? [...new Set(spawns[this.mapId].map(([id]) => id).filter((id) => !MONSTER_TEMPLATES[id]?.isBoss))]
+        : [];
+      const pool = fieldSpawns.length > 0 ? fieldSpawns : ['shadow_wraith'];
+      const eliteTags: Array<'急袭' | '汲血' | '磐石'> = ['急袭', '汲血', '磐石'];
+      for (let k = 0; k < 3; k++) {
+        const ang = (k / 3) * Math.PI * 2 + 0.4;
+        const tplId = pool[k % pool.length];
+        const mx = Math.max(90, Math.min(mapDef.width - 90, item.x + Math.cos(ang) * 115));
+        const my = Math.max(90, Math.min(mapDef.height - 90, item.y + Math.sin(ang) * 85));
+        const eliteMob = this.spawnMonster(tplId, mx, my);
+        eliteMob.summoned = true;
+        eliteMob.cursedWave = true;
+        eliteMob.elite = eliteTags[k % eliteTags.length];
+        eliteMob.name = `☠ 诅咒精英·${eliteMob.name}`;
+        eliteMob.hp = eliteMob.maxHp = Math.round(eliteMob.maxHp * 1.45);
+        eliteMob.atk = Math.round(eliteMob.atk * 1.2);
+        eliteMob.aiState = 'chase';
+      }
+      this.cursedAmbush = {
+        remaining: 3,
+        total: 3,
+        deadline: now + 30000,
+        x: item.x,
+        y: item.y,
+      };
+      sound.playBossWarning();
+      this.screenShake = Math.max(this.screenShake, 4.5);
+      this.slashes.push({
+        x: item.x,
+        y: item.y,
+        angle: 0,
+        radius: 165,
+        color: '#e879f9',
+        secondaryColor: '#ef4444',
+        life: 0.72,
+        maxLife: 0.72,
+        kind: 'rune_circle',
+      });
+      this.addFloatingText(item.x, item.y - 82, '☠ 诅咒试炼开启 · 30秒内击杀3名精英!', '#e879f9', 17, true);
+      this.pushChat('boss', '【诅咒祭坛】触发高危精英波次！30 秒内清空 3 名诅咒精英必掉灵魂晶石×2、极品XO蛋与主题套装！');
+    } else if (item.kind === 'wandering_smith') {
+      const unlockedEqs = Object.values(this.hero.equipment).filter((e) => !e.locked);
+      const upgradeTarget = unlockedEqs
+        .filter((e) => e.soulLevel < 12)
+        .sort((a, b) => a.soulLevel - b.soulLevel)[0];
+      const themeSet = getMapThemeSet(this.mapId);
+      if (upgradeTarget) {
+        upgradeTarget.soulLevel += 1;
+        if (!upgradeTarget.setId) upgradeTarget.setId = themeSet;
+        this.recalcHeroStats();
+        sound.playEvolutionSuccess();
+        this.slashes.push({
+          x: item.x,
+          y: item.y,
+          angle: 0,
+          radius: 145,
+          color: '#fbbf24',
+          secondaryColor: '#fef08a',
+          life: 0.68,
+          maxLife: 0.68,
+          kind: 'soul_ring',
+        });
+        const setLabel = EQUIPMENT_SETS[upgradeTarget.setId].shortTag;
+        this.addFloatingText(
+          item.x,
+          item.y - 80,
+          `⚒ 神匠赐福 · ${upgradeTarget.name} +${upgradeTarget.soulLevel} (${setLabel})!`,
+          '#fde047',
+          16,
+          true
+        );
+        this.pushChat(
+          'system',
+          `【流浪神匠】免费为你锻造【${upgradeTarget.name}】至魔魂 +${upgradeTarget.soulLevel}，并刻入【${EQUIPMENT_SETS[upgradeTarget.setId].name}】印记！`
+        );
+      } else {
+        this.addItemToBag('soul_stone', 2);
+        this.hero.gold += 2500;
+        sound.playEvolutionSuccess();
+        this.addFloatingText(item.x, item.y - 80, '⚒ 神匠馈赠 · 灵魂晶石×2 + 2500金!', '#fde047', 16, true);
+        this.pushChat('system', '【流浪神匠】你的装备皆已登峰造极，神匠赠予灵魂晶石×2 与 2,500 金币！');
+      }
     } else {
       const idx = Math.max(0, indexOfField(this.mapId));
       const gold = 800 + idx * 350;
@@ -1460,6 +1429,7 @@ export class MoyuGameEngine {
         soulLevel: 0,
         affix: rollEquipmentAffix(),
         uniqueEffect: rank >= 3 ? rollUniqueEffect(slot) : undefined,
+        setId: getMapThemeSet(this.mapId),
       };
       (this.journal.gear.length < 60 ? this.journal.gear : this.progress.reserve).push(bonusGear);
       sound.playLootDrop(bonusGear.quality);
@@ -1738,6 +1708,16 @@ export class MoyuGameEngine {
         m.aiState = 'chase';
       }
     });
+    if (run.defeated.length > 0 && !this.monsters.some((m) => m.isBoss)) {
+      for (const m of this.monsters) {
+        if (!m.isBoss && !m.isTreasureGoblin) {
+          m.rallyHunt = true;
+          m.leashReturning = false;
+          m.aiState = 'chase';
+          m.aggroRange = Math.max(m.aggroRange, 2600);
+        }
+      }
+    }
     this.spawnStageInteractables(mapId);
   }
 
@@ -1995,7 +1975,7 @@ export class MoyuGameEngine {
         m.rivalDamage = total;
         m.topRivalName = rival.name;
       }
-      if (!m.enraged && m.hp > 0 && m.hp <= m.maxHp * 0.4) this.triggerBossRage(m);
+      if (!m.enraged && m.hp > 0 && m.hp <= m.maxHp * 0.5) this.triggerBossRage(m);
     }
     if (m.hp <= 0) {
       this.handleMonsterDeath(m);
@@ -2008,7 +1988,10 @@ export class MoyuGameEngine {
       if (Math.hypot(r.x - cx, r.y - cy) <= radius + 24) {
         r.hp = Math.max(0, r.hp - damage);
         r.hurtFlash = 0.16;
-        this.addFloatingText(r.x, r.y - 80, isCrit ? `暴击 ${damage}!` : `${damage}`, isCrit ? '#fbbf24' : '#fda4af', isCrit ? 19 : 15, isCrit);
+        if (isCrit) {
+          const fmt = damage >= 10000 ? `${(damage / 10000).toFixed(1)}万` : damage.toLocaleString();
+          this.addCombatDamageText(r.id, r.x, r.y - 68, damage, `${fmt}!`, '#fbbf24', 14, true, '', '!');
+        }
         if (r.hp <= 0) {
           r.hostile = false;
           r.respawnAt = this.now() + 25000;
@@ -2584,20 +2567,26 @@ export class MoyuGameEngine {
       def: tpl.def,
       speed: tpl.speed,
       attackRange: tpl.attackRange,
-      aggroRange: tpl.aggroRange,
+      aggroRange: tpl.isBoss ? Math.max(tpl.aggroRange, 420) : Math.max(tpl.aggroRange, 380),
       expReward: tpl.expReward,
       goldReward: tpl.goldReward,
       radius: tpl.radius,
       isBoss: tpl.isBoss,
       bossTier: tpl.bossTier,
       stagger: tpl.isBoss ? 0 : undefined,
-      maxStagger: tpl.isBoss ? 100 : undefined,
+      maxStagger: tpl.isBoss
+        ? tpl.bossTier === 'mythic'
+          ? 180
+          : tpl.bossTier === 'elite'
+          ? 140
+          : 100
+        : undefined,
       color: tpl.color,
       accentColor: tpl.accentColor,
       shape: tpl.shape,
       facing: Math.random() * Math.PI * 2,
       attackCd: 0,
-      specialCd: tpl.isBoss ? 3.5 : 99,
+      specialCd: tpl.isBoss ? 1.8 : 99,
       hurtFlash: 0,
       kbX: 0,
       kbY: 0,
@@ -2847,10 +2836,57 @@ export class MoyuGameEngine {
       }
     }
 
+    const eqSets = getActiveEquipmentSets(this.hero.equipment);
+    if (eqSets.hasFrost4 && now >= this.setProcsCd.frost) {
+      this.setProcsCd.frost = now + 8000;
+      const wardGain = Math.max(40, Math.round(this.hero.maxHp * 0.08));
+      this.heroWard = Math.min(Math.round(this.hero.maxHp * 0.45), this.heroWard + wardGain);
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: 120,
+        color: '#38bdf8',
+        secondaryColor: '#e0f2fe',
+        life: 0.45,
+        maxLife: 0.45,
+        kind: 'frost_ring',
+      });
+      this.addFloatingText(this.hero.x, this.hero.y - 68, `❄️ 霜龙护盾 +${wardGain}`, '#38bdf8', 14);
+    }
+
     const nowSafe = !this.telegraphs.some((tg) => this.isPointInsideTelegraph(this.hero.x, this.hero.y, tg));
     if (wasInDanger && nowSafe) {
-      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + 12);
-      this.addFloatingText(this.hero.x, this.hero.y - 84, '✦ 极限闪避! XP+12%', '#38bdf8', 17, true);
+      this.perfectDodgeUntil = now + 2600;
+      this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + 18);
+      for (const sk of HERO_CLASSES[this.hero.classId].skills) {
+        if (!sk.isXp && (this.hero.skillCds[sk.id] || 0) > now) {
+          this.hero.skillCds[sk.id] = Math.max(now, this.hero.skillCds[sk.id] - 1500);
+        }
+      }
+      for (let gi = 0; gi < 3; gi++) {
+        this.afterimages.push({
+          x: startX + nx * (dashDist * (gi / 3)),
+          y: startY + ny * (dashDist * (gi / 3)),
+          facing: Math.atan2(ny, nx),
+          color: '#fde047',
+          life: 0.42 - gi * 0.06,
+          maxLife: 0.42,
+        });
+      }
+      this.slashes.push({
+        x: this.hero.x,
+        y: this.hero.y,
+        angle: 0,
+        radius: 115,
+        color: '#fde047',
+        secondaryColor: '#38bdf8',
+        life: 0.45,
+        maxLife: 0.45,
+        kind: 'ring',
+      });
+      sound.playPerfectDodge();
+      this.addFloatingText(this.hero.x, this.hero.y - 98, '⚡ 极限闪避!', '#fde047', 14, true);
     }
 
     this.emitUiSnapshot(true);
@@ -3376,7 +3412,8 @@ export class MoyuGameEngine {
     let dominating = false;
 
     if (bpDiff >= 10) {
-      bpMult = 1 + Math.min(1.4, bpDiff * 0.022);
+      const cap = target?.isBoss ? 0.85 : 1.4;
+      bpMult = 1 + Math.min(cap, bpDiff * (target?.isBoss ? 0.015 : 0.022));
       dominating = true;
     } else if (bpDiff <= -12) {
       bpMult = Math.max(0.28, 1 + bpDiff * 0.014);
@@ -3414,6 +3451,10 @@ export class MoyuGameEngine {
       this.recapStats.uniqueProcs += 1;
     }
 
+    const eqSets = getActiveEquipmentSets(this.hero.equipment);
+    const perfectDodgeActive = this.now() < this.perfectDodgeUntil;
+    const setComboMult = eqSets.hasCrimson6 && (this.hero.comboCount || 0) >= 10 ? 1.22 : 1.0;
+    const perfectDmgMult = perfectDodgeActive ? 1.25 : 1.0;
     const critChance = Math.min(
       0.92,
       0.16 +
@@ -3424,17 +3465,38 @@ export class MoyuGameEngine {
         (this.affixStats.critPct + this.resonanceCritPct) / 100 +
         (dominating ? 0.12 : 0)
     );
-    const isCrit = surgeActive || Math.random() < critChance;
+    const isCrit = surgeActive || perfectDodgeActive || Math.random() < critChance;
     const critMult = isCrit
-      ? 1.75 + (surgeActive ? (uniques.arcane_surge?.divine ? 0.28 : 0.18) : 0)
+      ? 1.75 +
+        (surgeActive ? (uniques.arcane_surge?.divine ? 0.28 : 0.18) : 0) +
+        eqSets.critDmgPct / 100
       : 1.0;
     const variance = 0.92 + Math.random() * 0.16;
 
     const raw = Math.max(baseAtk * 0.25, baseAtk - def * 0.45);
-    const damage = Math.max(
+    const bossUnbrokenArmor =
+      target?.isBoss && !(target.brokenUntil && now < target.brokenUntil) ? 0.82 : 1.0;
+    let damage = Math.max(
       8,
-      Math.round(raw * skillMult * bpMult * combo.dmgMult * uniqueDmgMult * critMult * variance * (this.run?.event===1?1.08:1))
+      Math.round(
+        raw *
+          skillMult *
+          bpMult *
+          combo.dmgMult *
+          uniqueDmgMult *
+          setComboMult *
+          perfectDmgMult *
+          critMult *
+          bossUnbrokenArmor *
+          variance *
+          (this.run?.event === 1 ? 1.08 : 1)
+      )
     );
+    // Real combat anti-one-shot cap against Bosses (prevents over-leveled XP bursts deleting a Boss in 1 hit)
+    if (target?.isBoss && target.maxHp > 0) {
+      const cap = Math.max(120, Math.round(target.maxHp * 0.24));
+      if (damage > cap) damage = cap;
+    }
     return { damage, isCrit, suppressed, dominating };
   }
 
@@ -3472,22 +3534,32 @@ export class MoyuGameEngine {
   ) {
     if (monster.hp <= 0 || !this.monsters.includes(monster)) return 0;
     const uniques = getActiveUniques(this.hero.equipment);
+    const eqSets = getActiveEquipmentSets(this.hero.equipment);
     if (fromPet) {
       const petResBonus = uniques.pet_resonance ? (uniques.pet_resonance.divine ? 42 : 28) : 0;
-      damage = Math.round(damage * (1 + (this.build.petDamage + petResBonus) / 100));
+      damage = Math.round(damage * (1 + (this.build.petDamage + petResBonus + eqSets.petDmgPct) / 100));
     }
     if(monster.ward){
       const absorbed=Math.min(monster.ward,damage);
       monster.ward-=absorbed; damage-=absorbed;
-      this.addFloatingText(monster.x,monster.y-70,'护盾 -'+absorbed,'#7dd3fc');
+      const fmtAbsorb = absorbed >= 10000 ? `${(absorbed / 10000).toFixed(1)}万` : absorbed.toLocaleString();
+      this.addCombatDamageText(monster.id, monster.x, monster.y - monster.radius - 18, absorbed, `🛡-${fmtAbsorb}`, '#7dd3fc', 12, false, '🛡-', '');
       if(!damage)return 0;
     }
     const hitNow = this.now();
     const bossBroken = Boolean(monster.isBoss && monster.brokenUntil && hitNow < monster.brokenUntil);
+    const isLethalDebugHit = damage >= monster.maxHp;
     if (bossBroken) {
       damage = Math.round(damage * 1.35);
     }
-    const dealt = Math.min(monster.hp, damage);
+    let dealt = Math.min(monster.hp, damage);
+    // Phase-2 Gate at 50% HP: real combat hits cannot skip Boss Rage Awakening straight to 0 HP!
+    if (monster.isBoss && !monster.enraged && !isLethalDebugHit) {
+      const phaseGateHp = Math.max(1, Math.round(monster.maxHp * 0.5));
+      if (monster.hp > phaseGateHp && monster.hp - dealt < phaseGateHp) {
+        dealt = monster.hp - phaseGateHp;
+      }
+    }
     this.meter.hit(monster, dealt, fromPet, this.worldTime);
     monster.hp -= dealt;
     monster.heroDamage = (monster.heroDamage ?? 0) + dealt;
@@ -3566,6 +3638,51 @@ export class MoyuGameEngine {
       }
     }
 
+    if (!fromPet && !fromUnique && monster.hp > 0) {
+      if (isCrit && eqSets.hasInferno4 && hitNow >= this.setProcsCd.inferno) {
+        this.setProcsCd.inferno = hitNow + 1800;
+        const heroAtkCap = Math.max(this.hero.totalPatk, this.hero.totalMatk) * 4;
+        const scorchDmg = Math.max(35, Math.min(heroAtkCap, Math.round(monster.maxHp * 0.025)));
+        monster.hp = Math.max(0, monster.hp - scorchDmg);
+        this.slashes.push({
+          x: monster.x,
+          y: monster.y,
+          angle: 0,
+          radius: 90,
+          color: '#fb923c',
+          secondaryColor: '#fde047',
+          life: 0.4,
+          maxLife: 0.4,
+          kind: 'ring',
+        });
+        this.addFloatingText(monster.x, monster.y - monster.radius - 26, `🔥 -${scorchDmg}`, '#fb923c', 13, true, monster.id);
+      }
+      if (activeTag && eqSets.hasCrimson4 && hitNow >= this.setProcsCd.crimson) {
+        this.setProcsCd.crimson = hitNow + 1500;
+        const drainHp = Math.max(8, Math.round(dealt * 0.04));
+        this.healHeroAndFused(drainHp);
+        this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + Math.round(this.hero.maxMp * 0.06));
+      }
+    }
+
+    // Pack & Boss-guard assist: attacking a Boss or squadmate immediately alerts nearby allies to rush in
+    if (monster.hp > 0 && !monster.isTreasureGoblin) {
+      const assistRadius = monster.isBoss ? 480 : 300;
+      for (const ally of this.monsters) {
+        if (
+          ally.id !== monster.id &&
+          !ally.isBoss &&
+          !ally.isTreasureGoblin &&
+          !ally.leashReturning &&
+          ally.aiState !== 'chase' &&
+          ally.aiState !== 'attack' &&
+          Math.hypot(ally.x - monster.x, ally.y - monster.y) <= assistRadius
+        ) {
+          ally.aiState = 'chase';
+        }
+      }
+    }
+
     // Boss Stagger / Break bar progression (interrupts active telegraphs & grants 2.6s +35% vulnerability!)
     if (
       monster.isBoss &&
@@ -3574,15 +3691,18 @@ export class MoyuGameEngine {
       !bossBroken &&
       (!monster.breakImmuneUntil || hitNow >= monster.breakImmuneUntil)
     ) {
+      const perfectStaggerMult = hitNow < this.perfectDodgeUntil ? 2.0 : 1.0;
       const chip =
         (fromXp ? 24 : activeTag ? 14 : fromPet ? 4 : 6) *
         (isCrit ? 1.5 : 1) *
-        (1 + this.build.pierce / 100);
+        perfectStaggerMult *
+        (1 + (this.build.pierce + eqSets.staggerPct) / 100);
       monster.stagger = Math.min(monster.maxStagger, (monster.stagger || 0) + chip);
       if (monster.stagger >= monster.maxStagger) {
         monster.stagger = 0;
         monster.brokenUntil = hitNow + 2600;
         monster.breakImmuneUntil = hitNow + 8600;
+        monster.bossAction = undefined;
         this.telegraphs = this.telegraphs.filter((tg) => tg.bossId !== monster.id);
         sound.playBossBreak();
         this.screenShake = Math.max(this.screenShake, 4.5);
@@ -3598,13 +3718,13 @@ export class MoyuGameEngine {
           kind: 'shatter',
         });
         this.spawnBurstParticles(monster.x, monster.y - 20, '#fde047', 28, 220);
-        this.addFloatingText(monster.x, monster.y - monster.radius - 46, '💥 韧性击破 · 易伤+35%!', '#fde047', 20, true);
+        this.addFloatingText(monster.x, monster.y - monster.radius - 52, '💥 破防 +35%!', '#fde047', 15, true, monster.id);
         this.pushChat('boss', `【韧性破防】打断了【${monster.name}】的蓄力架势，2.6 秒内承受伤害 +35%！`);
       }
     }
 
-    // World BOSS Rage Phase 2 at <= 40% HP!
-    if (monster.isBoss && !monster.enraged && monster.hp > 0 && monster.hp <= monster.maxHp * 0.4) {
+    // World BOSS Rage Phase 2 at <= 50% HP!
+    if (monster.isBoss && !monster.enraged && monster.hp > 0 && monster.hp <= monster.maxHp * 0.5) {
       this.triggerBossRage(monster);
     }
 
@@ -3613,29 +3733,33 @@ export class MoyuGameEngine {
       this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (fromPet ? 1.4 : 4.2) * xpMult);
     }
 
-    const txt = fromUnique ? `✦ ${damage}` : isCrit ? `暴击 ${damage}!` : `${damage}`;
-    const color = fromUnique
-      ? '#c084fc'
-      : fromXp
-      ? '#fde047'
-      : fromPet
-      ? '#38bdf8'
-      : isCrit
-      ? '#fbbf24'
-      : suppressed
-      ? '#94a3b8'
-      : '#ffffff';
-    this.addFloatingText(
-      monster.x + (Math.random() - 0.5) * 28,
-      monster.y - monster.radius - 16,
-      txt,
-      color,
-      isCrit || fromXp ? 20 : fromUnique ? 17 : 15,
-      isCrit || fromXp || fromUnique
-    );
-
-    if (suppressed && Math.random() < 0.35) {
-      this.addFloatingText(monster.x, monster.y - monster.radius - 38, '战力压制!', '#f87171', 13);
+    // Option C: Only display Crits & XP awakening damage numbers (suppress white/pet chip spam), max 3 per monster
+    if (isCrit || fromXp) {
+      const fmtDmg = (n: number) =>
+        n >= 10000 ? `${(n / 10000).toFixed(1)}万` : n.toLocaleString();
+      const color = fromUnique
+        ? '#c084fc'
+        : fromXp
+        ? '#fde047'
+        : fromPet
+        ? '#38bdf8'
+        : '#fbbf24';
+      const prefix = fromUnique ? '✦' : '';
+      const suffix = '!';
+      const txt = `${prefix}${fmtDmg(damage)}${suffix}`;
+      const size = fromXp ? 15.5 : fromUnique ? 13 : fromPet ? 12 : 14;
+      this.addCombatDamageText(
+        monster.id,
+        monster.x,
+        monster.y - monster.radius - 14,
+        damage,
+        txt,
+        color,
+        size,
+        true,
+        prefix,
+        suffix
+      );
     }
 
     const mx = monster.x;
@@ -3752,20 +3876,33 @@ export class MoyuGameEngine {
 
   private triggerBossRage(boss: MonsterEntity) {
     boss.enraged = true;
-    if(this.run?.difficulty>0 || this.trial?.id===4) {
-      boss.ward=Math.round(boss.maxHp*.08);
-      for(const dx of [-95,95]){
-        const add=this.spawnMonster('shadow_wraith',boss.x+dx,boss.y);
-        add.summoned=true; add.name='召唤 · 幽魂'; add.aiState='chase';
-        add.hp=add.maxHp=Math.round(boss.maxHp*.04);add.atk=Math.round(boss.atk*.45);
+    const diff = this.run?.difficulty ?? 0;
+    const rageWardPct = diff >= 2 || this.trial?.id === 4 ? 0.2 : diff === 1 ? 0.16 : 0.12;
+    this.grantBossWard(boss, rageWardPct, '#ef4444', '狂暴血盾');
+    if (diff > 0 || this.trial?.id === 4) {
+      for (const dx of [-95, 95]) {
+        const add = this.spawnMonster('shadow_wraith', boss.x + dx, boss.y);
+        add.summoned = true;
+        add.name = '召唤 · 幽魂';
+        add.aiState = 'chase';
+        add.hp = add.maxHp = Math.round(boss.maxHp * 0.04);
+        add.atk = Math.round(boss.atk * 0.45);
       }
-      this.pushChat('boss',boss.name+' 进入狂暴，获得护盾并召唤两只幽魂！');
+      this.pushChat('boss', boss.name + ' 进入狂暴，开启高额血盾并召唤两只幽魂！');
     }
-    boss.speed = Math.round(boss.speed * 1.24);
-    boss.atk = Math.round(boss.atk * 1.22);
-    boss.specialCd = Math.min(boss.specialCd, 1.1);
+    boss.speed = Math.round(boss.speed * 1.28);
+    boss.atk = Math.round(boss.atk * 1.28);
+    boss.specialCd = Math.min(boss.specialCd, 0.85);
+    boss.bossAction = {
+      kind: 'rage_roar',
+      elapsed: 0,
+      duration: 0.72,
+      angle: Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x),
+    };
+    this.spawnGroundDust(boss.x, boss.y + 4, 14, '#fca5a5', 140);
 
     sound.playBossSpawn();
+    sound.playBossRageRoar();
     sound.vibrate([14, 24, 18]);
     this.screenShake = Math.max(this.screenShake, 6.5);
     this.screenFlashColor = '#dc2626';
@@ -3783,19 +3920,19 @@ export class MoyuGameEngine {
       kind: 'ring',
     });
     this.spawnBurstParticles(boss.x, boss.y, '#ef4444', 42, 260);
-    this.addSpeechBubble(boss.x, boss.y - 175, '🔥 狂暴二阶段觉醒！准备承受毁灭吧！', '#ef4444', 3.2);
+    this.addSpeechBubble(boss.x, boss.y - 210, '🔥 狂暴二阶段觉醒！准备承受毁灭吧！', '#ef4444', 2.8);
     this.bossBanner = {
       text: `🔥 【狂暴二阶段】${boss.name} 血脉暴走！攻速移速提升、连环大招来袭！`,
       color: '#ef4444',
       until: this.now() + 4200,
     };
-    this.pushChat('boss', `【BOSS狂暴】${boss.name} 血量跌破 40%，进入狂暴二阶段！请善用闪避躲避连环红圈！`);
+    this.pushChat('boss', `【BOSS狂暴】${boss.name} 血量跌破 50%，触发狂暴血盾与二阶段觉醒！请善用闪避躲避连环红圈并击破韧性！`);
   }
 
   private grantBossWard(boss: MonsterEntity, pct: number, color: string, label: string) {
     const shield = Math.round(boss.maxHp * pct);
     boss.ward = Math.max(boss.ward || 0, shield);
-    this.addFloatingText(boss.x, boss.y - 110, `🛡 ${label} +${shield}`, color, 15, true);
+    this.addFloatingText(boss.x, boss.y - 110, `🛡 ${label} +${shield}`, color, 15, true, boss.id);
     this.slashes.push({
       x: boss.x,
       y: boss.y,
@@ -3809,6 +3946,101 @@ export class MoyuGameEngine {
     });
   }
 
+  private spawnBossAfterimage(
+    boss: MonsterEntity,
+    x: number,
+    y: number,
+    atk: boolean,
+    color: string,
+    life = 0.36,
+    jumpZ = 0
+  ) {
+    this.bossAfterimages.push({
+      x,
+      y,
+      shape: boss.shape,
+      atk,
+      facing: boss.facing,
+      color,
+      life,
+      maxLife: life,
+      jumpZ,
+    });
+  }
+
+  private spawnGroundDust(x: number, y: number, count: number, color = '#d6c7a8', speed = 95) {
+    const { quality, effects } = this.journal.settings;
+    const cap = [90, 180, 320][quality] - this.particles.length;
+    const n = Math.min(Math.max(0, cap), Math.round((count * effects) / 100));
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speed * (0.35 + Math.random() * 0.65);
+      const p = this.pool.take();
+      Object.assign(p, {
+        x: x + (Math.random() - 0.5) * 26,
+        y: y + (Math.random() - 0.5) * 10,
+        z: 3 + Math.random() * 6,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.5,
+        vz: 18 + Math.random() * 34,
+        size: 3.4 + Math.random() * 3.8,
+        color,
+        alpha: 0.72,
+        life: 0.28 + Math.random() * 0.22,
+        maxLife: 0.5,
+        glow: false,
+      });
+      this.particles.push(p);
+    }
+  }
+
+  private executeBossMeleeStrike(m: MonsterEntity, epoch: number) {
+    const distHero = Math.hypot(this.hero.x - m.x, this.hero.y - m.y);
+    const maxStrikeReach = m.attackRange + m.radius + 95;
+    m.attackAnimDuration = 0.34;
+    m.attackAnimTimer = 0.34;
+    sound.playBossHeavySlash();
+    this.spawnGroundDust(m.x + Math.cos(m.facing) * 24, m.y + Math.sin(m.facing) * 14, 7, '#d6c7a8', 95);
+
+    if (distHero <= maxStrikeReach) {
+      const beforeHit = this.hero.hp;
+      this.applyDamageToHero(m.atk, m.battlePower, { isBoss: true, source: m.name });
+      if (m.elite === '汲血' && this.hero.hp < beforeHit) {
+        m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.02));
+      }
+      if (this.mapEpoch !== epoch) return;
+    }
+
+    if (m.attackRange >= 140 && distHero > 85) {
+      this.slashes.push({
+        x: m.x + Math.cos(m.facing) * 24,
+        y: m.y + Math.sin(m.facing) * 14 - 26,
+        tx: this.hero.x,
+        ty: this.hero.y,
+        angle: m.facing,
+        radius: 68,
+        color: m.accentColor || m.color,
+        secondaryColor: '#ef4444',
+        life: 0.32,
+        maxLife: 0.32,
+        kind: 'bolt',
+      });
+    } else {
+      // Weapon-anchored directional crescent sweep extending from the Boss's strike reach
+      this.slashes.push({
+        x: m.x + Math.cos(m.facing) * Math.min(distHero * 0.55, m.radius + 36),
+        y: m.y + Math.sin(m.facing) * Math.min(distHero * 0.55, m.radius + 26),
+        angle: m.facing,
+        radius: Math.max(76, m.radius + 46),
+        color: m.accentColor || m.color,
+        secondaryColor: '#ef4444',
+        life: 0.28,
+        maxLife: 0.28,
+        kind: 'arc',
+      });
+    }
+  }
+
   private blinkBossNearHero(boss: MonsterEntity, flankDist: number, color: string, vfxKind: SlashEffect['kind']) {
     const mapDef = MAPS[this.mapId];
     const oldX = boss.x;
@@ -3816,6 +4048,9 @@ export class MoyuGameEngine {
     const sideAng = this.hero.facing + Math.PI + (Math.random() - 0.5) * 1.1;
     const tx = Math.max(90, Math.min(mapDef.width - 90, this.hero.x + Math.cos(sideAng) * flankDist));
     const ty = Math.max(90, Math.min(mapDef.height - 90, this.hero.y + Math.sin(sideAng) * flankDist));
+
+    this.spawnBossAfterimage(boss, oldX, oldY, false, color, 0.38, 6);
+    this.spawnBossAfterimage(boss, (oldX + tx) * 0.5, (oldY + ty) * 0.5, true, color, 0.3, 12);
 
     this.slashes.push({
       x: oldX,
@@ -3869,809 +4104,19 @@ export class MoyuGameEngine {
   }
 
   private castBossTelegraph(boss: MonsterEntity) {
-    const mapDef = MAPS[this.mapId];
-    const step = (boss.bossSkillStep ?? 0) % 3;
-    boss.bossSkillStep = step + 1;
-
-    let ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
-    sound.playBossWarning();
-
-    const raged = Boolean(boss.enraged);
-    const rageMult = raged ? 1.15 : 1.0;
-    const durMult = raged ? 0.9 : 1.0;
-    const clampX = (x: number) => Math.max(80, Math.min(mapDef.width - 80, x));
-    const clampY = (y: number) => Math.max(80, Math.min(mapDef.height - 80, y));
-
-    const pushTg = (spec: Omit<BossTelegraph, 'id' | 'elapsed' | 'attackerBp' | 'bossId'>) => {
-      this.telegraphs.push({
-        id: this.idCounter++,
-        elapsed: 0,
-        attackerBp: boss.battlePower,
-        bossId: boss.id,
-        ...spec,
-        x: clampX(spec.x),
-        y: clampY(spec.y),
-      });
-    };
-
-    const shout = (text: string, color = raged ? '#ef4444' : boss.accentColor) => {
-      this.addSpeechBubble(boss.x, boss.y - 165, text, color, 2.7);
-    };
-
-    switch (boss.templateId) {
-      case 'boss_pumpkin': {
-        if (step === 0) {
-          shout(raged ? '狂暴南瓜地狱连环爆裂！' : '桀桀桀…尝尝南瓜连环爆裂！');
-          const count = raged ? 3 : 2;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 260,
-              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 210,
-              angle: 0,
-              radius: i === 0 ? 115 : 105,
-              duration: (1.15 + i * 0.2) * durMult,
-              damage: Math.round(boss.atk * 1.85 * rageMult),
-              color: '#f97316',
-              secondaryColor: '#fde047',
-              label: '南瓜连环爆',
-              vfxKind: 'meteor',
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '鬼火六芒焚焰斩！' : '鬼火十字烈焰，看你往哪逃！');
-          const rays = raged ? 6 : 4;
-          for (let i = 0; i < rays; i++) {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: ang + (i * Math.PI * 2) / rays,
-              radius: 310,
-              width: 74,
-              duration: (1.25 + (i % 2) * 0.14) * durMult,
-              damage: Math.round(boss.atk * 1.9 * rageMult),
-              color: '#fb923c',
-              secondaryColor: '#fef08a',
-              label: '鬼火十字斩',
-              vfxKind: 'cross_slash',
-            });
-          }
-        } else {
-          shout(raged ? '万圣引力灯笼·内外绞杀！' : '被南瓜灯笼吸进来吧！贴近内圈躲避！');
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 96,
-            radius: 260,
-            duration: 1.45 * durMult,
-            damage: Math.round(boss.atk * 2.0 * rageMult),
-            color: '#f59e0b',
-            secondaryColor: '#ef4444',
-            label: '万圣火环',
-            vfxKind: 'vortex',
-            pullStrength: 68,
-            knockback: 140,
-          });
-        }
-        break;
-      }
-
-      case 'boss_lich': {
-        if (step === 0) {
-          shout(raged ? '深渊亡灵三重死域降临！' : '亡灵死域降临，无处可逃！');
-          const count = raged ? 4 : 2;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 185),
-              y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 145),
-              angle: 0,
-              radius: 108,
-              duration: (1.22 + i * 0.16) * durMult,
-              damage: Math.round(boss.atk * 1.95 * rageMult),
-              color: '#c084fc',
-              secondaryColor: '#38bdf8',
-              label: '死灵暗影阵',
-              vfxKind: 'rune_circle',
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '蚀魂黑涡·万物归寂！' : '献出灵魂！亡魂吸星漩涡！');
-          pushTg({
-            kind: 'circle',
-            x: this.hero.x,
-            y: this.hero.y,
-            angle: 0,
-            radius: 168,
-            duration: 1.45 * durMult,
-            damage: Math.round(boss.atk * 2.05 * rageMult),
-            color: '#a855f7',
-            secondaryColor: '#f43f5e',
-            label: '吸魂漩涡',
-            vfxKind: 'vortex',
-            pullStrength: 95,
-            lifestealPct: 0.05,
-          });
-        } else {
-          shout(raged ? '白骨结界全开·幽魂听令！' : '骨灵护盾觉醒，亡灵新星爆裂！');
-          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#c084fc', '白骨护盾');
-          this.summonBossMinions(boss, 'shadow_wraith', raged ? 2 : 1, '招魂 · 幽魂');
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 94,
-            radius: 270,
-            duration: 1.38 * durMult,
-            damage: Math.round(boss.atk * 1.95 * rageMult),
-            color: '#a855f7',
-            secondaryColor: '#e879f9',
-            label: '亡灵新星环',
-            vfxKind: 'shatter',
-          });
-        }
-        break;
-      }
-
-      case 'boss_spider': {
-        if (step === 0) {
-          shout(raged ? '狂暴剧毒蛛网·三连封锁！' : '领教蜘蛛王后的剧毒蛛网！');
-          const angles = raged ? [ang - 0.48, ang, ang + 0.48] : [ang - 0.25, ang + 0.25];
-          angles.forEach((a, i) => {
-            pushTg({
-              kind: 'cone',
-              x: boss.x,
-              y: boss.y,
-              angle: a,
-              radius: 265,
-              coneHalfAngle: raged ? 0.42 : 0.48,
-              duration: (1.2 + i * 0.16) * durMult,
-              damage: Math.round(boss.atk * 2.0 * rageMult),
-              color: raged ? '#ec4899' : '#a855f7',
-              secondaryColor: '#4ade80',
-              label: '剧毒蛛网',
-              vfxKind: 'shatter',
-            });
-          });
-        } else if (step === 1) {
-          shout(raged ? '万丝囚笼·拖入毒巢！' : '挣扎吧！毒丝牵引捕猎！');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 195,
-            duration: 1.45 * durMult,
-            damage: Math.round(boss.atk * 2.05 * rageMult),
-            color: '#22c55e',
-            secondaryColor: '#a855f7',
-            label: '毒丝漩涡',
-            vfxKind: 'vortex',
-            pullStrength: 92,
-            lifestealPct: 0.04,
-          });
-        } else {
-          shout(raged ? '猎杀时刻·连环毒牙扑袭！' : '锁死猎物！猛毒飞扑突袭！');
-          pushTg({
-            kind: 'line',
-            x: boss.x,
-            y: boss.y,
-            angle: ang,
-            radius: 320,
-            width: 86,
-            duration: 1.15 * durMult,
-            damage: Math.round(boss.atk * 2.15 * rageMult),
-            color: '#d946ef',
-            secondaryColor: '#4ade80',
-            label: '猛毒扑袭',
-            vfxKind: 'claw',
-            chargeToEnd: true,
-            knockback: 160,
-          });
-        }
-        break;
-      }
-
-      case 'boss_barlog': {
-        if (step === 0) {
-          shout(raged ? '炎魔狂暴！内外熔岩双环震裂！' : '蝼蚁，感受内外双环熔岩震裂吧！');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 145,
-            duration: 1.15 * durMult,
-            damage: Math.round(boss.atk * 2.05 * rageMult),
-            color: '#f97316',
-            secondaryColor: '#fde047',
-            label: '熔岩内震',
-            vfxKind: 'meteor',
-            knockback: 150,
-          });
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 130,
-            radius: 295,
-            duration: 1.7 * durMult,
-            damage: Math.round(boss.atk * 2.1 * rageMult),
-            color: '#ef4444',
-            secondaryColor: '#fb923c',
-            label: '熔岩外环波',
-            vfxKind: 'ring',
-            knockback: 170,
-          });
-        } else if (step === 1) {
-          shout(raged ? '炼狱战车·焚焰冲锋践踏！' : '碾碎一切！炎魔烈焰冲锋！');
-          pushTg({
-            kind: 'line',
-            x: boss.x,
-            y: boss.y,
-            angle: ang,
-            radius: 360,
-            width: 102,
-            duration: 1.2 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#f97316',
-            secondaryColor: '#fef08a',
-            label: '炎魔烈焰冲锋',
-            vfxKind: 'tornado',
-            chargeToEnd: true,
-            knockback: 195,
-          });
-        } else {
-          shout(raged ? '赤焰天罚·七星炼狱火雨！' : '天空燃烧吧！地狱火流星雨！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 380,
-              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 280,
-              angle: 0,
-              radius: 112,
-              duration: (1.18 + i * 0.16) * durMult,
-              damage: Math.round(boss.atk * 2.05 * rageMult),
-              color: '#ef4444',
-              secondaryColor: '#fde047',
-              label: '地狱火流星',
-              vfxKind: 'meteor',
-            });
-          }
-        }
-        break;
-      }
-
-      case 'boss_ice_dragon': {
-        if (step === 0) {
-          shout(raged ? '极寒龙息·冰封十字灭绝！' : '接受极寒龙息的永恒冻结吧！');
-          const angles = raged ? [ang, ang + Math.PI / 2, ang - Math.PI / 2, ang + Math.PI] : [ang, ang + Math.PI];
-          angles.forEach((a, i) => {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: a,
-              radius: 370,
-              width: 92,
-              duration: (1.25 + i * 0.1) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#38bdf8',
-              secondaryColor: '#e0f2fe',
-              label: '极寒龙息',
-              vfxKind: 'laser_beam',
-            });
-          });
-        } else if (step === 1) {
-          shout(raged ? '冰龙龙鳞结界·绝对零度冰环！' : '霜鳞护体！贴近龙腹躲避绝对零度环！');
-          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#38bdf8', '冰晶龙鳞盾');
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 108,
-            radius: 315,
-            duration: 1.45 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#0ea5e9',
-            secondaryColor: '#bae6fd',
-            label: '绝对零度冰环',
-            vfxKind: 'frost_ring',
-            knockback: 175,
-          });
-        } else {
-          shout(raged ? '暴风雪灭世·万千冰枪贯天！' : '暴风雪冰枪雨，刺穿大地！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : this.hero.x + (Math.random() - 0.5) * 320,
-              y: i === 0 ? this.hero.y : this.hero.y + (Math.random() - 0.5) * 240,
-              angle: 0,
-              radius: 106,
-              duration: (1.18 + i * 0.15) * durMult,
-              damage: Math.round(boss.atk * 2.1 * rageMult),
-              color: '#38bdf8',
-              secondaryColor: '#ffffff',
-              label: '极寒冰枪',
-              vfxKind: 'shatter',
-            });
-          }
-        }
-        break;
-      }
-
-      case 'boss_demon_emperor': {
-        if (step === 0) {
-          shout(raged ? '混沌灭世狂潮·六星陨石雨！' : '跪伏吧！混沌陨石灭世降临！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 410,
-              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 300,
-              angle: 0,
-              radius: 118,
-              duration: (1.22 + i * 0.14) * durMult,
-              damage: Math.round(boss.atk * 2.2 * rageMult),
-              color: '#f43f5e',
-              secondaryColor: '#a855f7',
-              label: '混沌陨石',
-              vfxKind: 'comet',
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '深渊奇点·吞噬星河的黑洞坍缩！' : '感受引力绝望！深渊黑洞坍缩！');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 235,
-            duration: 1.55 * durMult,
-            damage: Math.round(boss.atk * 2.25 * rageMult),
-            color: '#9333ea',
-            secondaryColor: '#f43f5e',
-            label: '黑洞坍缩',
-            vfxKind: 'vortex',
-            pullStrength: 115,
-            knockback: 210,
-          });
-        } else {
-          shout(raged ? '暗影瞬杀·魔皇灭世八方斩！' : '在你身后！魔皇瞬影十字杀！');
-          this.blinkBossNearHero(boss, 130, '#f43f5e', 'blood_cross');
-          ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
-          const rays = raged ? 6 : 4;
-          for (let i = 0; i < rays; i++) {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: ang + (i * Math.PI * 2) / rays,
-              radius: 380,
-              width: 90,
-              duration: (1.25 + (i % 2) * 0.12) * durMult,
-              damage: Math.round(boss.atk * 2.2 * rageMult),
-              color: '#f43f5e',
-              secondaryColor: '#fde047',
-              label: '瞬影灭世斩',
-              vfxKind: 'cross_slash',
-            });
-          }
-        }
-        break;
-      }
-
-      case 'boss_ignis': {
-        if (step === 0) {
-          shout(raged ? '炽焰狂暴！焚谷三连炼狱龙息！' : '在熔岩炎龙的吐息中融化吧！');
-          const angles = raged ? [ang - 0.44, ang, ang + 0.44] : [ang - 0.22, ang + 0.22];
-          angles.forEach((a, i) => {
-            pushTg({
-              kind: 'cone',
-              x: boss.x,
-              y: boss.y,
-              angle: a,
-              radius: 290,
-              coneHalfAngle: 0.46,
-              duration: (1.2 + i * 0.15) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#f97316',
-              secondaryColor: '#fef08a',
-              label: '炼狱龙息',
-              vfxKind: 'tornado',
-            });
-          });
-        } else if (step === 1) {
-          shout(raged ? '地核喷发·内外熔核双爆波！' : '大地裂开！熔核地裂震荡波！');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 148,
-            duration: 1.15 * durMult,
-            damage: Math.round(boss.atk * 2.1 * rageMult),
-            color: '#fb923c',
-            secondaryColor: '#fde047',
-            label: '熔核内爆',
-            vfxKind: 'meteor',
-          });
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 132,
-            radius: 310,
-            duration: 1.68 * durMult,
-            damage: Math.round(boss.atk * 2.15 * rageMult),
-            color: '#ef4444',
-            secondaryColor: '#fb923c',
-            label: '熔岩外环浪',
-            vfxKind: 'ring',
-            knockback: 185,
-          });
-        } else {
-          shout(raged ? '炎龙俯冲·焚尽炽焰裂谷！' : '迎击炎龙的炙热冲锋吧！');
-          pushTg({
-            kind: 'line',
-            x: boss.x,
-            y: boss.y,
-            angle: ang,
-            radius: 390,
-            width: 106,
-            duration: 1.2 * durMult,
-            damage: Math.round(boss.atk * 2.25 * rageMult),
-            color: '#f97316',
-            secondaryColor: '#fde047',
-            label: '炎龙俯冲',
-            vfxKind: 'laser_beam',
-            chargeToEnd: true,
-            knockback: 200,
-          });
-        }
-        break;
-      }
-
-      case 'boss_frostqueen': {
-        if (step === 0) {
-          shout(raged ? '永冻极光·八方绝对零度射线！' : '霜魂之令，冰封极光四象！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: ang + (i * Math.PI * 2) / count,
-              radius: 375,
-              width: 86,
-              duration: (1.25 + (i % 2) * 0.12) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#38bdf8',
-              secondaryColor: '#e0f2fe',
-              label: '霜魂极光',
-              vfxKind: 'laser_beam',
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '女皇冰心护体·极寒霜牢引爆！' : '永冻结界展开！注意避开冰环外圈！');
-          this.grantBossWard(boss, raged ? 0.13 : 0.09, '#7dd3fc', '永冻冰甲');
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 106,
-            radius: 310,
-            duration: 1.48 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#0ea5e9',
-            secondaryColor: '#bae6fd',
-            label: '永冻冰牢环',
-            vfxKind: 'frost_ring',
-            pullStrength: 80,
-          });
-        } else {
-          shout(raged ? '极光星陨·六连霜星坠天！' : '霜星天降，冻结你的一切生机！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : this.hero.x + (Math.random() - 0.5) * 330,
-              y: i === 0 ? this.hero.y : this.hero.y + (Math.random() - 0.5) * 240,
-              angle: 0,
-              radius: 110,
-              duration: (1.18 + i * 0.15) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#38bdf8',
-              secondaryColor: '#c084fc',
-              label: '霜星陨落',
-              vfxKind: 'comet',
-            });
-          }
-        }
-        break;
-      }
-
-      case 'boss_dracula': {
-        if (step === 0) {
-          shout(raged ? '血月当空·猩红圣域噬血狂潮！' : '献上你的鲜血！血月猩红阵！');
-          const count = raged ? 5 : 3;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: this.hero.x + (i === 0 ? 0 : (Math.random() - 0.5) * 220),
-              y: this.hero.y + (i === 0 ? 0 : (Math.random() - 0.5) * 180),
-              angle: 0,
-              radius: 112,
-              duration: (1.2 + i * 0.15) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#e11d48',
-              secondaryColor: '#fda4af',
-              label: '血月汲血阵',
-              vfxKind: 'blood_moon',
-              lifestealPct: 0.06,
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '猩红大公裁决·十字血刃贯裂！' : '跪倒在猩红十字裁决之下！');
-          const dirs = raged ? [ang, ang + Math.PI / 2, ang + Math.PI, ang - Math.PI / 2] : [ang, ang + Math.PI / 2];
-          dirs.forEach((a, i) => {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: a,
-              radius: 365,
-              width: 90,
-              duration: (1.22 + i * 0.1) * durMult,
-              damage: Math.round(boss.atk * 2.2 * rageMult),
-              color: '#f43f5e',
-              secondaryColor: '#9f1239',
-              label: '猩红十字斩',
-              vfxKind: 'blood_cross',
-              lifestealPct: 0.05,
-            });
-          });
-        } else {
-          shout(raged ? '暗夜魔蝠瞬闪·猩红血爆环！' : '化作血影！暗夜蝠影瞬杀！');
-          this.blinkBossNearHero(boss, 115, '#e11d48', 'blood_moon');
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 96,
-            radius: 285,
-            duration: 1.38 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#e11d48',
-            secondaryColor: '#c084fc',
-            label: '暗夜血爆环',
-            vfxKind: 'blood_cross',
-            pullStrength: 85,
-            lifestealPct: 0.06,
-          });
-        }
-        break;
-      }
-
-      case 'boss_lucifer': {
-        if (step === 0) {
-          shout(raged ? '炽天审判·星穹四极神罚激光！' : '感受陨落圣光的十字制裁吧！');
-          const dirs = raged ? [ang, ang + Math.PI / 2, ang + Math.PI, ang - Math.PI / 2] : [ang, ang + Math.PI];
-          dirs.forEach((a, i) => {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: a,
-              radius: 400,
-              width: 94,
-              duration: (1.25 + i * 0.1) * durMult,
-              damage: Math.round(boss.atk * 2.25 * rageMult),
-              color: '#818cf8',
-              secondaryColor: '#fde047',
-              label: '星穹神罚',
-              vfxKind: 'laser_beam',
-            });
-          });
-          pushTg({
-            kind: 'circle',
-            x: this.hero.x,
-            y: this.hero.y,
-            angle: 0,
-            radius: 118,
-            duration: 1.38 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#fde047',
-            secondaryColor: '#818cf8',
-            label: '圣光审判柱',
-            vfxKind: 'orbital_laser',
-          });
-        } else if (step === 1) {
-          shout(raged ? '堕天圣剑阵·八柄苍穹圣剑贯杀！' : '万剑裁决！堕天圣剑雨降临！');
-          const count = raged ? 7 : 5;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 420,
-              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 300,
-              angle: 0,
-              radius: 108,
-              duration: (1.16 + i * 0.14) * durMult,
-              damage: Math.round(boss.atk * 2.15 * rageMult),
-              color: '#fbbf24',
-              secondaryColor: '#c084fc',
-              label: '堕天圣剑',
-              vfxKind: 'sword_fall',
-            });
-          }
-        } else {
-          shout(raged ? '炽天光翼护盾·内外双雷审判！' : '圣域结界开启！迎接炽天双重雷罚！');
-          this.grantBossWard(boss, raged ? 0.13 : 0.09, '#fde047', '炽天圣盾');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 145,
-            duration: 1.15 * durMult,
-            damage: Math.round(boss.atk * 2.15 * rageMult),
-            color: '#fde047',
-            secondaryColor: '#818cf8',
-            label: '炽天内雷',
-            vfxKind: 'lightning',
-          });
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 132,
-            radius: 325,
-            duration: 1.68 * durMult,
-            damage: Math.round(boss.atk * 2.2 * rageMult),
-            color: '#818cf8',
-            secondaryColor: '#fde047',
-            label: '星穹审判环',
-            vfxKind: 'orbital_laser',
-            knockback: 185,
-          });
-        }
-        break;
-      }
-
-      case 'boss_chaos': {
-        if (step === 0) {
-          shout(raged ? '创世终焉·六星天陨与神光齐降！' : '吾即创世与毁灭！终焉星陨雨！');
-          const count = raged ? 6 : 4;
-          for (let i = 0; i < count; i++) {
-            pushTg({
-              kind: 'circle',
-              x: i === 0 ? this.hero.x : boss.x + (Math.random() - 0.5) * 440,
-              y: i === 0 ? this.hero.y : boss.y + (Math.random() - 0.5) * 320,
-              angle: 0,
-              radius: 120,
-              duration: (1.22 + i * 0.12) * durMult,
-              damage: Math.round(boss.atk * 2.3 * rageMult),
-              color: i % 2 === 0 ? '#fde047' : '#f43f5e',
-              secondaryColor: '#c084fc',
-              label: '创世星陨',
-              vfxKind: 'comet',
-            });
-          }
-          if (raged) {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: ang,
-              radius: 430,
-              width: 102,
-              duration: 1.35 * durMult,
-              damage: Math.round(boss.atk * 2.35 * rageMult),
-              color: '#fde047',
-              secondaryColor: '#f43f5e',
-              label: '创世神光',
-              vfxKind: 'laser_beam',
-            });
-          }
-        } else if (step === 1) {
-          shout(raged ? '混沌奇点坍缩·内外创世毁灭波！' : '回归虚无！创世奇点引力坍缩！');
-          this.grantBossWard(boss, raged ? 0.12 : 0.08, '#fde047', '创世神盾');
-          pushTg({
-            kind: 'circle',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            radius: 165,
-            duration: 1.32 * durMult,
-            damage: Math.round(boss.atk * 2.25 * rageMult),
-            color: '#c084fc',
-            secondaryColor: '#fde047',
-            label: '奇点坍缩',
-            vfxKind: 'vortex',
-            pullStrength: 118,
-          });
-          pushTg({
-            kind: 'donut',
-            x: boss.x,
-            y: boss.y,
-            angle: 0,
-            innerRadius: 148,
-            radius: 345,
-            duration: 1.82 * durMult,
-            damage: Math.round(boss.atk * 2.3 * rageMult),
-            color: '#f43f5e',
-            secondaryColor: '#fde047',
-            label: '创世灭绝环',
-            vfxKind: 'orbital_laser',
-            knockback: 215,
-          });
-        } else {
-          shout(raged ? '神魔瞬灭八荒·万道神罚降临！' : '瞬降虚空！神魔六芒裁决！');
-          this.blinkBossNearHero(boss, 145, '#fde047', 'orbital_laser');
-          ang = Math.atan2(this.hero.y - boss.y, this.hero.x - boss.x);
-          const rays = raged ? 6 : 4;
-          for (let i = 0; i < rays; i++) {
-            pushTg({
-              kind: 'line',
-              x: boss.x,
-              y: boss.y,
-              angle: ang + (i * Math.PI * 2) / rays,
-              radius: 420,
-              width: 92,
-              duration: (1.28 + (i % 2) * 0.12) * durMult,
-              damage: Math.round(boss.atk * 2.3 * rageMult),
-              color: i % 2 === 0 ? '#fde047' : '#f43f5e',
-              secondaryColor: '#ffffff',
-              label: '八荒神罚光',
-              vfxKind: 'laser_beam',
-            });
-          }
-          pushTg({
-            kind: 'circle',
-            x: this.hero.x,
-            y: this.hero.y,
-            angle: 0,
-            radius: 116,
-            duration: 1.45 * durMult,
-            damage: Math.round(boss.atk * 2.25 * rageMult),
-            color: '#fbbf24',
-            secondaryColor: '#f43f5e',
-            label: '终焉圣剑',
-            vfxKind: 'sword_fall',
-          });
-        }
-        break;
-      }
-
-      default: {
-        shout(raged ? '狂暴重击降临！' : '承受领主的怒火吧！');
-        pushTg({
-          kind: 'circle',
-          x: this.hero.x,
-          y: this.hero.y,
-          angle: 0,
-          radius: 135,
-          duration: 1.25 * durMult,
-          damage: Math.round(boss.atk * 2.0 * rageMult),
-          color: boss.color || '#ef4444',
-          secondaryColor: '#fde047',
-          label: '领主震击',
-          vfxKind: 'pillar',
-        });
-      }
-    }
+    castBossSignatureTelegraph(
+      {
+        mapId: this.mapId,
+        hero: this.hero,
+        telegraphs: this.telegraphs,
+        nextId: () => this.idCounter++,
+        addSpeechBubble: (x, y, text, color, dur) => this.addSpeechBubble(x, y, text, color, dur),
+        grantBossWard: (b, pct, color, label) => this.grantBossWard(b, pct, color, label),
+        summonBossMinions: (b, tplId, cnt, label) => this.summonBossMinions(b, tplId, cnt, label),
+        blinkBossNearHero: (b, dist, color, vfx) => this.blinkBossNearHero(b, dist, color, vfx),
+      },
+      boss
+    );
   }
 
   private isPointInsideTelegraph(px: number, py: number, tg: BossTelegraph): boolean {
@@ -4728,25 +4173,60 @@ export class MoyuGameEngine {
 
         const caster = tg.bossId ? this.monsters.find((m) => m.id === tg.bossId) : undefined;
 
-        // Charge-slam dash along line telegraph!
+        // Charge-slam dash along line telegraph with smooth visual rush & afterimages!
         if (tg.chargeToEnd && caster && tg.kind === 'line') {
+          const oldX = caster.x;
+          const oldY = caster.y;
           const dashDist = Math.min(tg.radius * 0.88, 300);
           const nx = Math.max(80, Math.min(mapDef.width - 80, tg.x + Math.cos(tg.angle) * dashDist));
           const ny = Math.max(80, Math.min(mapDef.height - 80, tg.y + Math.sin(tg.angle) * dashDist));
-          for (let stepIdx = 1; stepIdx <= 3; stepIdx++) {
-            const frac = stepIdx / 4;
-            this.spawnBurstParticles(
-              tg.x + (nx - tg.x) * frac,
-              tg.y + (ny - tg.y) * frac - 24,
-              tg.color,
-              10,
-              150
-            );
-          }
           caster.x = nx;
           caster.y = ny;
           this.resolvePropCollisions(caster, caster.radius * 0.65);
           caster.facing = tg.angle;
+          for (let stepIdx = 0; stepIdx < 5; stepIdx++) {
+            const frac = stepIdx / 5;
+            const gx = oldX + (caster.x - oldX) * frac;
+            const gy = oldY + (caster.y - oldY) * frac;
+            this.spawnBossAfterimage(caster, gx, gy, true, tg.color, 0.24 + frac * 0.16, 4);
+            this.spawnGroundDust(gx, gy + 4, 3, '#d6c7a8', 90);
+          }
+          caster.bossAction = {
+            kind: 'dash_charge',
+            elapsed: 0,
+            duration: 0.28,
+            angle: tg.angle,
+            startX: oldX,
+            startY: oldY,
+            targetX: caster.x,
+            targetY: caster.y,
+          };
+          sound.playBossDashWhoosh();
+        } else if (caster && caster.hp > 0) {
+          const releaseAng =
+            tg.kind === 'line' || tg.kind === 'cone'
+              ? tg.angle
+              : Math.atan2(this.hero.y - caster.y, this.hero.x - caster.x);
+          caster.facing = releaseAng;
+          if (tg.kind === 'circle' || tg.kind === 'donut') {
+            caster.bossAction = {
+              kind: 'leap_slam',
+              elapsed: 0,
+              duration: 0.42,
+              angle: releaseAng,
+              style: tg.kind === 'donut' || tg.vfxKind === 'vortex' ? 'vortex' : 'slam',
+            };
+            sound.playBossLeapSlam();
+            this.spawnGroundDust(caster.x, caster.y + 6, 12, '#cbd5e1', 145);
+          } else {
+            caster.bossAction = {
+              kind: 'cast_release',
+              elapsed: 0,
+              duration: 0.4,
+              angle: releaseAng,
+              style: 'beam',
+            };
+          }
         }
 
         // Detonate custom cinematic VFX!
@@ -4810,7 +4290,7 @@ export class MoyuGameEngine {
             if (tg.lifestealPct && caster && caster.hp > 0 && this.hero.hp < beforeHp) {
               const heal = Math.round(caster.maxHp * tg.lifestealPct);
               caster.hp = Math.min(caster.maxHp, caster.hp + heal);
-              this.addFloatingText(caster.x, caster.y - 115, `🩸 汲血 +${heal}`, '#fb7185', 15, true);
+              this.addFloatingText(caster.x, caster.y - 115, `🩸 +${heal}`, '#fb7185', 14, true, caster.id);
               this.slashes.push({
                 x: this.hero.x,
                 y: this.hero.y,
@@ -4839,6 +4319,61 @@ export class MoyuGameEngine {
       this.selectedTargetId = null;
       this.hero.targetX = null;
       this.hero.targetY = null;
+    }
+
+    if (monster.cursedWave && this.cursedAmbush) {
+      this.cursedAmbush.remaining = Math.max(0, this.cursedAmbush.remaining - 1);
+      if (this.cursedAmbush.remaining === 0) {
+        const nowAmbush = this.now();
+        const inTime = nowAmbush <= this.cursedAmbush.deadline;
+        const ax = this.cursedAmbush.x;
+        const ay = this.cursedAmbush.y;
+        this.cursedAmbush = null;
+        if (inTime) {
+          this.addItemToBag('soul_stone', 2);
+          this.addItemToBag('egg_spirit_xo', 1);
+          const slotPool: EquipSlot[] = ['weapon', 'armor', 'helmet', 'necklace', 'bracelet', 'boots'];
+          const pickSlot = slotPool[Math.floor(Math.random() * slotPool.length)];
+          const baseEq = createStarterEquipment(this.hero.classId)[pickSlot];
+          const setId = getMapThemeSet(this.mapId);
+          const rewardGear: EquipmentItem = {
+            ...baseEq,
+            uid: `cursed_${Date.now().toString(36)}_${(this.idCounter++).toString(36)}`,
+            level: Math.min(120, Math.max(10, this.hero.level + 2)),
+            name: `${EQUIPMENT_SETS[setId].shortTag}·${baseEq.name}`,
+            quality: 'elite',
+            soulLevel: 2,
+            affix: rollEquipmentAffix(),
+            uniqueEffect: rollUniqueEffect(pickSlot),
+            setId,
+          };
+          (this.journal.gear.length < 60 ? this.journal.gear : this.progress.reserve).push(rewardGear);
+          sound.playEvolutionSuccess();
+          this.slashes.push({
+            x: ax,
+            y: ay,
+            angle: 0,
+            radius: 175,
+            color: '#fde047',
+            secondaryColor: '#e879f9',
+            life: 0.75,
+            maxLife: 0.75,
+            kind: 'soul_ring',
+          });
+          this.bossBanner = {
+            text: `☠ 诅咒试炼净化成功！获得灵魂晶石×2、极品XO蛋与【${rewardGear.name}】！`,
+            color: '#fde047',
+            until: nowAmbush + 4600,
+          };
+          this.pushChat(
+            'loot',
+            `【诅咒祭坛大捷】限时净化全部 3 名诅咒精英！获得灵魂晶石×2、极品XO幻兽蛋×1 与精品套装【${rewardGear.name}】！`
+          );
+          this.saveGame();
+          this.emitUiSnapshot(true);
+        }
+      }
+      return;
     }
 
     if(monster.summoned)return;
@@ -4894,7 +4429,10 @@ export class MoyuGameEngine {
     }
 
     if (this.now() >= this.hero.xpActiveUntil) {
-      const xpMult = killUniques.xp_overdrive ? (killUniques.xp_overdrive.divine ? 1.65 : 1.45) : 1.0;
+      const killSets = getActiveEquipmentSets(this.hero.equipment);
+      const xpMult =
+        (killUniques.xp_overdrive ? (killUniques.xp_overdrive.divine ? 1.65 : 1.45) : 1.0) *
+        (1 + killSets.xpGainPct / 100);
       this.hero.xpEnergy = Math.min(100, this.hero.xpEnergy + (monster.isBoss ? 40 : 10) * xpMult);
     }
 
@@ -4921,8 +4459,8 @@ export class MoyuGameEngine {
       monster.x,
       monster.y,
       monster.isBoss ? '#fbbf24' : monster.color,
-      monster.isBoss ? 65 : 18,
-      monster.isBoss ? 300 : 135
+      monster.isBoss ? 34 : 18,
+      monster.isBoss ? 250 : 135
     );
 
     if (monster.isTreasureGoblin) {
@@ -4978,6 +4516,7 @@ export class MoyuGameEngine {
     if (this.mapId === 'tower') {
       if (monster.isBoss) {
         this.triggerBossKillSlowMo(monster);
+        this.rallyMinionsOnBossDeath(monster);
       }
       this.spawnMonsterLoot(monster, tpl);
       if (this.monsters.length === 0 && !this.towerFloorCleared) {
@@ -5040,6 +4579,20 @@ export class MoyuGameEngine {
     }
 
     this.spawnMonsterLoot(monster, tpl);
+    if (monster.isBoss) {
+      const ralliedCount = this.rallyMinionsOnBossDeath(monster);
+      if (ralliedCount > 0) {
+        this.pushChat(
+          'boss',
+          `【残部反扑】${monster.name} 陨落，剩余 ${ralliedCount} 名魔怪狂怒围攻而来！`
+        );
+        this.bossBanner = {
+          text: `🔥 【残部反扑】${monster.name} 陨落！剩余 ${ralliedCount} 名魔怪狂怒冲锋围攻而来！`,
+          color: '#fb7185',
+          until: this.now() + 4800,
+        };
+      }
+    }
     this.finishFieldKill(monster.isBoss);
   }
 
@@ -5071,36 +4624,96 @@ export class MoyuGameEngine {
     this.result = { ...r, map: MAPS[this.mapId].name, stars, first, prize, recap: this.buildRecap(r.seconds) };
   }
 
+  private rallyMinionsOnBossDeath(boss: MonsterEntity): number {
+    const otherBossAlive = this.monsters.some((m) => m.isBoss);
+    const rallied: MonsterEntity[] = [];
+    for (const m of this.monsters) {
+      if (m.isBoss || m.isTreasureGoblin) continue;
+      const nearFall =
+        !otherBossAlive ||
+        Math.hypot(m.x - boss.x, m.y - boss.y) <= 1150 ||
+        Math.hypot(m.x - this.hero.x, m.y - this.hero.y) <= 1150;
+      if (!nearFall) continue;
+      m.rallyHunt = true;
+      m.leashReturning = false;
+      m.aiState = 'chase';
+      m.aggroRange = Math.max(m.aggroRange, 2600);
+      rallied.push(m);
+    }
+    if (rallied.length === 0) return 0;
+
+    this.slashes.push({
+      x: boss.x,
+      y: boss.y,
+      angle: 0,
+      radius: 300,
+      color: '#ef4444',
+      secondaryColor: '#fb923c',
+      life: 0.65,
+      maxLife: 0.65,
+      kind: 'ring',
+    });
+
+    rallied.sort(
+      (a, b) =>
+        Math.hypot(a.x - this.hero.x, a.y - this.hero.y) -
+        Math.hypot(b.x - this.hero.x, b.y - this.hero.y)
+    );
+    const lead = rallied[0];
+    const leadDist = Math.hypot(lead.x - this.hero.x, lead.y - this.hero.y);
+    const shoutX = leadDist <= 460 ? lead.x : this.hero.x;
+    const shoutY = leadDist <= 460 ? lead.y - lead.radius - 28 : this.hero.y - 108;
+    this.addSpeechBubble(
+      shoutX,
+      shoutY,
+      otherBossAlive
+        ? `🔥 为领主复仇！${rallied.length}名残部围攻而来！`
+        : `🔥 领主陨落！剩余 ${rallied.length} 名残部全军冲锋！`,
+      '#fca5a5',
+      3.0
+    );
+    this.addFloatingText(
+      this.hero.x,
+      this.hero.y - 84,
+      `⚔ 残部反扑 · ${rallied.length}怪围攻!`,
+      '#fb7185',
+      15.5,
+      true
+    );
+    return rallied.length;
+  }
+
   private triggerBossKillSlowMo(boss: MonsterEntity) {
-    this.hitstopTimer = 0.04;
-    this.slowMoDuration = 1.35;
-    this.slowMoTimer = 1.35;
-    this.slowMoScale = 0.2;
+    // Keep simulation at full 1.0x speed with zero hitstop freeze so Boss kills feel crisp, not laggy.
+    this.hitstopTimer = 0;
+    this.slowMoDuration = 0.85;
+    this.slowMoTimer = 0.85;
+    this.slowMoScale = 1;
     this.slowMoFocus = { x: boss.x, y: boss.y, name: boss.name };
-    this.screenShake = 8.0;
+    this.screenShake = Math.max(this.screenShake, 3.6);
     this.screenFlashColor = '#fde047';
-    this.screenFlashAlpha = 0.38;
+    this.screenFlashAlpha = 0.22;
     this.slashes.push(
       {
         x: boss.x,
         y: boss.y,
         angle: 0,
-        radius: 210,
+        radius: 195,
         color: '#fde047',
         secondaryColor: '#f43f5e',
-        life: 0.9,
-        maxLife: 0.9,
+        life: 0.65,
+        maxLife: 0.65,
         kind: 'ring',
       },
       {
         x: boss.x,
         y: boss.y,
         angle: 0,
-        radius: 175,
+        radius: 160,
         color: '#fbbf24',
         secondaryColor: '#ffffff',
-        life: 0.78,
-        maxLife: 0.78,
+        life: 0.55,
+        maxLife: 0.55,
         kind: 'shatter',
       }
     );
@@ -5204,7 +4817,7 @@ export class MoyuGameEngine {
     let droppedRare = false;
     let divineHighlightName: string | null = null;
     const dropRateMult = (1 + (this.nobilityDropBonus + this.affixStats.dropPct) / 100) * (eventId() % 3 === 1 ? 2 : 1);
-    const equipment = rollGear(this.hero.classId, monster, dropRateMult*(1+(this.run?.difficulty??0)*.4));
+    const equipment = rollGear(this.hero.classId, monster, dropRateMult*(1+(this.run?.difficulty??0)*.4), this.mapId);
     if (equipment) {
       drops.push({ itemId: 'equipment', category: 'equipment', equipment, count: 1,
         name: equipment.name, quality: equipment.quality });
@@ -5428,7 +5041,7 @@ export class MoyuGameEngine {
       const wardAbsorb = Math.min(this.heroWard, remaining);
       this.heroWard = Math.max(0, this.heroWard - wardAbsorb);
       remaining -= wardAbsorb;
-      this.addFloatingText(this.hero.x, this.hero.y - 78, `圣盾抵挡 -${Math.round(wardAbsorb)}`, '#fde047', 14, true);
+      this.addFloatingText(this.hero.x, this.hero.y - 78, `圣盾 -${Math.round(wardAbsorb)}`, '#fde047', 13, true, 'hero_hurt');
     }
 
     if (remaining > 0) {
@@ -5436,7 +5049,7 @@ export class MoyuGameEngine {
       this.hits=[{at:this.worldTime,source:opts.source??'敌方攻击',damage:Math.min(remaining,Math.ceil(this.hero.hp))},...this.hits].slice(0,8);
       this.hero.hp = Math.max(0, this.hero.hp - remaining);
       const isHeavyHit = !!(opts.heavy || opts.isBoss || remaining >= this.hero.maxHp * 0.2);
-      this.addFloatingText(this.hero.x + (Math.random() - 0.5) * 18, this.hero.y - 46, `-${remaining}`, '#ff4d4f', isHeavyHit ? 19 : 16, true);
+      this.addFloatingText(this.hero.x + (Math.random() - 0.5) * 18, this.hero.y - 46, `-${remaining}`, '#ff4d4f', isHeavyHit ? 15.5 : 13.5, true, 'hero_hurt');
       if (isHeavyHit) {
         this.screenShake = Math.max(this.screenShake, 3.0);
       }
@@ -6376,20 +5989,14 @@ export class MoyuGameEngine {
       return;
     }
 
-    // Boss-kill bullet-time slow-motion (smoothly eases from 0.20x back to 1.0x over 1.35s)
-    let simDt = clampedDt;
+    // Boss-kill celebration banner timer (runs at full 1.0x speed without slowing gameplay)
+    const simDt = clampedDt;
+    this.slowMoScale = 1;
     if (this.slowMoTimer > 0) {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - clampedDt);
-      const progress = 1 - this.slowMoTimer / Math.max(0.01, this.slowMoDuration);
-      const ease = progress < 0.55 ? 0 : Math.pow((progress - 0.55) / 0.45, 2);
-      this.slowMoScale = 0.2 + 0.8 * ease;
-      simDt = clampedDt * this.slowMoScale;
       if (this.slowMoTimer <= 0) {
-        this.slowMoScale = 1;
         this.slowMoFocus = null;
       }
-    } else {
-      this.slowMoScale = 1;
     }
 
     this.worldTime += simDt;
@@ -7093,6 +6700,69 @@ export class MoyuGameEngine {
       if ((m.isBoss || m.elite) && m.specialCd > 0) m.specialCd = Math.max(0, m.specialCd - dt);
       m.isMoving = false;
 
+      // Drive physical multi-phase Boss Action State Machine!
+      if (m.isBoss && m.bossAction) {
+        const act = m.bossAction;
+        act.elapsed += dt;
+        if (act.kind === 'melee_windup') {
+          const hdx = this.hero.x - m.x;
+          const hdy = this.hero.y - m.y;
+          if (Math.abs(hdx) > 8 || Math.abs(hdy) > 8) {
+            m.facing = Math.atan2(hdy, hdx);
+            act.angle = m.facing;
+          }
+          if (act.elapsed >= act.duration) {
+            m.bossAction = {
+              kind: 'melee_strike',
+              elapsed: 0,
+              duration: 0.34,
+              angle: act.angle,
+              hitApplied: true,
+            };
+            this.executeBossMeleeStrike(m, epoch);
+            if (this.mapEpoch !== epoch) return;
+          }
+          continue;
+        }
+        if (act.kind === 'dash_windup' || act.kind === 'cast_charge') {
+          if (act.kind === 'cast_charge' && act.style !== 'beam') {
+            const hdx = this.hero.x - m.x;
+            const hdy = this.hero.y - m.y;
+            if (Math.abs(hdx) > 12 || Math.abs(hdy) > 12) m.facing = Math.atan2(hdy, hdx);
+          }
+          if (Math.random() < dt * 11) {
+            const pAng = Math.random() * Math.PI * 2;
+            const pDist = act.kind === 'dash_windup' ? 28 : 54 + Math.random() * 24;
+            const p = this.pool.take();
+            Object.assign(p, {
+              x: m.x + Math.cos(pAng) * pDist,
+              y: m.y + Math.sin(pAng) * pDist * 0.65,
+              z: act.kind === 'dash_windup' ? 6 : 24 + Math.random() * 32,
+              vx: act.kind === 'dash_windup' ? -Math.cos(act.angle) * 75 : -Math.cos(pAng) * 85,
+              vy: act.kind === 'dash_windup' ? -Math.sin(act.angle) * 45 : -Math.sin(pAng) * 52,
+              vz: act.kind === 'dash_windup' ? 22 : 16,
+              size: 2.8 + Math.random() * 2.2,
+              color: act.kind === 'dash_windup' ? '#fde047' : m.accentColor || m.color,
+              alpha: 0.85,
+              life: 0.34,
+              maxLife: 0.34,
+              glow: true,
+            });
+            this.particles.push(p);
+          }
+          if (act.elapsed >= act.duration + 0.15) {
+            m.bossAction = undefined;
+          }
+          continue;
+        }
+        // Recovery / follow-through phases (melee_strike, dash_charge, leap_slam, cast_release, rage_roar)
+        if (act.elapsed >= act.duration) {
+          m.bossAction = undefined;
+        } else {
+          continue;
+        }
+      }
+
       // Golden Treasure Goblin Fleeing AI!
       if (m.isTreasureGoblin) {
         m.escapeTimer = (m.escapeTimer ?? 20) - dt;
@@ -7162,24 +6832,30 @@ export class MoyuGameEngine {
       const distHero = Math.hypot(this.hero.x - m.x, this.hero.y - m.y);
       const distSpawn = Math.hypot(m.spawnX - m.x, m.spawnY - m.y);
 
-      // Leash hysteresis: once pulled past 680px, calmly return to <=340px before re-aggroing
-      if (m.leashReturning) {
-        if (distSpawn <= 340) {
-          m.leashReturning = false;
-        } else {
-          m.aiState = 'wander';
-          m.wanderTargetX = m.spawnX;
-          m.wanderTargetY = m.spawnY;
+      // Boss-slain rallying minions ignore leash and charge straight at the hero across the map!
+      if (m.rallyHunt) {
+        m.leashReturning = false;
+        if (m.aiState !== 'attack') m.aiState = 'chase';
+      } else {
+        // Leash hysteresis: once pulled past 680px, calmly return to <=340px before re-aggroing
+        if (m.leashReturning) {
+          if (distSpawn <= 340) {
+            m.leashReturning = false;
+          } else {
+            m.aiState = 'wander';
+            m.wanderTargetX = m.spawnX;
+            m.wanderTargetY = m.spawnY;
+          }
         }
-      }
-      if (!m.leashReturning) {
-        if (distSpawn > 680 && !m.isBoss) {
-          m.leashReturning = true;
-          m.aiState = 'wander';
-          m.wanderTargetX = m.spawnX;
-          m.wanderTargetY = m.spawnY;
-        } else if (distHero <= m.aggroRange || m.hurtFlash > 0) {
-          m.aiState = 'chase';
+        if (!m.leashReturning) {
+          if (distSpawn > 680 && !m.isBoss) {
+            m.leashReturning = true;
+            m.aiState = 'wander';
+            m.wanderTargetX = m.spawnX;
+            m.wanderTargetY = m.spawnY;
+          } else if (distHero <= m.aggroRange || m.hurtFlash > 0) {
+            m.aiState = 'chase';
+          }
         }
       }
 
@@ -7192,11 +6868,11 @@ export class MoyuGameEngine {
           this.telegraphs.push({ id: this.idCounter++, kind: 'circle', x: this.hero.x, y: this.hero.y,
             angle: 0, radius: m.elite === '磐石' ? 105 : 75, elapsed: 0, duration: m.elite === '急袭' ? .7 : 1.2,
             damage: m.atk * 1.5, attackerBp: m.battlePower, color: '#fb923c', label: m.name + '·震击' });
-        } else if (m.isBoss && m.specialCd <= 0 && distHero <= 380) {
-          m.specialCd = m.enraged ? 4.4 + Math.random() * 1.4 : 5.2 + Math.random() * 1.6;
-          m.attackCd = 1.25;
+        } else if (m.isBoss && m.specialCd <= 0 && distHero <= 410) {
+          m.specialCd = m.enraged ? 2.6 + Math.random() * 1.0 : 3.6 + Math.random() * 1.2;
+          m.attackCd = 1.05;
           this.castBossTelegraph(m);
-        } else if (distHero > m.aggroRange * 1.9 && !m.isBoss) {
+        } else if (distHero > m.aggroRange * 1.9 && !m.isBoss && !m.rallyHunt) {
           m.aiState = 'idle';
         } else if (distHero <= (m.aiState === 'attack' ? resumeChaseDist : stopAttackDist)) {
           m.aiState = 'attack';
@@ -7206,52 +6882,50 @@ export class MoyuGameEngine {
             m.facing = Math.atan2(hdy, hdx);
           }
           if (m.attackCd <= 0) {
-            m.attackCd = m.isBoss ? 1.15 : 1.35;
-            m.attackAnimDuration = 0.3;
-            m.attackAnimTimer = 0.3;
-            const beforeHit=this.hero.hp;
-            this.applyDamageToHero(m.atk, m.battlePower, { isBoss: m.isBoss, source: m.name });
-            if(m.elite==='汲血' && this.hero.hp<beforeHit) m.hp=Math.min(m.maxHp,m.hp+Math.round(m.maxHp*.02));
-            if (this.mapEpoch !== epoch) return;
-            if (m.attackRange >= 140 && distHero > 75) {
-              this.slashes.push({
-                x: m.x,
-                y: m.y,
-                tx: this.hero.x,
-                ty: this.hero.y,
-                angle: m.facing,
-                radius: m.isBoss ? 78 : 54,
-                color: m.accentColor || m.color,
-                secondaryColor: '#ef4444',
-                life: 0.34,
-                maxLife: 0.34,
-                kind: 'bolt',
-              });
-            } else {
-              this.slashes.push({
-                x: this.hero.x,
-                y: this.hero.y,
-                angle: m.facing,
-                radius: m.isBoss ? 86 : 58,
-                color: '#ef4444',
-                secondaryColor: m.accentColor || '#fca5a5',
-                life: 0.32,
-                maxLife: 0.32,
-                kind: 'claw',
-              });
-            }
             if (m.isBoss) {
-              this.slashes.push({
-                x: this.hero.x,
-                y: this.hero.y,
-                angle: 0,
-                radius: 82,
-                color: m.color,
-                secondaryColor: '#ef4444',
-                life: 0.34,
-                maxLife: 0.34,
-                kind: 'ring',
-              });
+              // Bosses use true 2-phase melee windup -> strike animation with dedicated _atk sprite!
+              m.attackCd = m.enraged ? 0.82 : 1.05;
+              m.bossAction = {
+                kind: 'melee_windup',
+                elapsed: 0,
+                duration: m.enraged ? 0.18 : 0.22,
+                angle: m.facing,
+              };
+            } else {
+              m.attackCd = 1.35;
+              m.attackAnimDuration = 0.3;
+              m.attackAnimTimer = 0.3;
+              const beforeHit=this.hero.hp;
+              this.applyDamageToHero(m.atk, m.battlePower, { isBoss: false, source: m.name });
+              if(m.elite==='汲血' && this.hero.hp<beforeHit) m.hp=Math.min(m.maxHp,m.hp+Math.round(m.maxHp*.02));
+              if (this.mapEpoch !== epoch) return;
+              if (m.attackRange >= 140 && distHero > 75) {
+                this.slashes.push({
+                  x: m.x,
+                  y: m.y,
+                  tx: this.hero.x,
+                  ty: this.hero.y,
+                  angle: m.facing,
+                  radius: 54,
+                  color: m.accentColor || m.color,
+                  secondaryColor: '#ef4444',
+                  life: 0.34,
+                  maxLife: 0.34,
+                  kind: 'bolt',
+                });
+              } else {
+                this.slashes.push({
+                  x: this.hero.x,
+                  y: this.hero.y,
+                  angle: m.facing,
+                  radius: 58,
+                  color: '#ef4444',
+                  secondaryColor: m.accentColor || '#fca5a5',
+                  life: 0.32,
+                  maxLife: 0.32,
+                  kind: 'claw',
+                });
+              }
             }
           }
         } else {
@@ -7260,12 +6934,42 @@ export class MoyuGameEngine {
           const dy = this.hero.y - m.y;
           const prevX = m.x;
           const prevY = m.y;
-          const step = Math.min(Math.max(0, distHero - stopAttackDist * 0.85), m.speed * dt);
+          const moveSpeed = m.rallyHunt
+            ? distHero > 420
+              ? Math.max(300, m.speed * 2.3)
+              : distHero > stopAttackDist + 24
+              ? Math.max(210, m.speed * 1.65)
+              : m.speed * 1.25
+            : m.speed;
+          const step = Math.min(Math.max(0, distHero - stopAttackDist * 0.85), moveSpeed * dt);
           if (step > 0.1) {
-            m.x += (dx / distHero) * step;
-            m.y += (dy / distHero) * step;
+            const nx = dx / distHero;
+            const ny = dy / distHero;
+            m.x += nx * step;
+            m.y += ny * step;
             this.resolvePropCollisions(m, m.radius * 0.65);
-            m.isMoving = Math.hypot(m.x - prevX, m.y - prevY) > 0.15;
+            let moved = Math.hypot(m.x - prevX, m.y - prevY);
+            if (m.rallyHunt && moved < step * 0.35) {
+              const slideSign = m.id.charCodeAt(m.id.length - 1) % 2 === 0 ? 1 : -1;
+              m.x += -ny * step * 0.85 * slideSign;
+              m.y += nx * step * 0.85 * slideSign;
+              this.resolvePropCollisions(m, m.radius * 0.65);
+              moved = Math.hypot(m.x - prevX, m.y - prevY);
+            }
+            m.isMoving = moved > 0.15;
+            if ((m.isBoss || m.rallyHunt) && m.isMoving) {
+              const stride = Math.floor(m.animPhase / Math.PI);
+              if (m.footstepCycle !== stride) {
+                m.footstepCycle = stride;
+                this.spawnGroundDust(
+                  m.x,
+                  m.y + 4,
+                  m.isBoss ? 3 : 2,
+                  m.isBoss ? '#a89a82' : '#f87171',
+                  m.isBoss ? 52 : 42
+                );
+              }
+            }
           }
           if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
             m.facing = Math.atan2(dy, dx);
@@ -7523,9 +7227,21 @@ export class MoyuGameEngine {
       this.afterimages.splice(0, this.afterimages.length - 14);
     }
 
+    for (let i = this.bossAfterimages.length - 1; i >= 0; i--) {
+      this.bossAfterimages[i].life -= dt;
+      if (this.bossAfterimages[i].life <= 0) this.bossAfterimages.splice(i, 1);
+    }
+    if (this.bossAfterimages.length > 14) {
+      this.bossAfterimages.splice(0, this.bossAfterimages.length - 14);
+    }
+
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const f = this.floatingTexts[i];
       f.life -= dt;
+      if (f.vx) {
+        f.x += f.vx * dt;
+        f.vx *= 0.91;
+      }
       f.y += f.vy * dt;
       f.vy *= 0.94;
       if (f.life <= 0) this.floatingTexts.splice(i, 1);
@@ -7563,6 +7279,13 @@ export class MoyuGameEngine {
   }
 
   public addSpeechBubble(x: number, y: number, text: string, color: string, duration = 3.0) {
+    // Replace any overlapping nearby speech bubble to prevent stacked text over Boss/hero torso
+    for (let i = this.speechBubbles.length - 1; i >= 0; i--) {
+      const b = this.speechBubbles[i];
+      if (Math.hypot(b.x - x, b.y - y) < 120) {
+        this.speechBubbles.splice(i, 1);
+      }
+    }
     this.speechBubbles.push({
       id: this.idCounter++,
       x,
@@ -7572,26 +7295,150 @@ export class MoyuGameEngine {
       life: duration,
       maxLife: duration,
     });
-    if (this.speechBubbles.length > 4) this.speechBubbles.shift();
+    if (this.speechBubbles.length > 3) this.speechBubbles.shift();
   }
 
-  public addFloatingText(x: number, y: number, text: string, color: string, size = 15, isCrit = false) {
-    if(!this.journal.settings.numbers && /^(暴击 |[-+]?\d|合体抵挡)/.test(text))return;
-    if (this.floatingTexts.length >= 36) {
-      const nonCritIdx = this.floatingTexts.findIndex((f) => !f.isCrit);
-      this.floatingTexts.splice(nonCritIdx >= 0 ? nonCritIdx : 0, 1);
+  private trimTargetFloatingTexts(targetKey: string, maxPerTarget = 3) {
+    let count = 0;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      if (this.floatingTexts[i].targetKey === targetKey) count++;
     }
+    while (count >= maxPerTarget) {
+      const idx = this.floatingTexts.findIndex((f) => f.targetKey === targetKey);
+      if (idx < 0) break;
+      this.floatingTexts.splice(idx, 1);
+      count--;
+    }
+  }
+
+  private addCombatDamageText(
+    targetKey: string,
+    x: number,
+    y: number,
+    amount: number,
+    text: string,
+    color: string,
+    size: number,
+    isCrit: boolean,
+    prefix: string,
+    suffix: string
+  ) {
+    if (!this.journal.settings.numbers) return;
+    const isWard = prefix.startsWith('🛡');
+    // Coalesce rapid multi-hits on the same target within 240ms into one clean escalating number
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const f = this.floatingTexts[i];
+      const fIsWard = f.text.startsWith('🛡');
+      if (f.targetKey === targetKey && f.amount !== undefined && fIsWard === isWard && f.maxLife - f.life <= 0.24) {
+        f.amount += amount;
+        const upgradedCrit = Boolean(f.isCrit || isCrit);
+        f.isCrit = upgradedCrit;
+        const useSuffix = isWard ? '' : upgradedCrit ? '!' : suffix;
+        const usePrefix = isWard ? prefix : f.text.startsWith('✦') || prefix === '✦' ? '✦' : '';
+        const fmt = f.amount >= 10000 ? `${(f.amount / 10000).toFixed(1)}万` : f.amount.toLocaleString();
+        f.text = `${usePrefix}${fmt}${useSuffix}`;
+        if (size > f.size) f.size = size;
+        if (isCrit && !isWard) f.color = color;
+        f.life = Math.min(f.maxLife, f.life + 0.16);
+        return;
+      }
+    }
+
+    // Per-monster strict cap: at most 3 floating texts per monster simultaneously
+    this.trimTargetFloatingTexts(targetKey, 3);
+
+    // Strict screen cap (<=14 total) so combat never turns into a wall of text
+    const maxTotal = 14;
+    if (this.floatingTexts.length >= maxTotal) {
+      const oldCombatIdx = this.floatingTexts.findIndex((f) => f.isCombatNum);
+      this.floatingTexts.splice(oldCombatIdx >= 0 ? oldCombatIdx : 0, 1);
+    }
+
+    const lane = this.floatIdCounter % 4;
+    const side = lane % 2 === 0 ? 1 : -1;
+    const mag = lane < 2 ? 1 : 1.45;
+    let spawnX = x + side * (isCrit ? 26 : 18) * mag;
+    let spawnY = y;
+    const vx = side * (isCrit ? 68 : 48) * mag;
+
+    for (let i = this.floatingTexts.length - 1; i >= Math.max(0, this.floatingTexts.length - 6); i--) {
+      const prev = this.floatingTexts[i];
+      if (Math.abs(prev.x - spawnX) < 42 && Math.abs(prev.y - spawnY) < 18) {
+        spawnY -= 16;
+      }
+    }
+
+    const life = isCrit ? 0.68 : 0.54;
     this.floatingTexts.push({
       id: this.floatIdCounter++,
-      x,
-      y,
-      vy: isCrit ? -68 : -44,
+      x: spawnX,
+      y: spawnY,
+      vx,
+      vy: isCrit ? -78 : -58,
       text,
       color,
       size,
       isCrit,
-      life: isCrit ? 1.1 : 0.85,
-      maxLife: isCrit ? 1.1 : 0.85,
+      isCombatNum: true,
+      targetKey,
+      amount,
+      life,
+      maxLife: life,
+    });
+  }
+
+  public addFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    size = 14,
+    isCrit = false,
+    targetKey?: string
+  ) {
+    const isCombatNum = /^([✦🔥🛡]?\s*[-+]?\d|暴击 |合体抵挡|圣盾 -)/.test(text);
+    if (!this.journal.settings.numbers && isCombatNum) return;
+    if (targetKey) {
+      this.trimTargetFloatingTexts(targetKey, 3);
+    }
+    if (this.floatingTexts.length >= 16) {
+      const oldIdx = this.floatingTexts.findIndex((f) => f.isCombatNum || !f.isCrit);
+      this.floatingTexts.splice(oldIdx >= 0 ? oldIdx : 0, 1);
+    }
+
+    let spawnX = x;
+    let spawnY = y;
+    let vx = 0;
+    if (isCombatNum || isCrit) {
+      const lane = this.floatIdCounter % 4;
+      const side = lane % 2 === 0 ? 1 : -1;
+      const mag = lane < 2 ? 1 : 1.45;
+      spawnX += side * (isCrit ? 24 : 16) * mag;
+      vx = side * (isCrit ? 64 : 44) * mag;
+    }
+    for (let i = this.floatingTexts.length - 1; i >= Math.max(0, this.floatingTexts.length - 6); i--) {
+      const prev = this.floatingTexts[i];
+      if (Math.abs(prev.x - spawnX) < 42 && Math.abs(prev.y - spawnY) < 18) {
+        spawnY -= 17;
+      }
+    }
+
+    const life = isCombatNum ? (isCrit ? 0.68 : 0.54) : isCrit ? 0.92 : 0.78;
+    const clampedSize = isCombatNum ? Math.min(size, 15.5) : Math.min(size, 16);
+    this.floatingTexts.push({
+      id: this.floatIdCounter++,
+      x: spawnX,
+      y: spawnY,
+      vx,
+      vy: isCombatNum ? (isCrit ? -76 : -56) : -46,
+      text,
+      color,
+      size: clampedSize,
+      isCrit,
+      isCombatNum,
+      targetKey,
+      life,
+      maxLife: life,
     });
   }
 
@@ -7756,4 +7603,10 @@ export class MoyuGameEngine {
       towerRecap: this.towerClearRecap,
     });
   }
+}
+
+// Engine instances live in React refs and do not hot-swap prototypes; reload dev tab cleanly on engine edits.
+const engineHot = (import.meta as unknown as { hot?: { accept: (cb: () => void) => void } }).hot;
+if (engineHot && typeof window !== 'undefined') {
+  engineHot.accept(() => window.location.reload());
 }

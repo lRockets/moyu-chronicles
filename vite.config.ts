@@ -13,7 +13,9 @@ function offlineGame(): Plugin {
       const assets = readdirSync('public/assets', { recursive: true, withFileTypes: true })
         .filter(file => file.isFile())
         .map(file => join(file.parentPath, file.name).replaceAll('\\', '/').slice('public/'.length));
-      const files = [...new Set([...Object.keys(bundle), 'manifest.json', ...assets])].sort();
+      const files = [...new Set([...Object.keys(bundle), 'manifest.json', ...assets])]
+        .filter((file) => !/^assets\/view-[^/]+\.js$/.test(file))
+        .sort();
       const worker = readFileSync('scripts/sw.js', 'utf8');
       const hash = createHash('sha256').update(worker);
       for (const file of files) hash.update(file).update(readFileSync(join(dir, file)));

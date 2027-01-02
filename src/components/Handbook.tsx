@@ -44,8 +44,9 @@ interface Props {
   close: () => void;
   restore: (raw: string) => string | null;
   open: (kind: 'hatchery'|'evolution'|'forge'|'map') => void;
+  onStartTour?: () => void;
 }
-export function Handbook({ e, page, close, restore, open, rotation }: Props) {
+export function Handbook({ e, page, close, restore, open, rotation, onStartTour }: Props) {
   const [tab, select] = useState(page);
   const [notice, show] = useState('');
   const [route, choose] = useState(0);
@@ -261,6 +262,17 @@ export function Handbook({ e, page, close, restore, open, rotation }: Props) {
         </>}
         {tab===10 && <>
           <h3>亚特编年史 · {buildLabel}</h3>
+          {onStartTour && (
+            <div style={{ marginBottom: 10 }}>
+              <button
+                type="button"
+                className="gothic-btn gothic-btn-gold"
+                onClick={() => { close(); onStartTour(); }}
+              >
+                🎓 重新开启新手功能引导（聚光灯演示）
+              </button>
+            </div>
+          )}
           <p>野外关卡有固定数量的怪物。消灭全部敌人后停止挂机，并自动拾取符合筛选条件的掉落。切图和读档保留击败记录，重新挑战可重置本关。宝藏地精是额外奇遇，每局最多一次。</p>
           <p>新增每日悬赏、精英入侵、随机装备和远征。联机大厅提供跨区战斗，单机存档可手动上传与下载。</p>
           {tips.map((tip,i)=><article key={i}><b>0{i+1}</b><div>{tip}</div></article>)}

@@ -20,15 +20,16 @@
 }
 .combat-actions button {
   pointer-events: auto;
-  height: 38px;
+  height: 32px;
   padding: 0 9px;
   color: #ffe7b0;
-  background: linear-gradient(#211a22ed, #0d0913e8);
-  border: 1px solid #b99452;
+  background: linear-gradient(rgba(26, 20, 30, 0.74), rgba(11, 8, 17, 0.76));
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(185, 148, 82, 0.65);
   border-radius: 7px;
   box-shadow:
-    0 2px 5px #0007,
-    inset 0 0 0 2px #0b07136e;
+    0 2px 6px #0006,
+    inset 0 0 0 1px #0b07136e;
   font: 700 12px/1.1 system-ui;
   cursor: pointer;
 }
@@ -38,19 +39,20 @@
   justify-content: center;
   gap: 5px;
   position: relative;
-  min-width: 38px;
+  min-width: 34px;
 }
 .combat-actions {
   right: var(--right);
 }
 .combat-actions small {
   display: block;
-  font-size: 10px;
+  font-size: 9.5px;
   color: #fff3d6;
 }
 .combat-actions button:active,
-.combat-actions button[aria-expanded='true'] {
-  background: #563a22;
+.combat-actions button[aria-expanded='true'],
+.combat-actions button[aria-pressed='true'] {
+  background: rgba(86, 58, 34, 0.88);
   border-color: #f8ce76;
 }
 .combat-bar .hb-dot {
@@ -59,36 +61,41 @@
   top: 0;
 }
 
-/* ==================== ALWAYS-VISIBLE LEFT HUD STACK ==================== */
+/* ==================== LIGHTWEIGHT ADAPTIVE LEFT HUD STACK ==================== */
 .combat-left-stack {
   position: absolute;
   top: var(--top);
   left: var(--left);
-  width: 266px;
+  width: 256px;
   max-height: calc(100% - var(--top) - 18px - var(--safe-bottom));
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   pointer-events: none;
   z-index: 2;
+  transition: width 0.16s ease;
+}
+.combat-left-stack.is-collapsed {
+  width: 214px;
 }
 .combat-hero-card {
   pointer-events: auto;
-  padding: 7px 8px;
+  padding: 6px 7px;
   border-radius: 8px;
-  border: 1px solid #b99452;
-  background: linear-gradient(180deg, #211a22ef, #0d0913ec);
+  border: 1px solid rgba(185, 148, 82, 0.62);
+  background: linear-gradient(180deg, rgba(24, 18, 28, 0.72), rgba(11, 8, 17, 0.74));
+  backdrop-filter: blur(5px);
   box-shadow:
-    0 3px 10px #0009,
-    inset 0 0 0 1px #0b071378;
+    0 3px 10px #0007,
+    inset 0 0 0 1px #0b071366;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 .combat-hero-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 .combat-hero-avatar {
   position: relative;
@@ -96,13 +103,20 @@
   cursor: pointer;
 }
 .combat-hero-avatar img {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   object-fit: cover;
   border: 2px solid #eab308;
-  box-shadow: 0 0 10px rgba(251, 191, 36, 0.35);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.32);
   display: block;
+}
+.combat-left-stack.is-collapsed .combat-hero-avatar img {
+  width: 34px;
+  height: 34px;
+}
+.combat-left-stack.is-collapsed .combat-hero-skin-btn {
+  display: none;
 }
 .combat-hero-lv {
   position: absolute;
@@ -214,7 +228,7 @@
 }
 .combat-bar-meter {
   position: relative;
-  height: 13px;
+  height: 16px;
   border-radius: 3px;
   overflow: hidden;
   border: 1px solid rgba(212, 164, 78, 0.35);
@@ -226,8 +240,10 @@
 .combat-bar-meter span {
   position: relative;
   z-index: 1;
-  font-size: 9.5px;
+  font-size: 10px;
+  line-height: 1;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   color: #fff;
   text-shadow: 0 1px 2px #000;
   white-space: nowrap;
@@ -241,13 +257,13 @@
   background: linear-gradient(90deg, #9f1239, #ef4444);
 }
 .combat-bar-mp {
-  height: 11px;
+  height: 14px;
 }
 .combat-bar-mp .combat-bar-fill {
   background: linear-gradient(90deg, #1d4ed8, #38bdf8);
 }
 .combat-bar-exp {
-  height: 11px;
+  height: 14px;
 }
 .combat-bar-exp .combat-bar-fill {
   background: linear-gradient(90deg, #92400e, #f59e0b);
@@ -451,7 +467,7 @@
 }
 .combat-right-stack {
   position: absolute;
-  top: calc(var(--top) + 43px);
+  top: calc(var(--top) + 37px);
   right: var(--right);
   display: flex;
   flex-direction: column;
@@ -461,23 +477,27 @@
 }
 .combat-minimap {
   pointer-events: auto;
-  width: 196px;
-  padding: 5px;
+  width: 158px;
+  padding: 4px;
   border-radius: 7px;
-  border: 1px solid #b99452;
-  background: linear-gradient(#1f1822e6, #0c0912eb);
+  border: 1px solid rgba(185, 148, 82, 0.54);
+  background: linear-gradient(rgba(22, 16, 28, 0.60), rgba(10, 7, 16, 0.64));
+  backdrop-filter: blur(4px);
   box-shadow:
-    0 3px 10px #000a,
-    inset 0 0 0 1px #0b071378;
+    0 3px 10px #0008,
+    inset 0 0 0 1px #0b071366;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+}
+.combat-minimap.is-minimized {
+  width: auto;
 }
 .combat-minimap-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   font: 700 10.5px/1.15 system-ui;
   color: #f8dfa6;
 }
@@ -495,8 +515,8 @@
 .combat-minimap-head button {
   padding: 2px 5px;
   border-radius: 4px;
-  border: 1px solid #8f6d40;
-  background: #231927;
+  border: 1px solid rgba(143, 109, 64, 0.78);
+  background: rgba(35, 25, 39, 0.78);
   color: #ffe7b0;
   font: 700 10px/1.1 system-ui;
   cursor: pointer;
@@ -507,7 +527,8 @@
 }
 .combat-minimap-canvas {
   width: 100%;
-  height: 108px;
+  height: 82px;
+  opacity: 0.9;
 }
 .combat-info {
   text-align: right;
@@ -537,7 +558,7 @@
 }
 .combat-bar .combat-drawer {
   position: absolute;
-  top: calc(var(--top) + 43px);
+  top: calc(var(--top) + 37px);
   pointer-events: auto;
   width: min(302px, 100% - var(--left) - var(--right));
   max-height: calc(100% - var(--top) - 52px - var(--safe-bottom));
@@ -582,19 +603,128 @@
   font-size: 11px;
   line-height: 1.55;
 }
+/* ==================== MOBILE / SHORT-LANDSCAPE COMPACT HUD (PLAN A) ==================== */
+.combat-bar.is-mobile-hud .combat-left-stack {
+  width: 214px;
+  max-height: calc(100% - var(--top) - 134px - var(--safe-bottom));
+  gap: 4px;
+}
+.combat-bar.is-mobile-hud .combat-left-stack.is-collapsed {
+  width: 174px;
+}
+.combat-bar.is-mobile-hud .combat-hero-card {
+  padding: 4px 6px;
+  gap: 3px;
+  background: rgba(14, 10, 20, 0.66);
+  border-color: rgba(185, 148, 82, 0.56);
+}
+.combat-bar.is-mobile-hud .combat-hero-avatar img {
+  width: 30px;
+  height: 30px;
+}
+.combat-bar.is-mobile-hud .combat-hero-lv {
+  font-size: 9px;
+  padding: 0 4px;
+}
+.combat-bar.is-mobile-hud .combat-hero-name {
+  font-size: 11px;
+}
+.combat-bar.is-mobile-hud .combat-hero-bp {
+  font-size: 9.5px;
+  padding: 0 4px;
+}
+.combat-bar.is-mobile-hud .combat-left-toggle {
+  width: 20px;
+  height: 20px;
+}
+.combat-bar.is-mobile-hud .is-collapsed .combat-hero-skin-btn,
+.combat-bar.is-mobile-hud .is-collapsed .combat-bar-exp {
+  display: none;
+}
+.combat-bar.is-mobile-hud .is-collapsed .combat-bar-subrow {
+  grid-template-columns: 1fr;
+}
+.combat-bar.is-mobile-hud .combat-bar-hp {
+  height: 11px;
+}
+.combat-bar.is-mobile-hud .combat-bar-mp {
+  height: 9.5px;
+}
+.combat-bar.is-mobile-hud .combat-bar-meter span {
+  font-size: 8px;
+}
+.combat-bar.is-mobile-hud .combat-actions button {
+  height: 28px;
+  min-width: 30px;
+  padding: 0 7px;
+  font-size: 11px;
+  background: rgba(14, 10, 20, 0.66);
+}
+.combat-bar.is-mobile-hud .combat-right-stack,
+.combat-bar.is-mobile-hud .combat-drawer {
+  top: calc(var(--top) + 33px);
+}
+.combat-bar.is-mobile-hud .combat-minimap {
+  width: 126px;
+  padding: 3px;
+  background: rgba(12, 9, 18, 0.54);
+  border-color: rgba(185, 148, 82, 0.48);
+}
+.combat-bar.is-mobile-hud .combat-minimap.is-minimized {
+  width: auto;
+}
+.combat-bar.is-mobile-hud .combat-minimap-head {
+  font-size: 9.5px;
+}
+.combat-bar.is-mobile-hud .combat-minimap-head button {
+  padding: 1px 4px;
+  font-size: 9.5px;
+}
+.combat-bar.is-mobile-hud .combat-minimap-canvas {
+  height: 64px;
+  opacity: 0.85;
+}
+.combat-bar.is-mobile-hud .combat-target {
+  top: var(--top);
+  width: min(286px, 44%);
+}
+.combat-bar.is-mobile-hud .stage-guide-banner {
+  background: rgba(14, 10, 20, 0.68);
+}
+.combat-bar.is-mobile-hud .combat-pet-avatar img {
+  width: 28px;
+  height: 28px;
+}
+.combat-bar.is-mobile-hud .combat-pet-card {
+  padding: 4px 6px;
+  gap: 5px;
+}
+.combat-bar.is-mobile-hud .combat-quest-card {
+  padding: 5px 7px;
+}
+.combat-bar.is-mobile-hud .combat-quest-reward,
+.combat-bar.is-mobile-hud .combat-live-log {
+  display: none;
+}
+.combat-bar.is-mobile-hud .combat-info {
+  max-width: 146px;
+}
 @container (max-width: 760px) {
   .combat-left-stack {
     width: 214px;
     max-height: calc(100% - var(--top) - 168px - var(--safe-bottom));
     gap: 4px;
   }
+  .combat-left-stack.is-collapsed {
+    width: 174px;
+  }
   .combat-hero-card {
     padding: 5px 6px;
     gap: 4px;
   }
   .combat-hero-avatar img {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
   }
   .combat-hero-name {
     font-size: 11.5px;
@@ -619,24 +749,30 @@
     display: none;
   }
   .combat-target {
-    top: calc(var(--top) + 42px);
-    width: min(300px, 95%);
+    top: calc(var(--top) + 34px);
+    width: min(300px, 94%);
   }
   .combat-minimap {
-    width: 152px;
-    padding: 4px;
+    width: 132px;
+    padding: 3px;
+  }
+  .combat-minimap.is-minimized {
+    width: auto;
   }
   .combat-minimap-canvas {
-    height: 84px;
+    height: 68px;
   }
   .combat-info {
-    max-width: 160px;
+    max-width: 152px;
   }
 }
 @container (max-width: 500px) {
   .combat-left-stack {
-    width: min(198px, 100% - 142px - var(--left) - var(--right));
+    width: min(194px, 100% - 142px - var(--left) - var(--right));
     max-height: calc(100% - var(--top) - 196px - var(--safe-bottom));
+  }
+  .combat-left-stack.is-collapsed {
+    width: min(168px, 100% - 142px - var(--left) - var(--right));
   }
   .combat-hero-row2 {
     font-size: 9.5px;
@@ -652,23 +788,20 @@
     display: none;
   }
   .combat-actions button {
-    padding: 0 7px;
+    padding: 0 6px;
   }
   .combat-minimap {
-    width: 122px;
+    width: 116px;
     padding: 3px;
   }
   .combat-minimap-head {
     font-size: 9.5px;
   }
-  .combat-minimap-head button:last-child {
-    display: none;
-  }
   .combat-minimap-canvas {
-    height: 66px;
+    height: 60px;
   }
   .combat-info {
-    max-width: 140px;
+    max-width: 136px;
   }
 }
 @container (max-width: 350px) {

@@ -29,7 +29,7 @@ function fresh() {
   return new Game('warrior', '测试');
 }
 
-function restore(s = Game.loadSlot(0)) {
+function restore(s = Game.loadSave()) {
   assert.ok(s);
   return new Game(s.hero.classId, s.hero.name, s);
 }
@@ -47,7 +47,7 @@ test('旧版三个职业的存档可独立恢复，旧装备缺失的宝石孔�
     assert.equal(loaded.hero.equipment.helmet.sockets, 0);
     assert.equal(loaded.hero.towerMaxFloor, 0);
   });
-  assert.deepEqual(Game.getSaveSlots().map(s => s.classId), ['warrior', 'mage', 'vampire']);
+  assert.deepEqual(Game.getSaveSlots().filter(Boolean).map(s => s.classId), ['warrior', 'mage', 'vampire']);
 });
 
 test('坏档、未知版本和写入失败均不覆盖当前角色', () => {
@@ -1215,6 +1215,7 @@ test('关卡 BOSS 三段大招轮换：安全内环、引力漩涡、蓄力冲�
   const e=fresh();
   // 1) Barlog: step 0 dual-ring (circle + donut), step 1 chargeToEnd line dash, step 2 meteor rain
   e.enterMap('gobi');
+  e.hero.maxHp=50000;e.hero.hp=50000;
   const barlog=e.monsters.find(m=>m.templateId==='boss_barlog');
   assert.ok(barlog);
   barlog.x=1000;barlog.y=700;
@@ -1298,6 +1299,7 @@ test('第六职业死灵师：召唤军团、残骸连锁尸爆、XP深渊死神
   assert.equal(e.corpses.length,0,'连锁尸爆应消耗区域内残骸');
   assert.ok(mobs[2].hp<hpBefore,'连锁尸爆应对周边敌怪造成伤害');
   // 3) Solo target fallback with 0 corpses still detonates and spawns 1 corpse
+  e.monsters=[mobs[2]];
   e.hero.skillCds={};
   assert.ok(e.castSkill(1));
   assert.equal(e.corpses.length,1,'无残骸时尸爆应保底凝骸留下一具残骸');
@@ -1339,6 +1341,8 @@ test('精品/神器装备唯一机制特效：升品觉醒、重铸切换、战�
 
   // 1) immortal_aegis triggers ward when HP drops below 32%
   e.hero.hp=Math.round(e.hero.maxHp*0.35);
+  e.hero.dodge=0;
+  e.hero.block=0;
   e.hero.invincibleUntil=0;
   e.applyDamageToHero(Math.round(e.hero.maxHp*0.18),e.hero.battlePower,{source:'测试首领'});
   assert.ok(e.heroWard>0,'不灭圣盾在低血受击时应自动触发护盾');
@@ -1375,18 +1379,19 @@ test('精品/神器装备唯一机制特效：升品觉醒、重铸切换、战�
   assert.equal(parseSave(JSON.stringify(tampered)),null);
 });
 
-test('BOSS 击杀子弹时间慢镜触发与衰减，及角色皮肤幻化解锁与存档持久化',()=>{
+test('BOSS 击杀终结演出保持满速不卡顿，及角色皮肤幻化解锁与存档持久化',()=>{
   const e=new Game('warrior','战神测试');
   e.enterMap('treeheart');
   const boss=e.monsters.find(m=>m.isBoss);
   assert.ok(boss);
   e.applyDamageToMonster(boss,1e8,true);
-  assert.ok(e.slowMoTimer>1.0,'击杀 BOSS 应触发子弹时间慢镜');
-  assert.ok(e.slowMoScale<0.5,'慢镜初始时间缩放应显著放慢');
+  assert.ok(e.slowMoTimer>0.5,'击杀 BOSS 应触发轻量化终结斩杀提示');
+  assert.equal(e.slowMoScale,1,'击杀 BOSS 不应拖慢游戏速度造成卡顿感');
+  assert.equal(e.hitstopTimer,0,'击杀 BOSS 不应定帧冻屏');
   assert.ok(e.slowMoFocus&&e.slowMoFocus.name===boss.name);
-  // Advance real time until slow-mo finishes cleanly
-  for(let i=0;i<35;i++)e.update(0.05,1082,500);
-  assert.equal(e.slowMoTimer,0,'子弹时间应在 1.35s 后自然恢复');
+  // Advance real time until celebration banner finishes cleanly
+  for(let i=0;i<20;i++)e.update(0.05,1082,500);
+  assert.equal(e.slowMoTimer,0,'终结斩杀提示应在 0.85s 后自然消退');
   assert.equal(e.slowMoScale,1);
 
   // Skin Transmog: warrior_c unlocks for free once bossKills >= 1!
@@ -1442,9 +1447,9 @@ test('死灵师智能挂机、BOSS 韧性破防打断、野外神龛宝箱与魔
   assert.equal(n.corpses.length,0,'地面存在 >=2 残骸时挂机应优先触发连锁尸爆');
   assert.ok(m.hp<hpBeforeBlast);
 
-  // 2) Interactive Field Shrines & Secret Chest spawn on wild stage and activate cleanly
-  assert.equal(n.worldInteractables.length,2,'野外关卡应刷新 1 座神龛与 1 个秘藏宝箱');
-  const shrine=n.worldInteractables.find(i=>i.kind!=='chest_secret');
+  // 2) Interactive Field Shrines, Secret Chest & Dynamic Encounter spawn on wild stage and activate cleanly
+  assert.equal(n.worldInteractables.length,3,'野外关卡应刷新 1 座神龛、1 个秘藏宝箱与 1 个动态奇遇');
+  const shrine=n.worldInteractables.find(i=>i.kind==='shrine_fury'||i.kind==='shrine_spring');
   const chest=n.worldInteractables.find(i=>i.kind==='chest_secret');
   assert.ok(shrine && chest);
   shrine.kind='shrine_fury';
@@ -1526,4 +1531,383 @@ test('双流派配装预设无损切换、秘匣一键全开、黑市赌装保�
   const loaded=restore();
   assert.equal(loaded.journal.presets.length,2);
   assert.equal(loaded.journal.blackMarketSoulBuys,3);
+});
+
+test('BOSS 物理多阶段动作状态机：近战蓄力斩击、冲锋残影、腾空砸地、狂暴咆哮、破防打断与零开销渲染',()=>{
+  const e=new Game('warrior','首领动作测试');
+  e.enterMap('gobi');
+  const boss=e.monsters.find(m=>m.templateId==='boss_barlog');
+  assert.ok(boss,'应存在地狱炎魔·巴洛克 BOSS');
+  e.monsters=[boss];
+  boss.leashReturning=false;
+  boss.x=1000;boss.y=700;
+  boss.spawnX=1000;boss.spawnY=700;
+  e.hero.x=1075;e.hero.y=700;
+  e.hero.hp=e.hero.maxHp;
+  e.hero.invincibleUntil=0;
+  boss.attackCd=0;
+  boss.specialCd=99;
+
+  // 1) Melee two-phase windup -> strike (damage lands on strike, not on frame 0)
+  const hpBeforeMelee=e.hero.hp;
+  e.updateMonsters(0.05,e.now());
+  assert.equal(boss.bossAction?.kind,'melee_windup','BOSS 近战起手应先进入蓄力抬手阶段');
+  assert.equal(e.hero.hp,hpBeforeMelee,'蓄力前摇阶段不应瞬间造成伤害');
+  e.updateMonsters(0.24,e.now());
+  assert.equal(boss.bossAction?.kind,'melee_strike','蓄力结束应切入物理斩击并触发攻击帧');
+  assert.ok((boss.attackAnimTimer??0)>0,'斩击瞬间应同步驱动攻击动画计时');
+  assert.ok(e.hero.hp<hpBeforeMelee,'斩击帧落地应造成真实近战伤害');
+  e.updateMonsters(0.4,e.now());
+  assert.equal(boss.bossAction,undefined,'近战收招完成后应回归常规姿态');
+
+  // 2) Telegraph-coupled cast_charge -> leap_slam (step 0 dual ring)
+  boss.bossSkillStep=0;
+  e.castBossTelegraph(boss);
+  assert.equal(boss.bossAction?.kind,'cast_charge','释放范围大招预警时 BOSS 应进入蓄力腾空/施法姿态');
+  const tg0=e.telegraphs[0];
+  assert.ok(tg0);
+  e.updateTelegraphs(tg0.duration+0.05);
+  assert.equal(boss.bossAction?.kind,'leap_slam','范围大招引爆瞬间 BOSS 应转入重击砸地动作');
+
+  // 3) Telegraph-coupled dash_windup -> dash_charge with trailing afterimages (step 1 line charge)
+  e.telegraphs=[];
+  e.bossAfterimages=[];
+  boss.bossAction=undefined;
+  boss.bossSkillStep=1;
+  e.castBossTelegraph(boss);
+  assert.equal(boss.bossAction?.kind,'dash_windup','冲锋预警阶段 BOSS 应进入压低俯冲前倾蓄力姿态');
+  const chargeTg=e.telegraphs.find(t=>t.chargeToEnd);
+  assert.ok(chargeTg);
+  e.updateTelegraphs(chargeTg.duration+0.05);
+  assert.equal(boss.bossAction?.kind,'dash_charge','冲锋引爆后应进入高速突进态');
+  assert.ok(boss.bossAction?.startX!==undefined && boss.bossAction?.targetX!==undefined,'突进态应记录起止点用于平滑视觉滑行');
+  assert.ok(e.bossAfterimages.length>=5,'冲锋突进应生成至少 5 枚动态残影');
+
+  // 4) Rage transition -> rage_roar
+  e.hero.invincibleUntil=e.now()+10000;
+  boss.enraged=false;
+  boss.hp=Math.round(boss.maxHp*0.42);
+  e.applyDamageToMonster(boss,Math.round(boss.maxHp*0.08),false);
+  assert.equal(boss.enraged,true,'血量跌破 40% 应触发二阶段狂暴');
+  assert.equal(boss.bossAction?.kind,'rage_roar','触发狂暴应播放仰天咆哮动作');
+
+  // 5) Stagger break clears active bossAction and enters slumped broken posture
+  boss.ward=0;
+  boss.stagger=boss.maxStagger-5;
+  e.applyDamageToMonster(boss,200,true);
+  assert.ok((boss.brokenUntil??0)>e.now(),'打满韧性应进入破防虚弱');
+  assert.equal(boss.bossAction,undefined,'破防应立即打断并清空当前 BOSS 动作态');
+
+  // 6) Renderer renders all Boss physical states & afterimages with zero shadowBlur/ctx.filter
+  let usedBlur=false, usedFilter=false;
+  const strictCtx=new Proxy({},{
+    get:(_,prop)=>prop==='measureText'?()=>({width:60}):()=>({addColorStop(){},width:60}),
+    set:(_,prop,val)=>{
+      if(prop==='shadowBlur'&&Number(val)>0) usedBlur=true;
+      if(prop==='filter'&&val&&val!=='none') usedFilter=true;
+      return true;
+    },
+  });
+  const renderer=new MoyuRenderer();
+  const states=[
+    {kind:'melee_windup',elapsed:0.12,duration:0.22,angle:0},
+    {kind:'melee_strike',elapsed:0.1,duration:0.34,angle:0},
+    {kind:'dash_windup',elapsed:0.5,duration:1.1,angle:0.2},
+    {kind:'dash_charge',elapsed:0.08,duration:0.28,angle:0.2,startX:boss.x-180,startY:boss.y,targetX:boss.x,targetY:boss.y},
+    {kind:'cast_charge',elapsed:0.6,duration:1.4,angle:0,style:'slam'},
+    {kind:'leap_slam',elapsed:0.15,duration:0.42,angle:0,style:'slam'},
+    {kind:'cast_release',elapsed:0.15,duration:0.4,angle:0,style:'beam'},
+    {kind:'rage_roar',elapsed:0.25,duration:0.72,angle:0},
+  ];
+  for(const actState of states){
+    boss.brokenUntil=0;
+    boss.bossAction=actState;
+    renderer.render(strictCtx,e,1280,720,1);
+  }
+  boss.bossAction=undefined;
+  boss.brokenUntil=e.now()+4000;
+  renderer.render(strictCtx,e,1280,720,1);
+  assert.equal(usedBlur,false,'BOSS 多阶段动作与残影渲染不得使用 shadowBlur');
+  assert.equal(usedFilter,false,'BOSS 多阶段动作与残影渲染不得使用 ctx.filter');
+});
+
+test('六大职业各自独享独立存档记录、旧3槽死灵存档无损迁移及类Driver.js引导步骤完备',async()=>{
+  // 1) All 6 classes persist independently into their own slots (0..5) without overwriting one another
+  const roster=[
+    ['warrior','亚特战神'],
+    ['mage','星陨法神'],
+    ['vampire','猩红血皇'],
+    ['archer','苍穹箭神'],
+    ['gunner','暗夜枪神'],
+    ['necromancer','冥渊死神'],
+  ];
+  roster.forEach(([cid,name],idx)=>{
+    const g=new Game(cid,name);
+    g.hero.level=10+idx*5;
+    g.recalcHeroStats();
+    assert.equal(g.slotIndex,idx,`职业 ${cid} 应自动分配至专属槽位 ${idx}`);
+    assert.ok(g.saveGame());
+  });
+  const allSlots=Game.getSaveSlots();
+  assert.equal(allSlots.length,6,'应提供 6 个独立职业存档位');
+  roster.forEach(([cid,name],idx)=>{
+    assert.equal(allSlots[idx]?.classId,cid);
+    assert.equal(allSlots[idx]?.name,name);
+    assert.equal(allSlots[idx]?.level,10+idx*5);
+    assert.equal(Game.hasClassSlot(cid),true);
+  });
+
+  // Deleting/restarting one class must NOT touch the other 5 classes
+  assert.ok(Game.deleteClassSlot('vampire'));
+  assert.equal(Game.loadClassSlot('vampire'),null);
+  assert.equal(Game.loadClassSlot('necromancer')?.hero.name,'冥渊死神');
+  assert.equal(Game.loadClassSlot('warrior')?.hero.name,'亚特战神');
+
+  // 2) Lossless migration from legacy 3-slot layout (e.g. necromancer sitting in old slot_2)
+  Game.clearSave();
+  const wSave=new Game('warrior','旧战士'); wSave.hero.level=35; wSave.recalcHeroStats();
+  const mSave=new Game('mage','旧法师'); mSave.hero.level=12; mSave.recalcHeroStats();
+  const nSave=new Game('necromancer','旧死灵'); nSave.hero.level=30; nSave.recalcHeroStats();
+  localStorage.setItem('moyu_chronicles_slot_0',wSave.exportSaveJson());
+  localStorage.setItem('moyu_chronicles_slot_1',mSave.exportSaveJson());
+  localStorage.setItem('moyu_chronicles_slot_2',nSave.exportSaveJson()); // legacy slot 2 held necromancer!
+
+  const migrated=Game.getSaveSlots();
+  assert.equal(migrated[0]?.classId,'warrior');
+  assert.equal(migrated[0]?.name,'旧战士');
+  assert.equal(migrated[1]?.classId,'mage');
+  assert.equal(migrated[1]?.name,'旧法师');
+  assert.equal(migrated[2],null,'旧槽位 2 迁出后应腾空给血族');
+  assert.equal(migrated[5]?.classId,'necromancer','死灵师应自动无损迁移至专属槽位 5');
+  assert.equal(migrated[5]?.name,'旧死灵');
+  assert.equal(migrated[5]?.level,30);
+
+  // Subsequent reads should fast-path with zero extra writes
+  const writesBeforeRead=writes;
+  Game.getSaveSlots();
+  assert.equal(writes,writesBeforeRead,'迁移完成后再次读取存档列表不应产生多余写入');
+
+  // 3) Driver.js-style spotlight tour step structure covers desktop & mobile cleanly
+  const { buildTourSteps } = await vite.ssrLoadModule('/src/components/SpotlightTour.tsx');
+  const desktopSteps=buildTourSteps(false,true);
+  const mobileSteps=buildTourSteps(true,true);
+  assert.equal(desktopSteps.length,8,'桌面端应具备 8 步完整功能引导');
+  assert.equal(mobileSteps.length,8,'移动端应具备 8 步完整功能引导');
+  assert.ok(desktopSteps.some(s=>s.hudHint==='expand-left'),'应包含自动展开左侧幻兽/任务面板的引导步骤');
+  assert.ok(desktopSteps.some(s=>s.hudHint==='open-menu'),'应包含自动打开核心功能总控菜单的引导步骤');
+  assert.ok(mobileSteps.some(s=>s.fallbackNote),'移动端安全区隐藏技能轮盘时应具备友好说明');
+});
+
+test('10项深度优化回归：飘字防叠、极限闪避反击、四大套装羁绊、诅咒祭坛/流浪神匠及新Boss/地砖',async()=>{
+  const { MONSTER_TEMPLATES } = await vite.ssrLoadModule('/src/game/data.ts');
+  const { sound } = await vite.ssrLoadModule('/src/game/audio.ts');
+  const { getActiveEquipmentSets } = await vite.ssrLoadModule('/src/game/equipment/sets.ts');
+
+  // 1) Late-game unique Boss shapes & dedicated seamless floor tiles (#4, #6)
+  assert.equal(MONSTER_TEMPLATES.boss_lucifer.shape,'boss_lucifer','路西法应使用专属炽天使建模而非蜘蛛');
+  assert.equal(MONSTER_TEMPLATES.boss_dracula.shape,'boss_dracula','德古拉应使用专属血皇建模');
+  assert.equal(MONSTER_TEMPLATES.boss_frostqueen.shape,'boss_frostqueen','极寒女王应使用专属冰皇建模');
+  assert.equal(MAPS.volcano.tileAsset,'./assets/tile_volcano.webp');
+  assert.equal(MAPS.citadel.tileAsset,'./assets/tile_citadel.webp');
+  assert.equal(MAPS.sanctum.tileAsset,'./assets/tile_sanctum.webp');
+  assert.equal(MAPS.throne.tileAsset,'./assets/tile_throne.webp');
+
+  // 2) Dedicated Boss physical SFX & Perfect Dodge SFX execute cleanly headless (#3)
+  sound.playBossHeavySlash();
+  sound.playBossDashWhoosh();
+  sound.playBossLeapSlam();
+  sound.playBossRageRoar();
+  sound.playPerfectDodge();
+
+  // 3) Floating text fans left/right, anti-stacks, and coalesces rapid multi-hits on the same target (#1)
+  const e=new Game('warrior','全优化测试');
+  e.enterMap('gobi');
+  e.addFloatingText(500,500,'暴击 999!','#fde047',18,true);
+  e.addFloatingText(500,500,'暴击 888!','#fde047',18,true);
+  assert.equal(e.floatingTexts.length,2);
+  assert.ok(e.floatingTexts[0].vx!==0 && e.floatingTexts[1].vx!==0,'战斗暴击飘字应具备左右抛物线散射初速度');
+  assert.notEqual(Math.sign(e.floatingTexts[0].vx),Math.sign(e.floatingTexts[1].vx),'相邻暴击飘字应左右交替分流防遮挡');
+  e.floatingTexts=[];
+  const rapidMob=e.monsters.find(m=>!m.isBoss);
+  assert.ok(rapidMob);
+  rapidMob.hp=rapidMob.maxHp=999999;
+  // Option C: Ordinary non-crit hits do not clutter the screen
+  e.applyDamageToMonster(rapidMob,300,false,false,false);
+  e.applyDamageToMonster(rapidMob,200,false,false,true);
+  assert.equal(e.floatingTexts.length,0,'普通非暴击/幻兽普攻不飘白字刷屏');
+  // Rapid crits within 0.24s coalesce cleanly
+  for(let k=0;k<6;k++) e.applyDamageToMonster(rapidMob,500,true);
+  assert.equal(e.floatingTexts.length,1,'同目标 0.24s 内高频连击应合并为 1 条紧凑跳字不挡视线');
+  assert.ok(!e.floatingTexts[0].text.includes('暴击'),'紧凑暴击数字不应带冗长「暴击 」前缀');
+  assert.equal(e.floatingTexts[0].amount,3000,'合并后的跳字应准确累加 6 次连击总伤');
+  // Spaced-out crits on the SAME monster never exceed 3 concurrent floating texts
+  for(let k=0;k<5;k++){
+    for(const f of e.floatingTexts) f.life=Math.max(0.15,f.maxLife-0.3);
+    e.applyDamageToMonster(rapidMob,600+k*10,true);
+  }
+  const perMobCount=e.floatingTexts.filter(f=>f.targetKey===rapidMob.id).length;
+  assert.equal(perMobCount,3,'单个怪物头顶同时最多保留 3 条飘字');
+
+  // 3b) Boss death rallies all remaining stage minions across the map (ignoring leash) to attack the hero
+  const rallyGame=new Game('warrior','反扑测试');
+  rallyGame.enterMap('swamp');
+  const stageBoss=rallyGame.monsters.find(m=>m.isBoss);
+  assert.ok(stageBoss);
+  const farMinion=rallyGame.monsters.find(m=>!m.isBoss&&!m.isTreasureGoblin&&Math.hypot(m.x-stageBoss.x,m.y-stageBoss.y)>750);
+  const nearGuard=rallyGame.monsters.find(m=>!m.isBoss&&!m.isTreasureGoblin&&Math.hypot(m.x-stageBoss.x,m.y-stageBoss.y)<=360);
+  assert.ok(farMinion && nearGuard,'毒沼地图应同时存在 Boss 附近护卫与远处小怪');
+  rallyGame.hero.x=stageBoss.x+90;rallyGame.hero.y=stageBoss.y;
+  nearGuard.aiState='idle';
+  rallyGame.applyDamageToMonster(stageBoss,100,false);
+  assert.equal(nearGuard.aiState,'chase','Boss 遇袭时贴身护卫小兵应立即援护追击');
+  const startDist=Math.hypot(farMinion.x-rallyGame.hero.x,farMinion.y-rallyGame.hero.y);
+  rallyGame.applyDamageToMonster(stageBoss,stageBoss.maxHp*2,true);
+  assert.equal(farMinion.rallyHunt,true,'关卡 Boss 阵亡后，剩余小兵应立刻进入全图反扑状态');
+  assert.equal(farMinion.aiState,'chase');
+  for(let step=0;step<25;step++) rallyGame.updateMonsters(0.1,rallyGame.now()+step*100);
+  const afterDist=Math.hypot(farMinion.x-rallyGame.hero.x,farMinion.y-rallyGame.hero.y);
+  assert.equal(farMinion.leashReturning,false,'反扑小兵不应触发 680px 拉脱回位');
+  assert.ok(afterDist<startDist-180,`Boss 死后远处小兵应持续加速迎上来进攻 (start=${Math.round(startDist)}, after=${Math.round(afterDist)})`);
+
+  // 4) Perfect Dodge counter-window (#7): CD refund + +18% XP + guaranteed Crit + 2x Boss stagger!
+  const boss=e.monsters.find(m=>m.isBoss);
+  assert.ok(boss);
+  boss.x=1000;boss.y=700;
+  e.hero.x=1000;e.hero.y=700;
+  e.hero.facing=0;
+  e.hero.xpEnergy=20;
+  e.hero.dashCdUntil=0;
+  e.hero.skillCds['w_whirl']=e.now()+5000;
+  e.telegraphs=[{
+    id:777,kind:'circle',x:1000,y:700,angle:0,radius:110,elapsed:0.9,duration:1.2,
+    damage:500,attackerBp:boss.battlePower,bossId:boss.id,label:'测试红圈',color:'#ef4444'
+  }];
+  assert.ok(e.performDash(),'应成功向安全区闪避');
+  assert.ok(e.perfectDodgeUntil>e.now(),'躲出红圈应激活极限闪避破绽反击窗口');
+  assert.equal(e.hero.xpEnergy,38,'极限闪避应奖励 +18% XP 怒气');
+  assert.ok(e.hero.skillCds['w_whirl']<=e.now()+3600,'极限闪避应缩减非XP技能冷却 1.5s');
+  assert.ok(e.getActiveBuffs().some(b=>b.id==='perfect_dodge'),'HUD Buff 栏应展示破绽反击');
+  assert.equal(e.calcHeroDamage(1,boss).isCrit,true,'破绽反击窗口内攻击应 100% 必定暴击');
+  boss.stagger=0;
+  e.applyDamageToMonster(boss,100,true);
+  const staggerDuringCounter=boss.stagger;
+  e.perfectDodgeUntil=0;
+  boss.stagger=0;
+  e.applyDamageToMonster(boss,100,true);
+  assert.ok(staggerDuringCounter>boss.stagger*1.7,'破绽反击期间对 BOSS 破韧效率应翻倍');
+
+  // 5) Thematic Equipment Sets (2/4/6pc) stats, combat procs, save & tamper rejection (#8)
+  const slots=['weapon','armor','helmet','necklace','bracelet','boots'];
+  const baseAtkBefore=e.hero.totalPatk;
+  slots.forEach(s=>{ e.hero.equipment[s].setId='inferno'; });
+  e.recalcHeroStats();
+  const infSets=getActiveEquipmentSets(e.hero.equipment);
+  assert.equal(infSets.auraSet?.id,'inferno','穿戴 6 件炼狱炎魔应激活 6 件套光环');
+  assert.ok(e.hero.totalPatk>baseAtkBefore,'炼狱炎魔 2 件套应提升全攻击力');
+  assert.ok(e.getActiveBuffs().some(b=>b.id==='set_inferno'),'HUD Buff 栏应展示已激活套装');
+
+  // Frost Dragon 4pc triggers shield on dash
+  slots.forEach(s=>{ e.hero.equipment[s].setId='frost_dragon'; });
+  e.recalcHeroStats();
+  e.heroWard=0;
+  e.hero.dashCdUntil=0;
+  e.telegraphs=[];
+  assert.ok(e.performDash());
+  assert.ok(e.heroWard>0,'霜龙圣咏 4 件套闪避时应触发霜晶护盾');
+
+  // Save/parse persistence & tamper rejection for setId
+  e.saveGame();
+  const loaded=restore();
+  assert.equal(loaded.hero.equipment.weapon.setId,'frost_dragon');
+  const badSet=JSON.parse(e.exportSaveJson());
+  badSet.hero.equipment.weapon.setId='invalid_set';
+  assert.equal(parseSave(JSON.stringify(badSet)),null,'非法套装 ID 存档必须被拒绝');
+
+  // 6) Dynamic Field Encounters: Wandering Smith & Cursed Altar (#9)
+  const smithItem={id:'test_smith',kind:'wandering_smith',x:900,y:650,name:'神秘流浪神匠',used:false};
+  const prevSoul=Math.min(...Object.values(e.hero.equipment).map(q=>q.soulLevel));
+  assert.ok(e.activateInteractable(smithItem));
+  assert.ok(Object.values(e.hero.equipment).some(q=>q.soulLevel>prevSoul),'流浪神匠应免费强化最低魔魂装备 +1');
+
+  const soulBefore=e.getItemCount('soul_stone');
+  const xoBefore=e.getItemCount('egg_spirit_xo');
+  const gearBefore=e.journal.gear.length;
+  const altarItem={id:'test_altar',kind:'cursed_altar',x:960,y:650,name:'诅咒灵魂祭坛',used:false};
+  assert.ok(e.activateInteractable(altarItem));
+  assert.equal(e.cursedAmbush?.remaining,3,'诅咒祭坛应刷出 3 名限时诅咒精英');
+  const cursedMobs=e.monsters.filter(m=>m.cursedWave);
+  assert.equal(cursedMobs.length,3);
+  cursedMobs.forEach(cm=>e.applyDamageToMonster(cm,1e8,true));
+  assert.equal(e.cursedAmbush,null,'清空 3 名诅咒精英后试炼应完成结算');
+  assert.equal(e.getItemCount('soul_stone'),soulBefore+2,'诅咒试炼应奖励灵魂晶石 ×2');
+  assert.equal(e.getItemCount('egg_spirit_xo'),xoBefore+1,'诅咒试炼应奖励极品XO幻兽蛋 ×1');
+  assert.ok(e.journal.gear.length>gearBefore,'诅咒试炼应奖励精品主题套装装备');
+
+  // 7) Renderer handles new Bosses, attacking Pets, 6pc Aura, Cursed Altar & Smith with zero shadowBlur/filter
+  let usedBlur=false, usedFilter=false;
+  const strictCtx=new Proxy({},{
+    get:(_,prop)=>prop==='measureText'?()=>({width:60}):()=>({addColorStop(){},width:60}),
+    set:(_,prop,val)=>{
+      if(prop==='shadowBlur'&&Number(val)>0) usedBlur=true;
+      if(prop==='filter'&&val&&val!=='none') usedFilter=true;
+      return true;
+    },
+  });
+  const renderer=new MoyuRenderer();
+  if(e.eudemons[0]){ e.eudemons[0].state='deployed'; e.eudemons[0].attackCd=0.82; }
+  e.worldInteractables=[
+    {id:'r1',kind:'cursed_altar',x:e.hero.x+90,y:e.hero.y,name:'诅咒祭坛',used:false},
+    {id:'r2',kind:'wandering_smith',x:e.hero.x-90,y:e.hero.y,name:'流浪神匠',used:false},
+  ];
+  for(const shape of ['boss_lucifer','boss_dracula','boss_frostqueen']){
+    boss.shape=shape;
+    renderer.render(strictCtx,e,1280,720,1);
+  }
+  assert.equal(usedBlur,false,'新 Boss/幻兽攻击帧/奇遇与套装光环渲染不得使用 shadowBlur');
+  assert.equal(usedFilter,false,'新 Boss/幻兽攻击帧/奇遇与套装光环渲染不得使用 ctx.filter');
+});
+
+test('关卡 BOSS 挑战度强化：阶梯韧性、未破防霸体减伤、单次防秒杀与 50% 锁血狂暴血盾',()=>{
+  const e=new Game('warrior','首领难度测试');
+  // 1) Tier-scaled Boss tenacity: good/superior=100, elite=140, mythic=180
+  e.enterMap('treeheart');
+  const pumpkin=e.monsters.find(m=>m.templateId==='boss_pumpkin');
+  assert.equal(pumpkin.maxStagger,100);
+
+  e.enterMap('gobi');
+  const barlog=e.monsters.find(m=>m.templateId==='boss_barlog');
+  assert.equal(barlog.maxStagger,140,'精品级首领韧性条应提升至 140');
+  assert.ok(barlog.specialCd<=2.0,'首领开战 2 秒内即应准备首个招牌大招');
+
+  // 2) Unbroken Super-Armor (-18% in calcHeroDamage) + Anti-One-Shot Cap (24% maxHp) + 50% Phase-2 Gate with Rage Ward
+  barlog.brokenUntil=0;
+  e.hero.totalPatk=2000;
+  e.hero.battlePower=barlog.battlePower;
+  const unbrokenSamples=Array.from({length:20},()=>e.calcHeroDamage(1.0,barlog,-10).damage);
+  barlog.brokenUntil=e.now()+5000;
+  const brokenSamples=Array.from({length:20},()=>e.calcHeroDamage(1.0,barlog,-10).damage);
+  const avgUnbroken=unbrokenSamples.reduce((a,b)=>a+b,0)/unbrokenSamples.length;
+  const avgBroken=brokenSamples.reduce((a,b)=>a+b,0)/brokenSamples.length;
+  assert.ok(avgUnbroken<avgBroken*0.9,'未破防状态下 BOSS 应具备 18% 霸体减伤');
+  barlog.brokenUntil=0;
+
+  // Over-leveled hero single hit is capped at <=24% Boss maxHp in calcHeroDamage
+  e.hero.totalPatk=500000;
+  e.hero.battlePower=999;
+  const burst=e.calcHeroDamage(5.0,barlog,1);
+  assert.ok(burst.damage<=Math.round(barlog.maxHp*0.24),'实战单次爆发伤害不得超过 BOSS 最大生命的 24%');
+
+  // Huge hit (70% maxHp) cannot skip 50% Phase-2 Rage straight to 0 HP!
+  barlog.hp=Math.round(barlog.maxHp*0.62);
+  barlog.enraged=false;
+  barlog.ward=0;
+  e.applyDamageToMonster(barlog,Math.round(barlog.maxHp*0.7),true,false);
+  assert.equal(barlog.enraged,true,'跌破 50% 血量应强制触发二阶段狂暴');
+  assert.ok(barlog.hp>=Math.round(barlog.maxHp*0.49),'单次非秒杀大招不得跳过 50% 狂暴阶段直接秒杀 BOSS');
+  assert.ok((barlog.ward??0)>=Math.round(barlog.maxHp*0.11),'普通难度狂暴二阶段也应开启 12% 狂暴血盾');
+
+  // 3) Mythic tier tenacity = 180
+  e.enterMap('abyss');
+  const emperor=e.monsters.find(m=>m.templateId==='boss_demon_emperor');
+  assert.equal(emperor.maxStagger,180,'神话级首领韧性条应提升至 180');
 });

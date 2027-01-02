@@ -1,4 +1,4 @@
-import { ChevronDown, Map as MapIcon, Menu, Pause, X } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Map as MapIcon, Menu, Pause, X } from 'lucide-react';
 import '../styles/combat-bar.css';
 import { useSkillGesture, type SkillInput } from './skillGesture';
 import React, { useState } from 'react';
@@ -7,6 +7,7 @@ import { getActiveSkin } from '../game/skins';
 import { toStageLocal, type OrientationMode, type StageRotation } from '../game/orientation';
 import { UiSnapshot } from '../game/types';
 import { MobileSkillCluster, MobileUtilityDock, VirtualJoystick } from './MobileControls';
+import type { TourHudHint } from './SpotlightTour';
 
 interface Props extends SkillInput {
   snap: UiSnapshot;
@@ -44,6 +45,8 @@ interface Props extends SkillInput {
   onExitTower: () => void;
   onOpenModal: (modal: 'eudemon' | 'hatchery' | 'evolution' | 'forge' | 'map' | 'nobility' | 'settings') => void;
   onMinimapClick: (worldX: number, worldY: number) => void;
+  tourHudHint?: TourHudHint | null;
+  onStartTour?: () => void;
 }
 
 export const GameHUD: React.FC<Props> = React.memo(({
@@ -78,11 +81,19 @@ export const GameHUD: React.FC<Props> = React.memo(({
   onExitTower,
   onOpenModal,
   onMinimapClick,
+  tourHudHint = null,
+  onStartTour,
 }) => {
   const cfg = snap.settings;
   const [panel, setPanel] = useState<'menu' | 'map' | null>(null);
-  const [leftExpanded, setLeftExpanded] = useState(true);
-  const expanded = panel === 'map';
+  const [leftExpanded, setLeftExpanded] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(true);
+  const [pureView, setPureView] = useState(false);
+  const effectivePureView = tourHudHint ? false : pureView;
+  const effectiveLeftExpanded = tourHudHint === 'expand-left' ? true : leftExpanded;
+  const effectiveMinimapOpen = tourHudHint === 'open-minimap' ? true : minimapOpen;
+  const effectivePanel = tourHudHint === 'open-menu' ? 'menu' : panel;
+  const expanded = effectivePanel === 'map';
   const simple = cfg.simple;
   const closePanel = () => setPanel(null);
   const barRef = React.useRef<HTMLDivElement>(null);
@@ -236,11 +247,12 @@ export const GameHUD: React.FC<Props> = React.memo(({
   };
 
   const renderStageGuideBar = () => {
-    if (mapId === 'cronus' || tower) return null;
+    if ((mapId === 'cronus' && tourHudHint !== 'show-guide-bar') || tower) return null;
     const isBossMode = stageGuide.kind === 'slay_boss';
 
     return (
       <div
+        data-tour="stage-guide"
         className={`stage-guide-banner stage-guide-compact ${
           isBossMode ? 'stage-guide-boss' : stageGuide.kind === 'stage_clear' ? 'stage-guide-clear' : ''
         }`}
@@ -355,9 +367,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
       <div
         className="gothic-panel"
         style={{
-          width: 'min(230px, 100%)',
+          width: isMobile ? 'min(238px, 100%)' : 'min(266px, 100%)',
           minWidth: 0,
-          padding: '4px 8px',
+          padding: '5px 9px 6px',
           borderColor: selectedTarget.isTreasureGoblin
             ? '#fde047'
             : selectedTarget.isBoss
@@ -370,8 +382,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            fontSize: 10.5,
-            gap: 4,
+            fontSize: 11.5,
+            lineHeight: 1.25,
+            gap: 6,
           }}
         >
           <span
@@ -420,12 +433,12 @@ export const GameHUD: React.FC<Props> = React.memo(({
         </div>
         <div
           style={{
-            height: 8,
+            height: isMobile ? 16 : 17,
             background: '#09050a',
-            border: '1px solid rgba(212,164,78,0.45)',
-            borderRadius: 3,
+            border: '1px solid rgba(212,164,78,0.48)',
+            borderRadius: 4,
             overflow: 'hidden',
-            marginTop: 3,
+            marginTop: 4,
             position: 'relative',
           }}
         >
@@ -446,22 +459,25 @@ export const GameHUD: React.FC<Props> = React.memo(({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: 8,
+              fontSize: 10.5,
+              lineHeight: 1,
               fontWeight: 800,
+              fontVariantNumeric: 'tabular-nums',
               color: '#fff',
               textShadow: '0 1px 2px #000',
+              whiteSpace: 'nowrap',
             }}
           >
             {Math.ceil(selectedTarget.hp).toLocaleString()} / {selectedTarget.maxHp.toLocaleString()}
           </span>
         </div>
         {selectedTarget.isBoss && selectedTarget.maxStagger ? (
-          <div style={{ marginTop: 3 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 8.5, fontWeight: 800, color: selectedTarget.broken ? '#fde047' : '#fbbf24' }}>
-              <span>{selectedTarget.broken ? '💥 韧性击破 · 易伤 +35%!' : '🛡 首领韧性条'}</span>
-              <span>{selectedTarget.broken ? '破防中' : `${Math.round(selectedTarget.stagger || 0)}/${selectedTarget.maxStagger}`}</span>
+          <div style={{ marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, lineHeight: 1.2, fontWeight: 800, color: selectedTarget.broken ? '#fde047' : '#fbbf24' }}>
+              <span>{selectedTarget.broken ? '💥 韧性击破 · 易伤 +35%!' : '🛡 首领霸体 (-18%伤 · 破韧易伤+35%)'}</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{selectedTarget.broken ? '破防中' : `${Math.round(selectedTarget.stagger || 0)}/${selectedTarget.maxStagger}`}</span>
             </div>
-            <div style={{ height: 4, background: '#0c0812', borderRadius: 2, overflow: 'hidden', marginTop: 1.5 }}>
+            <div style={{ height: 5, background: '#0c0812', borderRadius: 2.5, overflow: 'hidden', marginTop: 2 }}>
               <div
                 style={{
                   width: selectedTarget.broken ? '100%' : `${Math.min(100, ((selectedTarget.stagger || 0) / selectedTarget.maxStagger) * 100)}%`,
@@ -558,9 +574,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
   );
 
   const combatBar = (
-    <div ref={barRef} className="combat-bar">
+    <div ref={barRef} className={`combat-bar${isMobile ? ' is-mobile-hud' : ''}${effectivePureView ? ' is-pure-view' : ''}`}>
       {detail}
-      <aside className={`combat-left-stack${leftExpanded ? '' : ' is-collapsed'}`} aria-label="角色状态与任务">
+      <aside data-tour="hero-stack" className={`combat-left-stack${effectiveLeftExpanded && !effectivePureView ? '' : ' is-collapsed'}`} aria-label="角色状态与任务">
         {/* Always-Visible Hero Identity, Vitals, Nobility & Currency Card */}
         <section className="combat-hero-card">
           <div className="combat-hero-top">
@@ -588,7 +604,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
                 <span className="combat-hero-bp">战力 {hero.battlePower}</span>
                 <button
                   type="button"
-                  className="combat-left-toggle"
+                  className="combat-left-toggle combat-hero-skin-btn"
                   title="打开角色皮肤幻化衣橱"
                   onClick={() => { closePanel(); onBook(15); }}
                   style={{ fontSize: 10, padding: '0 5px', width: 'auto', color: '#fde047' }}
@@ -601,25 +617,30 @@ export const GameHUD: React.FC<Props> = React.memo(({
                   aria-expanded={leftExpanded}
                   aria-label={leftExpanded ? '收起左侧面板' : '展开左侧面板'}
                   title={leftExpanded ? '收起左侧详情' : '展开左侧详情'}
-                  onClick={() => setLeftExpanded((v) => !v)}
+                  onClick={() => {
+                    if (pureView) setPureView(false);
+                    setLeftExpanded((v) => !v);
+                  }}
                 >
                   <ChevronDown size={13} />
                 </button>
               </div>
 
-              <div className="combat-hero-row2">
-                <button
-                  type="button"
-                  className="combat-nobility-btn"
-                  onClick={() => { closePanel(); onOpenModal('nobility'); }}
-                  title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
-                  style={{ borderColor: `${nobTier.color}66`, color: nobTier.color }}
-                >
-                  {nobTier.badge} {hero.nobilityTitle} ▸
-                </button>
-                <span className="combat-currency-ms" title="魔石">◈ {hero.magicStones}</span>
-                <span className="combat-currency-gold" title="金币">🪙 {hero.gold.toLocaleString()}</span>
-              </div>
+              {effectiveLeftExpanded && !effectivePureView && (
+                <div className="combat-hero-row2">
+                  <button
+                    type="button"
+                    className="combat-nobility-btn"
+                    onClick={() => { closePanel(); onOpenModal('nobility'); }}
+                    title="点击进入帝国爵位圣殿（捐献晋升加战力与爆率）"
+                    style={{ borderColor: `${nobTier.color}66`, color: nobTier.color }}
+                  >
+                    {nobTier.badge} {hero.nobilityTitle} ▸
+                  </button>
+                  <span className="combat-currency-ms" title="魔石">◈ {hero.magicStones}</span>
+                  <span className="combat-currency-gold" title="金币">🪙 {hero.gold.toLocaleString()}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -659,7 +680,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
           </div>
         </section>
 
-        {leftExpanded && (
+        {effectiveLeftExpanded && !effectivePureView && (
           <div className="combat-left-details">
             {/* Always-Visible Active Eudemons Quick-Control Strip */}
             <div className="combat-pets-stack">
@@ -746,70 +767,103 @@ export const GameHUD: React.FC<Props> = React.memo(({
           </div>
         )}
       </aside>
-      <div className="combat-actions">
+      <div className="combat-actions" data-tour="top-actions">
         <button type="button" aria-label="打开小地图" title="小地图与自动寻路" onClick={()=>setPanel('map')}>
-          <MapIcon size={16}/><span>{tower?.trial || mapDef.name}{progress && <small>{progress}</small>}</span>
+          <MapIcon size={isMobile ? 14 : 15}/><span>{tower?.trial || mapDef.name}{progress && <small>{progress}</small>}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={pureView}
+          aria-label={pureView ? '恢复完整界面' : '纯净视野'}
+          title={pureView ? '恢复完整界面' : '纯净视野（收起外围面板）'}
+          onClick={() => {
+            closePanel();
+            setPureView((v) => !v);
+          }}
+        >
+          {pureView ? <EyeOff size={isMobile ? 14 : 15} /> : <Eye size={isMobile ? 14 : 15} />}
+          {!isMobile && <span style={{ fontSize: 11 }}>{pureView ? '还原' : '纯净'}</span>}
         </button>
         <button type="button" aria-label="暂停" title="暂停" onClick={()=>{closePanel();onPause()}}>
-          <Pause size={16} fill="currentColor"/>
+          <Pause size={isMobile ? 14 : 15} fill="currentColor"/>
         </button>
         {!isMobile && (
           <button type="button" aria-label="快捷键图鉴" title="快捷键图鉴 [? / K]" onClick={()=>{closePanel();onOpenHotkeys()}}>
             <span style={{ fontWeight: 900, fontSize: 13 }}>?</span>
           </button>
         )}
-        <button type="button" aria-expanded={panel === 'menu'} onClick={()=>setPanel(panel === 'menu' ? null : 'menu')}>
-          {panel === 'menu' ? <X size={17}/> : <Menu size={17}/>}菜单
+        <button type="button" aria-expanded={effectivePanel === 'menu'} onClick={()=>setPanel(panel === 'menu' ? null : 'menu')}>
+          {effectivePanel === 'menu' ? <X size={isMobile ? 15 : 16}/> : <Menu size={isMobile ? 15 : 16}/>}菜单
           {(hasReward || readyEggsCount>0) && <i className="hb-dot"/>}
         </button>
       </div>
       <div className="combat-target">
-        {renderStageGuideBar()}
+        {!effectivePureView && renderStageGuideBar()}
         {renderTargetBar()}
         {renderTowerHud()}
         {bossBanner && <div className="boss-banner" style={{color:bossBanner.color}}>{bossBanner.text}</div>}
       </div>
-      <div className="combat-right-stack">
-        <section className="combat-minimap" aria-label="常驻小地图">
-          <div className="combat-minimap-head">
-            <span>
-              {snap.minimapMonsters.length > 0 ? `${snap.minimapMonsters.length} 敌` : '安全区'}
-              {boss && ` · 首领${bearing}`}
-            </span>
-            <div>
-              <button
-                type="button"
-                title="关卡 / 魔塔传送"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closePanel();
-                  onOpenModal('map');
-                }}
-              >
-                关卡
-              </button>
-              <button
-                type="button"
-                title="放大地图"
+      {!effectivePureView && (
+        <div className="combat-right-stack">
+          <section data-tour="minimap" className={`combat-minimap${effectiveMinimapOpen ? '' : ' is-minimized'}`} aria-label="常驻小地图">
+            <div className="combat-minimap-head">
+              <span
+                role="button"
+                tabIndex={0}
+                title="点击放大地图"
+                style={{ cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setPanel('map');
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setPanel('map');
+                  }
+                }}
               >
-                放大
-              </button>
+                {snap.minimapMonsters.length > 0 ? `${snap.minimapMonsters.length} 敌` : '安全区'}
+                {boss && ` · 首领${bearing}`}
+              </span>
+              <div>
+                <button
+                  type="button"
+                  title="关卡 / 魔塔传送"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closePanel();
+                    onOpenModal('map');
+                  }}
+                >
+                  关卡
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={minimapOpen}
+                  title={minimapOpen ? '收起小地图' : '展开小地图'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMinimapOpen((v) => !v);
+                  }}
+                >
+                  {minimapOpen ? '▴' : '▾'}
+                </button>
+              </div>
             </div>
+            {effectiveMinimapOpen && (
+              <div className="combat-minimap-canvas">
+                {renderMinimapBox('100%', '100%', true)}
+              </div>
+            )}
+          </section>
+          <div className="combat-info">
+            {stats && <div className="hb-mini">{stats}</div>}
+            {renderComboMeter()}
           </div>
-          <div className="combat-minimap-canvas">
-            {renderMinimapBox('100%', '100%', true)}
-          </div>
-        </section>
-        <div className="combat-info">
-          {stats && <div className="hb-mini">{stats}</div>}
-          {renderComboMeter()}
         </div>
-      </div>
-      {panel === 'menu' && <section className="combat-drawer combat-menu gothic-panel" aria-label="游戏菜单">
+      )}
+      {effectivePanel === 'menu' && <section data-tour="menu-drawer" className="combat-drawer combat-menu gothic-panel" aria-label="游戏菜单">
         {renderStageStepper()}
         <div>
           {action('关卡 / 魔塔',()=>onOpenModal('map'))}
@@ -820,6 +874,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
           {action('幻化升星',()=>onOpenModal('evolution'))}
           {action('爵位',()=>onOpenModal('nobility'))}
           {action('联机',()=>onBook(7))}
+          {onStartTour && action('🎓 新手引导', onStartTour)}
           {action('回城',onHome)}
           {action('设置与存档',()=>onOpenModal('settings'))}
           {action('战斗设置',()=>onBook(8))}
@@ -835,19 +890,21 @@ export const GameHUD: React.FC<Props> = React.memo(({
   );
 
   if (isMobile) {
+    const isSafeZone = mapDef.isSafeZone;
     return (
       <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
         {combatBar}
-        {/* BOTTOM-LEFT: Dynamic Floating 360° Virtual Joystick */}
+        {/* BOTTOM-LEFT: Compact Translucent 360° Virtual Joystick */}
         <div
+          data-tour="mobile-joystick"
           style={{
             position: 'absolute',
             bottom: 'max(4px, var(--safe-bottom, 0px))',
             left: isPortraitPlay ? 'max(2px, var(--safe-left, 0px))' : 'max(4px, var(--safe-left, 0px))',
-            opacity: cfg.opacity / 100,
+            opacity: (cfg.opacity / 100) * (isSafeZone ? 0.58 : 0.72),
             transform: isPortraitPlay
-              ? `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.84)`
-              : `translate(${cfg.stickX}px, -${cfg.stickY}px)`,
+              ? `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.80)`
+              : `translate(${cfg.stickX}px, -${cfg.stickY}px) scale(0.76)`,
             transformOrigin: 'left bottom',
             pointerEvents: 'auto',
           }}
@@ -855,54 +912,61 @@ export const GameHUD: React.FC<Props> = React.memo(({
           <VirtualJoystick onMove={onJoystickMove} rotation={rotation} />
         </div>
 
-        {/* BOTTOM-CENTER: Separated Utility Dock (Potions / Auto / Pickup / Lock / Mount) */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: isPortraitPlay
-              ? 'calc(max(6px, var(--safe-bottom, 0px)) + 182px)'
-              : 'max(8px, var(--safe-bottom, 0px))',
-            left: isPortraitPlay
-              ? '50%'
-              : 'calc((100% + max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px)) - 76px) / 2)',
-            transform: 'translateX(-50%)',
-            pointerEvents: 'auto',
-          }}
-        >
-          <MobileUtilityDock
-            snap={snap}
-            onUseItem={onUseItem}
-            onToggleAuto={onToggleAuto}
-            onPickupAll={onPickupAll}
-            onCycleTarget={onCycleTarget}
-            onToggleMount={onToggleMount}
-          />
-        </div>
+        {/* Safe Zone auto-hides combat utility dock & skill wheel to keep Cronus City open */}
+        {!isSafeZone && (
+          <>
+            {/* BOTTOM-CENTER: Slim Translucent Utility Dock */}
+            <div
+              style={{
+                position: 'absolute',
+                bottom: isPortraitPlay
+                  ? 'calc(max(6px, var(--safe-bottom, 0px)) + 168px)'
+                  : 'max(5px, var(--safe-bottom, 0px))',
+                left: isPortraitPlay
+                  ? '50%'
+                  : 'calc((100% + max(8px, var(--safe-left, 0px)) - max(8px, var(--safe-right, 0px)) - 70px) / 2)',
+                transform: isPortraitPlay ? 'translateX(-50%) scale(0.88)' : 'translateX(-50%) scale(0.84)',
+                transformOrigin: 'center bottom',
+                pointerEvents: 'auto',
+              }}
+            >
+              <MobileUtilityDock
+                snap={snap}
+                onUseItem={onUseItem}
+                onToggleAuto={onToggleAuto}
+                onPickupAll={onPickupAll}
+                onCycleTarget={onCycleTarget}
+                onToggleMount={onToggleMount}
+              />
+            </div>
 
-        {/* BOTTOM-RIGHT: Clean Spacious 7-Orb Combat Skill Wheel */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 'max(4px, var(--safe-bottom, 0px))',
-            right: isPortraitPlay ? 'max(4px, var(--safe-right, 0px))' : 'max(8px, var(--safe-right, 0px))',
-            opacity: cfg.opacity / 100,
-            transform: isPortraitPlay
-              ? `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.86})`
-              : `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${cfg.scale / 100})`,
-            transformOrigin: 'right bottom',
-            pointerEvents: 'none',
-          }}
-        >
-          <MobileSkillCluster
-            snap={snap}
-            rotation={rotation}
-            onHoldAttack={onHoldAttack}
-            onCastSkill={onCastSkill}
-            onAim={onAim}
-            onCastPetSynergy={onCastPetSynergy}
-            onDash={onDash}
-          />
-        </div>
+            {/* BOTTOM-RIGHT: Compact Scaled 7-Orb Combat Skill Wheel (clears minimap with breathing room) */}
+            <div
+              data-tour="mobile-skills"
+              style={{
+                position: 'absolute',
+                bottom: 'max(2px, var(--safe-bottom, 0px))',
+                right: isPortraitPlay ? 'max(4px, var(--safe-right, 0px))' : 'max(4px, var(--safe-right, 0px))',
+                opacity: (cfg.opacity / 100) * 0.9,
+                transform: isPortraitPlay
+                  ? `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.82})`
+                  : `translate(-${cfg.insetX}px, -${cfg.insetY}px) scale(${(cfg.scale / 100) * 0.76})`,
+                transformOrigin: 'right bottom',
+                pointerEvents: 'none',
+              }}
+            >
+              <MobileSkillCluster
+                snap={snap}
+                rotation={rotation}
+                onHoldAttack={onHoldAttack}
+                onCastSkill={onCastSkill}
+                onAim={onAim}
+                onCastPetSynergy={onCastPetSynergy}
+                onDash={onDash}
+              />
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -910,9 +974,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
   return (
     <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10 }}>
       {combatBar}
-      {/* BOTTOM-CENTER: CLASSIC DUAL-ORB 魔域 HUD + LIVE BUFF STRIP */}
+      {/* BOTTOM-CENTER: SLEEK TRANSLUCENT DUAL-ORB 魔域 HUD + LIVE BUFF STRIP */}
       <div className="combat-bottom-dock">
-        {snap.activeBuffs && snap.activeBuffs.length > 0 && (
+        {!pureView && snap.activeBuffs && snap.activeBuffs.length > 0 && (
           <div className="combat-buff-strip" aria-label="当前生效增益">
             {snap.activeBuffs.map((b) => (
               <div key={b.id} className="gothic-skill-wrap">
@@ -953,7 +1017,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
         </div>
 
         <div
-          className="gothic-panel"
+          className="gothic-panel combat-dock-panel"
           style={{
             padding: '8px 18px 7px 18px',
             display: 'flex',
@@ -983,6 +1047,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+            <div data-tour="combat-skills" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             {classDef.skills.map((sk, idx) => {
               const cdRemain = Math.max(0, ((hero.skillCds[sk.id] || 0) - now) / 1000);
               const disabled = sk.isXp ? !xpReady : cdRemain > 0 || hero.mp < sk.mpCost;
@@ -1092,7 +1157,9 @@ export const GameHUD: React.FC<Props> = React.memo(({
             </div>
 
             <div style={{ width: 1, height: 38, background: 'rgba(212,164,78,0.35)', margin: '0 2px' }} />
+            </div>
 
+            <div data-tour="combat-utils" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <button className="gothic-btn" onClick={() => onUseItem('hp_potion')} style={{ width: 42, height: 50, flexDirection: 'column', padding: 2, position: 'relative' }} title="圣血魔药 (Q)">
               <span style={{ position: 'absolute', top: 1, left: 3, fontSize: 8.5, color: '#fca5a5' }}>Q</span>
               <span style={{ fontSize: 15 }}>🧪</span>
@@ -1132,6 +1199,7 @@ export const GameHUD: React.FC<Props> = React.memo(({
               <span style={{ fontSize: 14 }}>💎</span>
               <span style={{ fontSize: 9.5 }}>拾取</span>
             </button>
+            </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

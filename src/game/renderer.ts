@@ -1,6 +1,7 @@
 import type { WarriorView } from './render/warrior/view';
 import {drawHeroWeaponMotion} from './render/weapon';
 import { EUDEMON_SPECIES, HERO_CLASSES, MAPS, NOBILITY_TIERS, QUALITY_META } from './data';
+import { getActiveEquipmentSets } from './equipment/sets';
 import { getActiveSkin } from './skins';
 import { MoyuGameEngine } from './gameEngine';
 import {
@@ -61,13 +62,19 @@ const SPRITE_FILES: Record<string, string> = {
   // NPC & Eudemons
   npc_royal: './assets/sprites/npc_royal.webp',
   pet_kailong: './assets/sprites/pet_kailong.webp',
+  pet_kailong_atk: './assets/sprites/pet_kailong_atk.webp',
   pet_shafei: './assets/sprites/pet_shafei.webp',
+  pet_shafei_atk: './assets/sprites/pet_shafei_atk.webp',
   pet_shuangfang: './assets/sprites/pet_shuangfang.webp',
+  pet_shuangfang_atk: './assets/sprites/pet_shuangfang_atk.webp',
   pet_miracle_dragon: './assets/sprites/pet_miracle_dragon.webp',
+  pet_miracle_dragon_atk: './assets/sprites/pet_miracle_dragon_atk.webp',
   pet_nianshou: './assets/sprites/pet_nianshou.webp',
+  pet_nianshou_atk: './assets/sprites/pet_nianshou_atk.webp',
   pet_shadow_dragon: './assets/sprites/pet_shadow_dragon.webp',
+  pet_shadow_dragon_atk: './assets/sprites/pet_shadow_dragon_atk.webp',
 
-  // Monsters & 6 World Bosses
+  // Monsters & 9 Unique World Bosses
   mob_goblin: './assets/sprites/mob_goblin.webp',
   mob_wraith: './assets/sprites/mob_wraith.webp',
   mob_swamp_witch: './assets/sprites/mob_swamp_witch.webp',
@@ -76,11 +83,23 @@ const SPRITE_FILES: Record<string, string> = {
   mob_ice_guard: './assets/sprites/mob_ice_guard.webp',
   mob_fallen_angel: './assets/sprites/mob_fallen_angel.webp',
   boss_pumpkin: './assets/sprites/boss_pumpkin.webp',
+  boss_pumpkin_atk: './assets/sprites/boss_pumpkin_atk.webp',
   boss_lich: './assets/sprites/boss_lich.webp',
+  boss_lich_atk: './assets/sprites/boss_lich_atk.webp',
   boss_spider: './assets/sprites/boss_spider.webp',
+  boss_spider_atk: './assets/sprites/boss_spider_atk.webp',
   boss_barlog: './assets/sprites/boss_barlog.webp',
+  boss_barlog_atk: './assets/sprites/boss_barlog_atk.webp',
   boss_ice_dragon: './assets/sprites/boss_ice_dragon.webp',
+  boss_ice_dragon_atk: './assets/sprites/boss_ice_dragon_atk.webp',
   boss_demon_emperor: './assets/sprites/boss_demon_emperor.webp',
+  boss_demon_emperor_atk: './assets/sprites/boss_demon_emperor_atk.webp',
+  boss_lucifer: './assets/sprites/boss_lucifer.webp',
+  boss_lucifer_atk: './assets/sprites/boss_lucifer_atk.webp',
+  boss_dracula: './assets/sprites/boss_dracula.webp',
+  boss_dracula_atk: './assets/sprites/boss_dracula_atk.webp',
+  boss_frostqueen: './assets/sprites/boss_frostqueen.webp',
+  boss_frostqueen_atk: './assets/sprites/boss_frostqueen_atk.webp',
 
   // Realistic 2.5D Gothic Environment Props
   prop_fountain: './assets/props/prop_fountain.webp',
@@ -96,17 +115,17 @@ const SPRITE_FILES: Record<string, string> = {
 
 const MAP_PRIORITY_SPRITES: Record<string, string[]> = {
   cronus: ['npc_royal', 'prop_fountain', 'prop_pillar', 'prop_brazier', 'prop_statue', 'pet_kailong', 'pet_shafei', 'pet_shuangfang'],
-  treeheart: ['prop_tree', 'prop_mushroom', 'prop_pillar', 'mob_goblin', 'mob_wraith', 'boss_pumpkin', 'boss_lich'],
-  swamp: ['prop_swamp_ruin', 'prop_tree', 'prop_mushroom', 'mob_swamp_witch', 'mob_wraith', 'boss_spider'],
-  gobi: ['prop_rock', 'prop_brazier', 'prop_pillar', 'mob_wolf', 'mob_hell_knight', 'boss_barlog'],
-  icefield: ['prop_ice_spire', 'prop_rock', 'prop_pillar', 'mob_ice_guard', 'mob_wolf', 'boss_ice_dragon'],
-  abyss: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor'],
-  volcano: ['prop_rock', 'prop_brazier', 'mob_wolf', 'mob_hell_knight', 'boss_barlog'],
-  frostpeak: ['prop_ice_spire', 'prop_pillar', 'prop_statue', 'mob_wolf', 'mob_ice_guard', 'boss_ice_dragon'],
-  citadel: ['prop_swamp_ruin', 'prop_pillar', 'prop_brazier', 'prop_statue', 'mob_swamp_witch', 'mob_hell_knight', 'boss_lich'],
-  sanctum: ['prop_pillar', 'prop_statue', 'prop_ice_spire', 'mob_fallen_angel', 'mob_wraith', 'boss_spider'],
-  throne: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor'],
-  tower: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_goblin', 'mob_hell_knight', 'mob_ice_guard', 'mob_fallen_angel', 'boss_barlog', 'boss_ice_dragon', 'boss_demon_emperor'],
+  treeheart: ['prop_tree', 'prop_mushroom', 'prop_pillar', 'mob_goblin', 'mob_wraith', 'boss_pumpkin', 'boss_pumpkin_atk', 'boss_lich', 'boss_lich_atk'],
+  swamp: ['prop_swamp_ruin', 'prop_tree', 'prop_mushroom', 'mob_swamp_witch', 'mob_wraith', 'boss_spider', 'boss_spider_atk'],
+  gobi: ['prop_rock', 'prop_brazier', 'prop_pillar', 'mob_wolf', 'mob_hell_knight', 'boss_barlog', 'boss_barlog_atk'],
+  icefield: ['prop_ice_spire', 'prop_rock', 'prop_pillar', 'mob_ice_guard', 'mob_wolf', 'boss_ice_dragon', 'boss_ice_dragon_atk'],
+  abyss: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor', 'boss_demon_emperor_atk'],
+  volcano: ['prop_rock', 'prop_brazier', 'mob_wolf', 'mob_hell_knight', 'boss_barlog', 'boss_barlog_atk'],
+  frostpeak: ['prop_ice_spire', 'prop_pillar', 'prop_statue', 'mob_wolf', 'mob_ice_guard', 'boss_frostqueen', 'boss_frostqueen_atk'],
+  citadel: ['prop_swamp_ruin', 'prop_pillar', 'prop_brazier', 'prop_statue', 'mob_swamp_witch', 'mob_hell_knight', 'boss_dracula', 'boss_dracula_atk'],
+  sanctum: ['prop_pillar', 'prop_statue', 'prop_ice_spire', 'mob_fallen_angel', 'mob_wraith', 'boss_lucifer', 'boss_lucifer_atk'],
+  throne: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_fallen_angel', 'mob_hell_knight', 'boss_demon_emperor', 'boss_demon_emperor_atk'],
+  tower: ['prop_pillar', 'prop_brazier', 'prop_statue', 'mob_goblin', 'mob_hell_knight', 'mob_ice_guard', 'mob_fallen_angel', 'boss_pumpkin', 'boss_pumpkin_atk', 'boss_lich', 'boss_lich_atk', 'boss_spider', 'boss_spider_atk', 'boss_barlog', 'boss_barlog_atk', 'boss_ice_dragon', 'boss_ice_dragon_atk', 'boss_demon_emperor', 'boss_demon_emperor_atk', 'boss_frostqueen', 'boss_frostqueen_atk', 'boss_dracula', 'boss_dracula_atk', 'boss_lucifer', 'boss_lucifer_atk'],
 };
 
 interface WeatherMote {
@@ -340,7 +359,6 @@ export class MoyuRenderer {
     priorityMapId = 'cronus',
     priorityClassId = 'warrior'
   ): Promise<void> {
-    if (priorityClassId === 'warrior') this.loadWarrior();
     const mapDef = MAPS[priorityMapId as keyof typeof MAPS] || MAPS.cronus;
     const priorityItems: Array<{ kind: 'tile' | 'sprite'; key: string; url: string }> = [
       { kind: 'tile', key: mapDef.tileAsset, url: mapDef.tileAsset },
@@ -425,6 +443,12 @@ export class MoyuRenderer {
         return 'boss_ice_dragon';
       case 'boss_demon_emperor':
         return 'boss_demon_emperor';
+      case 'boss_lucifer':
+        return 'boss_lucifer';
+      case 'boss_dracula':
+        return 'boss_dracula';
+      case 'boss_frostqueen':
+        return 'boss_frostqueen';
       default:
         return 'mob_goblin';
     }
@@ -541,25 +565,7 @@ export class MoyuRenderer {
     ctx.fillStyle = mapDef.fogColor;
     ctx.fillRect(0, 0, w, h);
 
-    // Boss-kill bullet-time smooth dramatic camera punch-in toward boss epicenter!
-    let effectiveZoom = zoom;
-    let focusShiftX = 0;
-    let focusShiftY = 0;
-    if (engine.slowMoTimer > 0 && engine.slowMoDuration > 0 && engine.slowMoFocus) {
-      const p = 1 - engine.slowMoTimer / engine.slowMoDuration;
-      const zoomEase = Math.sin(Math.min(1, p) * Math.PI);
-      const boost = 1 + zoomEase * 0.11;
-      effectiveZoom = zoom * boost;
-      const sx = (engine.slowMoFocus.x - camX) * zoom;
-      const sy = (engine.slowMoFocus.y - camY) * zoom;
-      const cx = Math.max(w * 0.25, Math.min(w * 0.75, sx));
-      const cy = Math.max(h * 0.25, Math.min(h * 0.75, sy));
-      focusShiftX = cx * (1 - boost);
-      focusShiftY = cy * (1 - boost);
-    }
-
-    ctx.translate(focusShiftX, focusShiftY);
-    ctx.scale(effectiveZoom, effectiveZoom);
+    ctx.scale(zoom, zoom);
     ctx.translate(-Math.round(camX + shakeX), -Math.round(camY + shakeY));
 
     // 1. Textured Gothic Ground
@@ -644,6 +650,43 @@ export class MoyuRenderer {
           glowBlur: 20,
         });
       }
+      ctx.restore();
+    }
+
+    // 4.5 Boss Dash / Shadow-Step Silhouette Afterimages!
+    for (let i = 0; i < engine.bossAfterimages.length; i++) {
+      const bi = engine.bossAfterimages[i];
+      if (!visible(bi, 240)) continue;
+      const baseKey = this.getMonsterSpriteKey(bi.shape);
+      const sp = (bi.atk ? this.sprites.get(`${baseKey}_atk`) : null) || this.sprites.get(baseKey);
+      if (!sp) continue;
+      const bH =
+        bi.shape === 'boss_demon_emperor'
+          ? 218
+          : bi.shape === 'boss_lucifer'
+          ? 212
+          : bi.shape === 'boss_ice_dragon'
+          ? 204
+          : bi.shape === 'boss_barlog' || bi.shape === 'boss_dracula'
+          ? 196
+          : bi.shape === 'boss_frostqueen'
+          ? 188
+          : bi.shape === 'boss_spider'
+          ? 172
+          : bi.shape === 'boss_lich'
+          ? 162
+          : 152;
+      const alpha = (bi.life / bi.maxLife) * 0.48;
+      ctx.save();
+      ctx.translate(Math.round(bi.x), Math.round(bi.y));
+      ctx.globalCompositeOperation = 'lighter';
+      this.drawAnchoredSprite(ctx, sp, bH, {
+        flipX: Math.cos(bi.facing) < 0,
+        offsetY: -(bi.jumpZ || 0),
+        alpha,
+        glowColor: bi.color,
+        glowBlur: 18,
+      });
       ctx.restore();
     }
 
@@ -948,26 +991,27 @@ export class MoyuRenderer {
       if (visible(sb, 200)) this.drawSpeechBubble(ctx, sb);
     }
 
-    // 10. Floating Combat Damage / Crit / System Text (minimized state switches!)
+    // 10. Floating Combat Damage / Crit / System Text (sleek compact numbers, minimized state switches!)
     if (engine.floatingTexts.length > 0) {
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(0,0,0,0.88)';
       let lastFontSize = -1;
       for (let i = 0; i < engine.floatingTexts.length; i++) {
         const ft = engine.floatingTexts[i];
         if (!visible(ft, ft.text.length * ft.size + 20)) continue;
-        const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
+        const lifeFrac = ft.life / Math.max(0.01, ft.maxLife);
+        const alpha = Math.min(ft.isCombatNum ? 0.9 : 0.96, lifeFrac * 1.85);
         if (alpha <= 0.02) continue;
         if (ft.size !== lastFontSize) {
           lastFontSize = ft.size;
-          ctx.font = `900 ${ft.size}px "Noto Serif SC", "Cinzel", serif`;
+          ctx.font = `800 ${ft.size}px "Cinzel", "Noto Serif SC", sans-serif`;
         }
         ctx.globalAlpha = alpha;
         ctx.fillStyle = ft.color;
         if (ft.isCrit) {
-          const scale = 1 + Math.sin((1 - ft.life / ft.maxLife) * Math.PI) * 0.25;
+          const scale = 1 + Math.sin((1 - lifeFrac) * Math.PI) * 0.12;
           ctx.save();
           ctx.translate(ft.x, ft.y);
           ctx.scale(scale, scale);
@@ -1768,8 +1812,20 @@ export class MoyuRenderer {
     ctx.scale(1, 0.52);
     ctx.globalCompositeOperation = 'lighter';
 
-    const auraRadius = isXp ? 66 : maxSoul >= 12 ? 56 : maxSoul >= 9 ? 48 : 42;
-    const auraColor = isXp ? '#fde047' : maxSoul >= 12 ? '#f43f5e' : maxSoul >= 9 ? '#c084fc' : activeSkin.auraColor || classDef.accentColor;
+    const eqSets = getActiveEquipmentSets(hero.equipment);
+    const perfectDodgeGlow = engine.now() < engine.perfectDodgeUntil;
+    const auraRadius = isXp ? 66 : eqSets.auraSet ? 60 : maxSoul >= 12 ? 56 : maxSoul >= 9 ? 48 : 42;
+    const auraColor = isXp
+      ? '#fde047'
+      : perfectDodgeGlow
+      ? '#38bdf8'
+      : eqSets.auraSet
+      ? eqSets.auraSet.color
+      : maxSoul >= 12
+      ? '#f43f5e'
+      : maxSoul >= 9
+      ? '#c084fc'
+      : activeSkin.auraColor || classDef.accentColor;
 
     const footGlow = this.getGlowSprite(auraColor);
     if (footGlow) {
@@ -2031,7 +2087,17 @@ export class MoyuRenderer {
   private drawInteractable(ctx: CanvasRenderingContext2D, item: WorldInteractable, t: number) {
     const isChest = item.kind === 'chest_secret';
     const isFury = item.kind === 'shrine_fury';
-    const color = isChest ? '#fde047' : isFury ? '#f97316' : '#34d399';
+    const isCursed = item.kind === 'cursed_altar';
+    const isSmith = item.kind === 'wandering_smith';
+    const color = isChest
+      ? '#fde047'
+      : isCursed
+      ? '#e879f9'
+      : isSmith
+      ? '#fbbf24'
+      : isFury
+      ? '#f97316'
+      : '#34d399';
     const pulse = 0.72 + Math.sin(t * 4.5 + item.x) * 0.28;
     const bob = Math.sin(t * 3.2) * 4;
 
@@ -2058,14 +2124,14 @@ export class MoyuRenderer {
     ctx.globalAlpha = 0.85;
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.2;
-    ctx.rotate(t * 1.4);
+    ctx.rotate(t * (isCursed ? -1.8 : 1.4));
     ctx.setLineDash([10, 6]);
     ctx.beginPath();
     ctx.arc(0, 0, 32, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // Pedestal / Chest silhouette
+    // Pedestal / Chest / Anvil / Cursed Altar silhouette
     if (isChest) {
       ctx.fillStyle = '#5c3317';
       ctx.strokeStyle = '#fde047';
@@ -2077,6 +2143,44 @@ export class MoyuRenderer {
       ctx.fillStyle = '#fde047';
       ctx.fillRect(-18, -16 + bob * 0.3, 36, 4);
       ctx.fillRect(-4, -19 + bob * 0.3, 8, 9);
+    } else if (isSmith) {
+      // Runic Golden Anvil silhouette
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-22, -22);
+      ctx.lineTo(22, -22);
+      ctx.lineTo(14, -10);
+      ctx.lineTo(18, 0);
+      ctx.lineTo(-18, 0);
+      ctx.lineTo(-14, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(0, -32 + bob * 0.6, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isCursed) {
+      // Obsidian Cursed Ritual Altar + Crimson-Violet Orb
+      ctx.fillStyle = '#1f102e';
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(-13, -38);
+      ctx.lineTo(13, -38);
+      ctx.lineTo(18, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(0, -54 + bob, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.stroke();
     } else {
       // Gothic Shrine Obelisk + Levitating Crystal
       ctx.fillStyle = '#251c33';
@@ -2101,17 +2205,18 @@ export class MoyuRenderer {
     }
 
     // Overhead interactive prompt
-    const topY = isChest ? -38 : -84 + bob;
+    const topY = isChest ? -38 : isSmith ? -48 : isCursed ? -74 + bob : -84 + bob;
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0,0,0,0.94)';
     ctx.font = '800 12px "Noto Serif SC", serif';
-    const label = `${isChest ? '🎁' : '⛩'} ${item.name}`;
+    const icon = isChest ? '🎁' : isCursed ? '☠' : isSmith ? '⚒' : '⛩';
+    const label = `${icon} ${item.name}`;
     ctx.strokeText(label, 0, topY);
     ctx.fillStyle = color;
     ctx.fillText(label, 0, topY);
     ctx.font = '700 9.5px "Noto Serif SC", serif';
-    ctx.strokeText('[触碰 / 点击开启]', 0, topY + 13);
+    ctx.strokeText(isCursed ? '[高危试炼 · 点击开启]' : isSmith ? '[免费强化 · 点击赐福]' : '[触碰 / 点击开启]', 0, topY + 13);
     ctx.fillStyle = '#fef3c7';
     ctx.fillText('[触碰 / 点击开启]', 0, topY + 13);
 
@@ -2260,19 +2365,42 @@ export class MoyuRenderer {
     ctx.ellipse(0, 4, 22, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const petImg = this.sprites.get(this.getPetSpriteKey(pet.speciesId));
-    const attackTilt = pet.attackCd > 0.55 ? (faceLeft ? -0.14 : 0.14) : 0;
+    const petBaseKey = this.getPetSpriteKey(pet.speciesId);
+    const petIdleImg = this.sprites.get(petBaseKey);
+    const petAtkImg = this.sprites.get(`${petBaseKey}_atk`) || petIdleImg;
+    const isPetStriking = pet.attackCd > 0.52;
+    const strikeP = isPetStriking ? Math.min(1, Math.max(0, (pet.attackCd - 0.52) / 0.42)) : 0;
+    const strikePulse = Math.sin(strikeP * Math.PI);
+    const petImg = isPetStriking ? petAtkImg : petIdleImg;
+    const lungeX = isPetStriking ? Math.round(Math.cos(pet.facing) * 18 * strikePulse) : 0;
+    const lungeY = isPetStriking ? Math.round(Math.sin(pet.facing) * 11 * strikePulse) : 0;
+    const attackTilt = isPetStriking ? (faceLeft ? -0.18 : 0.18) * strikePulse : 0;
     if (petImg) {
+      if (isPetStriking && strikePulse > 0.2) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        this.drawAnchoredSprite(ctx, petImg, targetH, {
+          flipX: faceLeft,
+          offsetY: -8 + hover,
+          alpha: 0.28 * strikePulse,
+          glowColor: sp.auraColor,
+          glowBlur: 14,
+        });
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(lungeX, lungeY);
       this.drawAnchoredSprite(ctx, petImg, targetH, {
         flipX: faceLeft,
-        offsetY: -8 + hover,
+        offsetY: -8 + hover - Math.round(strikePulse * 6),
         tilt: attackTilt,
-        scaleX: 1 + Math.sin(t * 3.5 + pet.animPhase) * 0.015,
-        scaleY: 1 - Math.sin(t * 3.5 + pet.animPhase) * 0.015,
+        scaleX: (1 + Math.sin(t * 3.5 + pet.animPhase) * 0.015) * (1 + strikePulse * 0.09),
+        scaleY: (1 - Math.sin(t * 3.5 + pet.animPhase) * 0.015) * (1 - strikePulse * 0.05),
         hurtFlash: pet.hurtFlash > 0,
-        glowColor: pet.evolutionStage >= 2 ? sp.auraColor : undefined,
-        glowBlur: pet.evolutionStage === 3 ? 20 : 12,
+        glowColor: isPetStriking || pet.evolutionStage >= 2 ? sp.auraColor : undefined,
+        glowBlur: pet.evolutionStage === 3 || isPetStriking ? 20 : 12,
       });
+      ctx.restore();
     }
 
     if (pet.evolutionStage >= 2) {
@@ -2418,10 +2546,14 @@ export class MoyuRenderer {
     const targetH =
       m.shape === 'boss_demon_emperor'
         ? 218
+        : m.shape === 'boss_lucifer'
+        ? 212
         : m.shape === 'boss_ice_dragon'
         ? 204
-        : m.shape === 'boss_barlog'
+        : m.shape === 'boss_barlog' || m.shape === 'boss_dracula'
         ? 196
+        : m.shape === 'boss_frostqueen'
+        ? 188
         : m.shape === 'boss_spider'
         ? 172
         : m.shape === 'boss_lich'
@@ -2441,11 +2573,11 @@ export class MoyuRenderer {
     ctx.save();
     ctx.translate(Math.round(m.x), Math.round(m.y));
 
-    if (selected || m.isBoss) {
+    if (selected || m.isBoss || m.rallyHunt) {
       ctx.save();
       ctx.scale(1, 0.52);
-      ctx.strokeStyle = selected ? '#ef4444' : m.accentColor;
-      ctx.lineWidth = selected ? 3.2 : 2.5;
+      ctx.strokeStyle = selected ? '#ef4444' : m.isBoss ? m.accentColor : '#f43f5e';
+      ctx.lineWidth = selected ? 3.2 : m.isBoss ? 2.5 : 2.6;
       if (m.isBoss) {
         ctx.globalCompositeOperation = 'lighter';
         const bossBroken = Boolean(m.brokenUntil && clockNow < m.brokenUntil);
@@ -2462,44 +2594,228 @@ export class MoyuRenderer {
         }
         ctx.rotate(-t * (bossBroken ? 3.2 : 1.1));
         ctx.setLineDash([18, 9]);
+      } else if (m.rallyHunt) {
+        const rallyGlow = this.getGlowSprite('#ef4444');
+        if (rallyGlow) {
+          const rg = m.radius + 20;
+          ctx.globalAlpha = 0.28 + Math.sin(t * 9) * 0.08;
+          ctx.drawImage(rallyGlow, -rg, -rg, rg * 2, rg * 2);
+          ctx.globalAlpha = 1;
+        }
+        if (!selected) {
+          ctx.rotate(t * 3.4);
+          ctx.setLineDash([10, 6]);
+        }
       }
       ctx.beginPath();
-      ctx.arc(0, 0, m.radius + 16, 0, Math.PI * 2);
+      ctx.arc(0, 0, m.radius + (m.isBoss ? 16 : 13), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    const bossBroken = Boolean(m.isBoss && m.brokenUntil && clockNow < m.brokenUntil);
+    const act = m.isBoss ? m.bossAction : undefined;
+    const baseKey = this.getMonsterSpriteKey(m.shape);
+    const idleImg = this.sprites.get(baseKey);
+    const atkImg = m.isBoss ? this.sprites.get(`${baseKey}_atk`) : undefined;
+
+    let useAtkSprite = false;
+    let lungeX = 0;
+    let lungeY = 0;
+    let jumpZ = 0;
+    let extraOffsetY = 0;
+    let actionTilt = 0;
+    let actionScaleX = 1;
+    let actionScaleY = 1;
+    let chargePulse = 0;
+    let chargeColor = m.accentColor || m.color;
+    const sign = faceLeft ? -1 : 1;
+
+    if (m.isBoss && bossBroken) {
+      // Stagger-broken slumped posture: hunch forward, low center of gravity, intermittent tremor
+      const tremor = Math.sin(t * 28) * 1.8;
+      lungeX = Math.round(tremor);
+      extraOffsetY = 11;
+      actionTilt = sign * 0.14;
+      actionScaleX = 1.07;
+      actionScaleY = 0.87;
+    } else if (m.isBoss && act) {
+      const p = Math.max(0, Math.min(1, act.elapsed / Math.max(0.05, act.duration)));
+      const dirX = Math.cos(act.angle);
+      const dirY = Math.sin(act.angle);
+
+      if (act.kind === 'melee_windup') {
+        const pull = Math.sin(p * Math.PI * 0.5);
+        lungeX = Math.round(-dirX * 14 * pull);
+        lungeY = Math.round(-dirY * 8 * pull);
+        actionTilt = -sign * 0.13 * pull;
+        actionScaleX = 1.05 * (1 - 0.04) + 0.04 * pull;
+        actionScaleY = 1 - 0.07 * pull;
+        chargePulse = pull * 0.55;
+        chargeColor = '#fde047';
+      } else if (act.kind === 'melee_strike') {
+        useAtkSprite = p < 0.82;
+        const thrust = p < 0.25 ? p / 0.25 : Math.pow(1 - (p - 0.25) / 0.75, 1.4);
+        lungeX = Math.round(dirX * 32 * thrust);
+        lungeY = Math.round(dirY * 18 * thrust);
+        jumpZ = Math.round(Math.sin(p * Math.PI) * 8);
+        actionTilt = sign * 0.11 * thrust;
+        actionScaleX = 1 + 0.09 * thrust;
+        actionScaleY = 1 - 0.05 * thrust;
+      } else if (act.kind === 'dash_windup') {
+        const coil = Math.min(1, p * 1.15);
+        const shake = Math.sin(t * 42) * 2.2 * coil;
+        lungeX = Math.round(-dirX * 16 * coil + shake);
+        lungeY = Math.round(-dirY * 10 * coil);
+        extraOffsetY = Math.round(8 * coil);
+        actionTilt = -sign * 0.12 * coil;
+        actionScaleX = 1 + 0.1 * coil;
+        actionScaleY = 1 - 0.11 * coil;
+        chargePulse = coil;
+        chargeColor = '#f97316';
+      } else if (act.kind === 'dash_charge') {
+        useAtkSprite = true;
+        const rushP = Math.min(1, p / 0.55);
+        const ease = 1 - Math.pow(1 - rushP, 3);
+        if (act.startX !== undefined && act.startY !== undefined && act.targetX !== undefined && act.targetY !== undefined) {
+          lungeX = Math.round((act.startX - act.targetX) * (1 - ease));
+          lungeY = Math.round((act.startY - act.targetY) * (1 - ease));
+        }
+        const streak = 1 - ease;
+        jumpZ = Math.round(Math.sin(rushP * Math.PI) * 12);
+        actionTilt = sign * 0.16 * (0.4 + streak * 0.6);
+        actionScaleX = 1 + 0.14 * streak;
+        actionScaleY = 1 - 0.08 * streak;
+      } else if (act.kind === 'cast_charge') {
+        const rise = Math.sin(Math.min(1, p * 1.1) * Math.PI * 0.5);
+        const vib = Math.sin(t * 36) * 1.6 * rise;
+        useAtkSprite = p > 0.72;
+        if (act.style === 'beam') {
+          lungeX = Math.round(-dirX * 14 * rise + vib);
+          lungeY = Math.round(-dirY * 8 * rise);
+          jumpZ = Math.round(10 * rise);
+          actionTilt = -sign * 0.12 * rise;
+          actionScaleX = 1 - 0.04 * rise;
+          actionScaleY = 1 + 0.07 * rise;
+        } else {
+          lungeX = Math.round(vib);
+          jumpZ = Math.round(30 * rise);
+          actionTilt = -sign * 0.07 * rise;
+          actionScaleX = 1 + 0.05 * rise;
+          actionScaleY = 1 + 0.06 * rise;
+        }
+        chargePulse = 0.35 + rise * 0.65;
+      } else if (act.kind === 'leap_slam') {
+        useAtkSprite = p < 0.85;
+        if (p < 0.24) {
+          const drop = p / 0.24;
+          jumpZ = Math.round(30 * (1 - drop * drop));
+          actionScaleX = 0.96 + 0.06 * drop;
+          actionScaleY = 1.06 - 0.1 * drop;
+        } else {
+          const squashP = Math.min(1, (p - 0.24) / 0.76);
+          const squash = Math.exp(-squashP * 4.5);
+          extraOffsetY = Math.round(7 * squash);
+          actionScaleX = 1 + 0.15 * squash;
+          actionScaleY = 1 - 0.14 * squash;
+          actionTilt = sign * 0.09 * squash;
+        }
+      } else if (act.kind === 'cast_release') {
+        useAtkSprite = p < 0.82;
+        const burst = Math.sin(Math.min(1, p / 0.7) * Math.PI);
+        lungeX = Math.round(dirX * 24 * burst);
+        lungeY = Math.round(dirY * 14 * burst);
+        jumpZ = Math.round(8 * burst);
+        actionTilt = sign * 0.11 * burst;
+        actionScaleX = 1 + 0.08 * burst;
+        actionScaleY = 1 - 0.04 * burst;
+      } else if (act.kind === 'rage_roar') {
+        useAtkSprite = true;
+        const swell = Math.sin(p * Math.PI);
+        lungeX = Math.round(Math.sin(t * 46) * 2.5 * swell);
+        jumpZ = Math.round(16 * swell);
+        actionScaleX = 1 + 0.12 * swell;
+        actionScaleY = 1 + 0.1 * swell;
+        chargePulse = swell;
+        chargeColor = '#ef4444';
+      }
+    } else {
+      const atkDur = Math.max(0.18, m.attackAnimDuration || 0.3);
+      const atkRem = m.attackAnimTimer ?? 0;
+      const isStriking = atkRem > 0;
+      const strikeP = isStriking ? Math.max(0, Math.min(1, 1 - atkRem / atkDur)) : 0;
+      const strikePulse = isStriking ? Math.sin(strikeP * Math.PI) : 0;
+      const inAttackPose = m.aiState === 'attack' && !isStriking;
+      const windupWindow = inAttackPose && m.attackCd > 0 && m.attackCd <= 0.24 ? Math.sin((1 - m.attackCd / 0.24) * Math.PI) : 0;
+      const lungeAmp = isStriking ? (m.isBoss ? 22 : 14) * strikePulse : -3.5 * windupWindow;
+      lungeX = Math.round(Math.cos(m.facing) * lungeAmp);
+      lungeY = Math.round(Math.sin(m.facing) * lungeAmp * 0.6);
+      actionTilt = isStriking
+        ? (faceLeft ? -0.16 : 0.16) * strikePulse
+        : (faceLeft ? 0.05 : -0.05) * windupWindow;
+      actionScaleX = 1 + strikePulse * 0.08;
+      actionScaleY = 1 - strikePulse * 0.05;
+    }
+
+    // Weighty Boss stride: heavier downward stomp squash instead of floaty bounce
+    const heavyBob =
+      m.isBoss && isMoving && !act && !bossBroken
+        ? Math.pow(Math.abs(Math.sin(m.animPhase)), 1.6) * 6.5
+        : act || bossBroken
+        ? 0
+        : bob;
+    const stompSquash =
+      m.isBoss && isMoving && !act && !bossBroken
+        ? Math.max(0, 1 - Math.abs(Math.sin(m.animPhase)) * 3.2) * 0.045
+        : 0;
+
+    // Altitude-coupled contact shadow (shrinks realistically as Boss leaps/levitates!)
+    const shadowScale = Math.max(0.5, 1 - jumpZ / 105);
+    ctx.fillStyle = `rgba(0,0,0,${(0.62 * shadowScale).toFixed(2)})`;
     ctx.beginPath();
-    ctx.ellipse(0, 5, m.radius * 1.05, m.radius * 0.48, 0, 0, Math.PI * 2);
+    ctx.ellipse(lungeX, 5 + lungeY * 0.35, m.radius * 1.05 * shadowScale, m.radius * 0.48 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const mobImg = this.sprites.get(this.getMonsterSpriteKey(m.shape));
-    const atkDur = Math.max(0.18, m.attackAnimDuration || 0.3);
-    const atkRem = m.attackAnimTimer ?? 0;
-    const isStriking = atkRem > 0;
-    const strikeP = isStriking ? Math.max(0, Math.min(1, 1 - atkRem / atkDur)) : 0;
-    const strikePulse = isStriking ? Math.sin(strikeP * Math.PI) : 0;
-    const inAttackPose = m.aiState === 'attack' && !isStriking;
-    const windupWindow = inAttackPose && m.attackCd > 0 && m.attackCd <= 0.24 ? Math.sin((1 - m.attackCd / 0.24) * Math.PI) : 0;
-    const lungeAmp = isStriking ? (m.isBoss ? 22 : 14) * strikePulse : -3.5 * windupWindow;
-    const lungeX = Math.round(Math.cos(m.facing) * lungeAmp);
-    const lungeY = Math.round(Math.sin(m.facing) * lungeAmp * 0.6);
-    const attackSwing = isStriking
-      ? (faceLeft ? -0.18 : 0.18) * strikePulse
-      : (faceLeft ? 0.06 : -0.06) * windupWindow;
+    // Converging Boss cast/charge aura rings anchored directly to Boss torso
+    if (chargePulse > 0.05) {
+      ctx.save();
+      ctx.translate(lungeX, lungeY - targetH * 0.46 - jumpZ);
+      ctx.globalCompositeOperation = 'lighter';
+      const chargeGlow = this.getGlowSprite(chargeColor);
+      if (chargeGlow) {
+        const gR = m.radius * (1.2 + chargePulse * 0.65);
+        ctx.globalAlpha = 0.42 * chargePulse;
+        ctx.drawImage(chargeGlow, -gR, -gR, gR * 2, gR * 2);
+      }
+      ctx.globalAlpha = 0.65 * chargePulse;
+      ctx.strokeStyle = chargeColor;
+      ctx.lineWidth = 2.4;
+      const ringR = m.radius * (1.55 - chargePulse * 0.72);
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(12, ringR), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const mobImg = (useAtkSprite && atkImg) || idleImg;
+    const breatheX = 1 + Math.sin(m.animPhase * 0.5) * 0.012;
+    const breatheY = 1 - Math.sin(m.animPhase * 0.5) * 0.012;
+    const rageScale = m.enraged ? 1.05 : 1;
 
     ctx.save();
     ctx.translate(lungeX, lungeY);
     if (mobImg) {
       this.drawAnchoredSprite(ctx, mobImg, m.isTreasureGoblin ? 92 : targetH, {
         flipX: faceLeft,
-        offsetY: -Math.round(bob),
-        tilt: walkTilt + attackSwing,
-        scaleX: (1 + Math.sin(m.animPhase * 0.5) * 0.01) * (m.enraged ? 1.06 : 1) * (1 + strikePulse * 0.08),
-        scaleY: (1 - Math.sin(m.animPhase * 0.5) * 0.01) * (m.enraged ? 1.06 : 1) * (1 - strikePulse * 0.05),
+        offsetY: -Math.round(heavyBob + jumpZ) + extraOffsetY,
+        tilt: (act || bossBroken ? 0 : walkTilt) + actionTilt,
+        scaleX: breatheX * rageScale * (actionScaleX + stompSquash),
+        scaleY: breatheY * rageScale * (actionScaleY - stompSquash),
         hurtFlash: m.hurtFlash > 0,
+        alpha: bossBroken ? 0.88 : 1,
         glowColor: m.isTreasureGoblin
+          ? '#fde047'
+          : bossBroken
           ? '#fde047'
           : m.enraged
           ? '#ef4444'
@@ -2509,12 +2825,28 @@ export class MoyuRenderer {
         glowBlur: m.isTreasureGoblin ? 22 : m.enraged ? 24 : m.bossTier === 'mythic' ? 22 : m.isBoss ? 18 : 0,
       });
     } else {
-      ctx.fillStyle = isStriking ? '#ef4444' : m.color;
+      ctx.fillStyle = useAtkSprite ? '#ef4444' : m.color;
       ctx.beginPath();
-      ctx.arc(0, -30, m.radius, 0, Math.PI * 2);
+      ctx.arc(0, -30 - jumpZ, m.radius, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
+
+    // Orbiting golden stun stars above a stagger-broken Boss
+    if (bossBroken) {
+      ctx.save();
+      ctx.translate(lungeX, -targetH + 14 + extraOffsetY);
+      ctx.fillStyle = '#fde047';
+      for (let sIdx = 0; sIdx < 3; sIdx++) {
+        const sa = t * 4.5 + (sIdx * Math.PI * 2) / 3;
+        const sx = Math.cos(sa) * 32;
+        const sy = Math.sin(sa) * 9;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     if (m.isTreasureGoblin) {
       // Golden shimmer ring under fleeing Treasure Goblin + live escape countdown
@@ -2529,8 +2861,10 @@ export class MoyuRenderer {
       ctx.restore();
     }
 
-    const topY = -targetH - 12 - bob * 0.4;
+    const topY = -targetH - 14 - Math.round(heavyBob * 0.4 + jumpZ);
     ctx.textAlign = 'center';
+    // When Boss is actively engaged/selected, top HUD already renders tier, BP & HP bar — keep world nameplate sleek so Boss silhouette & actions stay unobstructed!
+    const compactBossPlate = Boolean(m.isBoss && (selected || m.hp < m.maxHp || m.enraged));
 
     if (m.isTreasureGoblin) {
       ctx.font = '900 12.5px "Noto Serif SC", serif';
@@ -2540,7 +2874,7 @@ export class MoyuRenderer {
       ctx.strokeText(gLabel, 0, topY - 12);
       ctx.fillStyle = '#fde047';
       ctx.fillText(gLabel, 0, topY - 12);
-    } else if (m.isBoss) {
+    } else if (m.isBoss && !compactBossPlate) {
       const ragePrefix = m.enraged ? '🔥[狂暴] ' : '';
       const tierStr =
         ragePrefix +
@@ -2568,27 +2902,34 @@ export class MoyuRenderer {
       ctx.fillText(`${tierStr}  [战力 ${m.battlePower}]`, 0, topY - 16);
     }
 
-    ctx.font = m.isBoss ? '900 14.5px "Noto Serif SC", serif' : '700 11.5px "Noto Serif SC", serif';
+    ctx.font = m.isBoss ? '900 13.5px "Noto Serif SC", serif' : '700 11.5px "Noto Serif SC", serif';
     ctx.lineWidth = 3.2;
     ctx.strokeStyle = 'rgba(0,0,0,0.95)';
     const bossBrokenNow = Boolean(m.isBoss && m.brokenUntil && clockNow < m.brokenUntil);
-    if(m.ward||m.effect||bossBrokenNow){
-      const status=[bossBrokenNow?'💥 破防虚弱 +35%':'',m.ward?'盾 '+Math.ceil(m.ward):'',m.effect?.name].filter(Boolean).join(' · ');
-      const y=topY-(m.isBoss?34:15);
-      ctx.strokeText(status,0,y);
-      ctx.fillStyle='#9feaff';ctx.fillText(status,0,y);
+    if (m.ward || m.effect || bossBrokenNow) {
+      const status = [bossBrokenNow ? '💥 破防 +35%' : '', m.ward ? '盾 ' + Math.ceil(m.ward) : '', m.effect?.name]
+        .filter(Boolean)
+        .join(' · ');
+      const y = topY - (m.isBoss ? (compactBossPlate ? 17 : 34) : 15);
+      ctx.strokeText(status, 0, y);
+      ctx.fillStyle = '#9feaff';
+      ctx.fillText(status, 0, y);
     }
-    const label = m.isBoss ? m.name : `${m.name} Lv.${m.level}`;
+    const label = m.isBoss
+      ? `${m.enraged && compactBossPlate ? '🔥 ' : ''}${m.name}`
+      : `${m.rallyHunt ? '🔥 ' : ''}${m.name} Lv.${m.level}`;
     ctx.strokeText(label, 0, topY);
-    ctx.fillStyle = m.isBoss ? '#fef08a' : '#fca5a5';
+    ctx.fillStyle = m.isBoss ? (m.enraged ? '#fecaca' : '#fef08a') : m.rallyHunt ? '#fda4af' : '#fca5a5';
     ctx.fillText(label, 0, topY);
 
-    const bw = m.isBoss ? 104 : 48;
-    const bh = m.isBoss ? 7 : 4.5;
-    ctx.fillStyle = 'rgba(0,0,0,0.82)';
-    ctx.fillRect(-bw / 2 - 1, topY + 5, bw + 2, bh + 2);
-    ctx.fillStyle = m.bossTier === 'mythic' ? '#f43f5e' : m.isBoss ? '#ef4444' : '#dc2626';
-    ctx.fillRect(-bw / 2, topY + 6, bw * Math.max(0, m.hp / m.maxHp), bh);
+    if (!compactBossPlate) {
+      const bw = m.isBoss ? 104 : 48;
+      const bh = m.isBoss ? 7 : 4.5;
+      ctx.fillStyle = 'rgba(0,0,0,0.82)';
+      ctx.fillRect(-bw / 2 - 1, topY + 5, bw + 2, bh + 2);
+      ctx.fillStyle = m.bossTier === 'mythic' ? '#f43f5e' : m.isBoss ? '#ef4444' : '#dc2626';
+      ctx.fillRect(-bw / 2, topY + 6, bw * Math.max(0, m.hp / m.maxHp), bh);
+    }
 
     ctx.restore();
   }
@@ -3770,38 +4111,20 @@ export class MoyuRenderer {
       }
     }
 
-    if (engine.slowMoTimer > 0 && engine.slowMoDuration > 0 && !engine.death) {
+    if (engine.slowMoTimer > 0 && engine.slowMoDuration > 0 && !engine.death && engine.slowMoFocus) {
       const p = 1 - engine.slowMoTimer / engine.slowMoDuration;
       const intensity = Math.sin(Math.min(1, p) * Math.PI);
-      const vig = this.getVignetteCanvas('slowmo_vig', 0.34, 'rgba(251, 191, 36, 0.65)', 'rgba(15, 6, 22, 0.78)');
-      if (vig) {
-        ctx.save();
-        ctx.globalAlpha = 0.78 * intensity;
-        ctx.drawImage(vig, 0, 0, w, h);
-        ctx.restore();
-      }
-      const barH = Math.round(Math.min(34, h * 0.055) * intensity);
-      if (barH > 0) {
-        ctx.fillStyle = 'rgba(5, 3, 10, 0.92)';
-        ctx.fillRect(0, 0, w, barH);
-        ctx.fillRect(0, h - barH, w, barH);
-        ctx.fillStyle = `rgba(253, 224, 71, ${(0.55 * intensity).toFixed(3)})`;
-        ctx.fillRect(0, barH, w, 1.5);
-        ctx.fillRect(0, h - barH - 1.5, w, 1.5);
-      }
-      if (engine.slowMoFocus) {
-        ctx.save();
-        ctx.globalAlpha = Math.min(1, intensity * 1.4);
-        ctx.textAlign = 'center';
-        ctx.font = '900 18px "Noto Serif SC", "Cinzel", serif';
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-        const caption = `✦ 终结斩杀 · ${engine.slowMoFocus.name} ✦`;
-        ctx.strokeText(caption, w / 2, barH + 34);
-        ctx.fillStyle = '#fde047';
-        ctx.fillText(caption, w / 2, barH + 34);
-        ctx.restore();
-      }
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, intensity * 1.4);
+      ctx.textAlign = 'center';
+      ctx.font = '900 18px "Noto Serif SC", "Cinzel", serif';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      const caption = `✦ 终结斩杀 · ${engine.slowMoFocus.name} ✦`;
+      ctx.strokeText(caption, w / 2, 74);
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(caption, w / 2, 74);
+      ctx.restore();
     }
 
     if (engine.death) {
@@ -4033,4 +4356,9 @@ export class MoyuRenderer {
 
     ctx.restore();
   }
+}
+
+const rendererHot = (import.meta as unknown as { hot?: { accept: (cb: () => void) => void } }).hot;
+if (rendererHot && typeof window !== 'undefined') {
+  rendererHot.accept(() => window.location.reload());
 }

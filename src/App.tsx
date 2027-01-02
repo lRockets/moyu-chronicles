@@ -8,6 +8,7 @@ import type { EudemonTab } from './components/EudemonPanel';
 import { GameHUD } from './components/GameHUD';
 import { gothicConfirm, GothicConfirmHost, HotkeyHelpModal } from './components/GothicControls';
 import { RotateOverlay } from './components/RotateOverlay';
+import { SpotlightTour, type TourHudHint } from './components/SpotlightTour';
 import { sound } from './game/audio';
 import { MoyuGameEngine } from './game/gameEngine';
 import {
@@ -31,7 +32,6 @@ const OfflineRewardModal = React.lazy(() => import('./components/OfflineRewardMo
 const SettingsModal = React.lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const Handbook = React.lazy(() => import('./components/Handbook').then((m) => ({ default: m.Handbook })));
 
-const GUIDE_FIRST_TIP = '拖动左侧摇杆或使用 WASD 移动。点击地面可以自动绕开障碍。';
 function formatCombatStats(e: MoyuGameEngine) {
   const m = e.meter;
   return `DPS ${m.dps} · 伤害 ${m.damage} · 幻兽 ${Math.round((m.pets / (m.damage || 1)) * 100)}%`;
@@ -67,9 +67,13 @@ export default function App() {
   const [orientPrefs, setOrientPrefs] = useState<OrientationPrefs>(() => loadOrientationPrefs());
   const [vp, setVp] = useState<ViewportMetrics>(() => readViewport(loadOrientationPrefs()));
   const [exitOpen, setExitOpen] = useState(false);
+  const [manualTourOpen, setManualTourOpen] = useState(false);
+  const [tourHudHint, setTourHudHint] = useState<TourHudHint | null>(null);
 
   const panelRef = useRef(false);
   const exitOpenRef = useRef(false);
+  const tourActiveRef = useRef(false);
+  const stageRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MoyuGameEngine | null>(null);
   const updates = useGameUpdates(engineRef);
@@ -218,15 +222,15 @@ export default function App() {
   }, []);
 
   const handleStartNewInSlot = useCallback(
-    async (slotIndex: number, classId: HeroClassId, name: string) => {
+    async (slotIndex: number, classId: HeroClassId, name: string, skipConfirm = false) => {
       sound.unlock();
-      if (MoyuGameEngine.hasSlotData(slotIndex)) {
+      if (!skipConfirm && MoyuGameEngine.hasSlotData(slotIndex)) {
         const old = MoyuGameEngine.loadSlot(slotIndex);
         const label = old ? `「${old.hero.name}」Lv.${old.hero.level}` : '无法读取的存档';
         const ok = await gothicConfirm({
-          title: '覆盖已有存档槽位',
-          message: `槽位 ${slotIndex + 1} 已有${label}。新建角色将永久覆盖该存档，确定继续吗？`,
-          confirmText: '覆盖并新建',
+          title: '覆盖已有角色存档',
+          message: `该职业已有${label}。重开新角色将永久覆盖该记录，确定继续吗？`,
+          confirmText: '覆盖并重开',
           danger: true,
         });
         if (!ok) return;
@@ -308,6 +312,8 @@ export default function App() {
     setModal(null);
     setSnap(null);
     setHatchReveal(null);
+    setManualTourOpen(false);
+    setTourHudHint(null);
     setSession(null);
     setSaveError('');
     setSaveSlots(MoyuGameEngine.getSaveSlots());
@@ -388,7 +394,7 @@ export default function App() {
       rafId = requestAnimationFrame(frame);
       const cfg = engine.journal.settings;
       const deathCinema = !!(engine.death && !exitOpenRef.current && !panelRef.current && !engine.pendingOfflineReward);
-      const paused = !!(exitOpenRef.current || panelRef.current || engine.death || engine.pendingOfflineReward);
+      const paused = !!(exitOpenRef.current || panelRef.current || tourActiveRef.current || engine.death || engine.pendingOfflineReward);
       engine.setPaused(paused);
       if (now + 1 < nextFrame) return;
       const step = 1000 / (cfg.economy ? 30 : cfg.fps);
@@ -702,15 +708,21 @@ export default function App() {
   };
   const showGuide = !isGuideDismissed() && j.guide < 5;
   const dismissGuide = () => {
+    setManualTourOpen(false);
+    setTourHudHint(null);
     if (showGuide) act(engine, 'guide', 5);
   };
   const stage = engine.stage, result=engine.result;
   const { forge, ...rewards } = hints(engine);
+  const autoTourOpen = !modal && !exitOpen && !engine.death && !engine.pendingOfflineReward && !stage && !snap?.tower && showGuide;
+  const tourActive = manualTourOpen || autoTourOpen;
+  tourActiveRef.current = tourActive;
 
   return (
     <div className="stage-viewport">
       <GothicConfirmHost />
       <div
+        ref={stageRootRef}
         className={`stage-root ${vp.isSoftRotated ? 'stage-soft-rotated' : ''} ${vp.isPortraitPlay ? 'stage-portrait' : ''}`}
         style={getStageContainerStyle(vp)}
       >
@@ -721,8 +733,7 @@ export default function App() {
           className="touch-zone"
           style={{ display: 'block', cursor: 'crosshair' }}
           onPointerDown={(e) => {
-            if (modal || exitOpen) return;
-            if (showGuide) dismissGuide();
+            if (modal || exitOpen || tourActive) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const local = toStageLocal(e.clientX, e.clientY, rect, vp.rotation);
             const z = zoomRef.current;
@@ -788,6 +799,11 @@ export default function App() {
           onMinimapClick={(wx, wy) => {
             engine.hero.targetX = wx;
             engine.hero.targetY = wy;
+          }}
+          tourHudHint={tourActive ? tourHudHint : null}
+          onStartTour={() => {
+            setModal(null);
+            setManualTourOpen(true);
           }}
         />
       )}
@@ -922,31 +938,21 @@ export default function App() {
           <button className="gothic-btn gothic-btn-gold" onClick={()=>act(engine,'home')}>回城</button>
         </div>
       </section>}
-      {!modal && !engine.death && !engine.pendingOfflineReward && !stage && !snap?.tower && showGuide && (
-        <div
-          className="gothic-panel hb-guide"
-          style={{ cursor: 'pointer' }}
-          onClick={dismissGuide}
-        >
-          <b>新手指引</b>
-          <p>{GUIDE_FIRST_TIP}</p>
-          <div className="hb-actions">
-            <button
-              type="button"
-              className="gothic-btn gothic-btn-gold"
-              onClick={(e) => {
-                e.stopPropagation();
-                dismissGuide();
-              }}
-            >
-              知道了
-            </button>
-          </div>
-        </div>
-      )}
+      <SpotlightTour
+        active={tourActive}
+        isMobile={vp.isMobile}
+        isSafeZone={engine.mapId === 'cronus'}
+        stageW={vp.w}
+        stageH={vp.h}
+        rotation={vp.rotation}
+        stageRef={stageRootRef}
+        onHudHintChange={setTourHudHint}
+        onFinish={dismissGuide}
+      />
       <React.Suspense fallback={null}>
       {modal?.kind === 'book' && <Handbook rotation={vp.rotation} e={engine} page={modal.page} close={()=>setModal(null)}
-        restore={restore} open={kind=>setModal(kind==='hatchery'||kind==='evolution'?{kind:'eudemon',tab:kind}:{kind})}/>}
+        restore={restore} open={kind=>setModal(kind==='hatchery'||kind==='evolution'?{kind:'eudemon',tab:kind}:{kind})}
+        onStartTour={() => { setModal(null); setManualTourOpen(true); }} />}
       </React.Suspense>
       {modal?.kind === 'hotkeys' && <HotkeyHelpModal onClose={() => setModal(null)} />}
       {modal?.kind === 'pause' && <div className="hb-mask"><div className="gothic-panel hb-pop">

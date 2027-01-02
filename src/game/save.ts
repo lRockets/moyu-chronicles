@@ -1,6 +1,7 @@
 import { validProgress, type Progress } from './world/progression';
 import { validStages, type Stages } from './world/stages';
 import { EUDEMON_SPECIES, HERO_CLASSES, ITEM_CATALOG, MAPS, MONSTER_TEMPLATES, QUALITY_META } from './data';
+import { isValidSetId } from './equipment/sets';
 import { isValidUniqueId } from './equipment/uniques';
 import { validJournal, type Journal } from './quests/journal';
 import type { BagItem, EquipmentItem, EquipSlot, Eudemon, HatchSlot, HeroState, MapId, OfflineRewardSummary } from './types';
@@ -50,6 +51,7 @@ function validItem(eq: EquipmentItem) {
       [eq.baseAtk, eq.baseDef, eq.baseHp, eq.soulLevel, eq.level, eq.gemPower ?? 0, eq.sockets ?? 0].every(amount) &&
       level(eq.level) && eq.soulLevel <= 12 && (eq.sockets ?? 0) <= 3 &&
       (eq.uniqueEffect === undefined || isValidUniqueId(eq.uniqueEffect)) &&
+      (eq.setId === undefined || isValidSetId(eq.setId)) &&
       (!eq.affix || (text(eq.affix.label) && text(eq.affix.stat) && amount(eq.affix.value) &&
         ['common', 'rare', 'epic', 'mythic'].includes(eq.affix.tier)));
 }

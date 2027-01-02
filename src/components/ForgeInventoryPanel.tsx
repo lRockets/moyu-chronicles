@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AFFIX_TIER_COLORS, EQUIP_SLOT_LABELS, getSetResonance, HERO_CLASSES, QUALITY_META } from '../game/data';
+import { EQUIPMENT_SETS, getActiveEquipmentSets } from '../game/equipment/sets';
 import { supportsUniqueEffect, UNIQUE_EFFECTS } from '../game/equipment/uniques';
 import { EquipSlot, UiSnapshot } from '../game/types';
 import { GothicSelect, GothicToast } from './GothicControls';
@@ -43,6 +44,7 @@ export const ForgeInventoryPanel: React.FC<Props> = ({
   const eq = snap.hero.equipment[selectedSlot];
   const qMeta = QUALITY_META[eq.quality];
   const resonance = getSetResonance(snap.hero.equipment);
+  const activeSets = getActiveEquipmentSets(snap.hero.equipment);
 
   const getCount = (id: string) => snap.bag.find((b) => b.itemId === id)?.count || 0;
 
@@ -210,6 +212,41 @@ export const ForgeInventoryPanel: React.FC<Props> = ({
               <div style={{ fontSize: 10.5, color: '#bfb093', marginTop: 2 }}>{resonance.nextHint}</div>
             </div>
 
+            {/* Thematic Equipment Set Bonuses (2/4/6pc) */}
+            {activeSets.active.length > 0 && (
+              <div
+                className="gothic-card"
+                style={{
+                  padding: '7px 10px',
+                  borderColor: (activeSets.active[0].def.color || '#fde047') + '88',
+                  background: 'rgba(14, 9, 24, 0.88)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div style={{ fontSize: 11.5, fontWeight: 900, color: '#fef08a' }}>
+                  🛡 主题套装羁绊（2 / 4 / 6 件激活）
+                </div>
+                {activeSets.active.map((entry) => (
+                  <div key={entry.def.id} style={{ fontSize: 10.5, lineHeight: 1.45 }}>
+                    <span style={{ fontWeight: 800, color: entry.def.color }}>
+                      {entry.def.icon} {entry.def.name}（{entry.count}/6）
+                    </span>
+                    <span style={{ color: entry.tier2 ? '#fde68a' : '#7c7060', marginLeft: 6 }}>
+                      [2件] {entry.def.bonuses[2]}
+                    </span>
+                    <span style={{ color: entry.tier4 ? '#fde68a' : '#7c7060', marginLeft: 6 }}>
+                      [4件] {entry.def.bonuses[4]}
+                    </span>
+                    <span style={{ color: entry.tier6 ? '#fde047' : '#7c7060', marginLeft: 6 }}>
+                      [6件] {entry.def.bonuses[6]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
               {SLOTS.map((slot) => {
                 const item = snap.hero.equipment[slot];
@@ -252,6 +289,21 @@ export const ForgeInventoryPanel: React.FC<Props> = ({
                         }}
                       >
                         ✦ {item.affix.label}
+                      </div>
+                    )}
+                    {item.setId && EQUIPMENT_SETS[item.setId] && (
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 9.5,
+                          fontWeight: 800,
+                          color: EQUIPMENT_SETS[item.setId].color,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {EQUIPMENT_SETS[item.setId].icon} {EQUIPMENT_SETS[item.setId].shortTag}
                       </div>
                     )}
                     {item.uniqueEffect && supportsUniqueEffect(item.quality) && UNIQUE_EFFECTS[item.uniqueEffect] && (

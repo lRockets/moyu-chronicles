@@ -149,7 +149,7 @@ export const MobileSkillCluster: React.FC<SkillClusterProps> = ({
   ) => {
     const cdRemain = Math.max(0, ((hero.skillCds[sk.id] || 0) - now) / 1000);
     const disabled = sk.isXp ? !xpReady : cdRemain > 0 || hero.mp < sk.mpCost;
-    const xpFill = isXpActive ? ((hero.xpActiveUntil - now) / 12000) * 100 : hero.xpEnergy;
+    const xpFill = isXpActive ? ((hero.xpActiveUntil - now) / Math.max(12000, snap.xpDurationMs || 12000)) * 100 : hero.xpEnergy;
 
     return (
       <button
@@ -389,12 +389,13 @@ export const MobileUtilityDock: React.FC<UtilityDockProps> = ({
     <div
       className="gothic-panel touch-zone mobile-dock"
       style={{
-        padding: '4px 6px',
+        padding: '3px 5px',
         display: 'flex',
         alignItems: 'center',
-        gap: 6,
-        background: 'rgba(10, 7, 16, 0.82)',
-        borderColor: 'rgba(180, 138, 66, 0.5)',
+        gap: 4,
+        background: 'rgba(10, 7, 16, 0.58)',
+        backdropFilter: 'blur(4px)',
+        borderColor: 'rgba(180, 138, 66, 0.48)',
       }}
     >
       <button

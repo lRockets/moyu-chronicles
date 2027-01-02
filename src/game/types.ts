@@ -116,6 +116,7 @@ export interface CharacterSlotSummary {
   name: string;
   classId: HeroClassId;
   skinId?: string;
+  mapId?: MapId;
   level: number;
   battlePower: number;
   nobilityTitle: string;
@@ -263,6 +264,8 @@ export interface SetResonanceInfo {
   nextHint: string;
 }
 
+export type EquipmentSetId = 'inferno' | 'frost_dragon' | 'crimson_night' | 'celestial';
+
 export interface EquipmentItem {
   uid?: string;
   locked?: boolean;
@@ -278,6 +281,7 @@ export interface EquipmentItem {
   baseHp: number;
   affix?: EquipAffix;
   uniqueEffect?: EquipUniqueId;
+  setId?: EquipmentSetId;
 }
 
 export interface BagItem {
@@ -374,7 +378,10 @@ export type MonsterShape =
   | 'boss_spider'
   | 'boss_barlog'
   | 'boss_ice_dragon'
-  | 'boss_demon_emperor';
+  | 'boss_demon_emperor'
+  | 'boss_lucifer'
+  | 'boss_dracula'
+  | 'boss_frostqueen';
 
 export interface MonsterTemplate {
   id: string;
@@ -402,6 +409,41 @@ export interface MonsterTemplate {
     minCount?: number;
     maxCount?: number;
   }>;
+}
+
+export type BossActionKind =
+  | 'melee_windup'
+  | 'melee_strike'
+  | 'cast_charge'
+  | 'cast_release'
+  | 'dash_windup'
+  | 'dash_charge'
+  | 'leap_slam'
+  | 'rage_roar';
+
+export interface BossActionState {
+  kind: BossActionKind;
+  elapsed: number;
+  duration: number;
+  angle: number;
+  startX?: number;
+  startY?: number;
+  targetX?: number;
+  targetY?: number;
+  hitApplied?: boolean;
+  style?: 'slam' | 'beam' | 'vortex';
+}
+
+export interface BossAfterimage {
+  x: number;
+  y: number;
+  shape: MonsterShape;
+  atk: boolean;
+  facing: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  jumpZ?: number;
 }
 
 export interface MonsterEntity {
@@ -457,9 +499,13 @@ export interface MonsterEntity {
   aiState: 'idle' | 'wander' | 'chase' | 'attack';
   isMoving?: boolean;
   leashReturning?: boolean;
+  rallyHunt?: boolean;
   attackAnimTimer?: number;
   attackAnimDuration?: number;
+  bossAction?: BossActionState;
+  footstepCycle?: number;
   bossSkillStep?: number;
+  cursedWave?: boolean;
   wanderTargetX: number;
   wanderTargetY: number;
   wanderTimer: number;
@@ -592,11 +638,15 @@ export interface FloatingText {
   id: number;
   x: number;
   y: number;
+  vx?: number;
   vy: number;
   text: string;
   color: string;
   size: number;
   isCrit?: boolean;
+  isCombatNum?: boolean;
+  targetKey?: string;
+  amount?: number;
   life: number;
   maxLife: number;
 }
@@ -746,7 +796,7 @@ export interface CombatRecap {
 
 export interface WorldInteractable {
   id: string;
-  kind: 'shrine_fury' | 'shrine_spring' | 'chest_secret';
+  kind: 'shrine_fury' | 'shrine_spring' | 'chest_secret' | 'cursed_altar' | 'wandering_smith';
   x: number;
   y: number;
   name: string;
